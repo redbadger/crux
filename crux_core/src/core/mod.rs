@@ -1,4 +1,5 @@
 mod effect;
+mod event;
 mod request;
 mod resolve;
 
@@ -6,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, RwLock};
 
 pub use effect::{Effect, EffectFFI};
+pub use event::EventName;
 pub use request::Request;
 pub use resolve::{EffectVariant, OperationKind, RequestHandle, Resolvable, ResolveError};
 
@@ -205,7 +207,19 @@ mod tests {
         Fetch(Request<Fetch>),
     }
 
-    impl crate::Effect for Effect {}
+    impl crate::Effect for Effect {
+        fn name(&self) -> &'static str {
+            match self {
+                Self::Fetch(_) => "Fetch",
+            }
+        }
+
+        fn kind(&self) -> crate::OperationKind {
+            match self {
+                Self::Fetch(request) => request.handle.kind(),
+            }
+        }
+    }
 
     impl From<Request<Fetch>> for Effect {
         fn from(request: Request<Fetch>) -> Self {
