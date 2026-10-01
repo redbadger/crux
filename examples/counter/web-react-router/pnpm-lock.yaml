@@ -207,8 +207,8 @@ importers:
         specifier: link:generated/pkg
         version: link:generated/pkg
       shared_types:
-        specifier: file:generated/types
-        version: app@file:generated/types
+        specifier: link:generated/types
+        version: link:generated/types
     devDependencies:
       '@react-router/dev':
         specifier: ^8.5.3
@@ -1077,9 +1077,6 @@ packages:
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
-
-  app@file:generated/types:
-    resolution: {directory: generated/types, type: directory}
 
   babel-dead-code-elimination@1.0.12:
     resolution: {integrity: sha512-GERT7L2TiYcYDtYk1IpD+ASAYXjKbLTDPhBtYj7X1NuRMDTMtAx9kyBenub1Ev41lo91OHCKdmP+egTDmfQ7Ig==}
@@ -2339,8 +2336,6 @@ snapshots:
     dependencies:
       mime-types: 3.0.2
       negotiator: 1.1.0
-
-  app@file:generated/types: {}
 
   babel-dead-code-elimination@1.0.12:
     dependencies:

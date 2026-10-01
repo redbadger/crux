@@ -204,8 +204,8 @@ importers:
         specifier: link:generated/pkg
         version: link:generated/pkg
       shared_types:
-        specifier: file:generated/types
-        version: app@file:generated/types
+        specifier: link:generated/types
+        version: link:generated/types
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -945,9 +945,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  app@file:generated/types:
-    resolution: {directory: generated/types, type: directory}
-
   baseline-browser-mapping@2.11.39:
     resolution: {integrity: sha512-Q9buOYhr2ggrEZpImICecZTJHCCd8yXkRUokFlUEQ8uiD6oP82F4W4jWnhOHZYV+wlvrC51V7Wy0ULyWjil5Wg==}
     engines: {node: '>=6.0.0'}
@@ -1654,8 +1651,6 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
-
-  app@file:generated/types: {}
 
   baseline-browser-mapping@2.11.39: {}
 
