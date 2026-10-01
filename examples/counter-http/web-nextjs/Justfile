@@ -22,15 +22,15 @@ fix: build
 # from node_modules and the generated packages. `pnpm exec` installs again on
 # each run because of the `link:` dependency, so the recipes run the tools
 # from node_modules/.bin.
-check: typegen install wasm
+check: typegen install
     @echo '{{ style("command") }}check:{{ NORMAL }}'
     node_modules/.bin/oxlint
     node_modules/.bin/oxfmt --check
 
 # The codegen binary does not delete files that it no longer writes, so
 # `typegen` deletes its output first.
-# generate types for typescript
-typegen:
+# generate types for typescript (the generated package depends on the wasm one)
+typegen: wasm
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
     rm -rf generated/types
     RUST_LOG=info cargo run \
@@ -55,7 +55,7 @@ install:
     pnpm install
 
 # build the project
-build: typegen install wasm
+build: typegen install
     @echo '{{ style("command") }}build:{{ NORMAL }}'
     pnpm build
 
@@ -71,7 +71,7 @@ clean:
     rm -rf generated .next node_modules
 
 # update pnpm dependencies to latest
-update-pnpm-deps: typegen wasm
+update-pnpm-deps: typegen
     @echo '{{ style("command") }}update-pnpm-deps:{{ NORMAL }}'
     pnpm update
 
@@ -82,11 +82,11 @@ dev: fix check build test
 ci: check build test
 
 # serve the app locally
-serve: typegen install wasm
+serve: typegen install
     @echo '{{ style("command") }}serve:{{ NORMAL }}'
     pnpm dev
 
 # serve the app locally and open it in the browser when the server is ready
-run: typegen install wasm
+run: typegen install
     @echo '{{ style("command") }}run:{{ NORMAL }}'
     @just lib::serve-and-open pnpm dev
