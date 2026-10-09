@@ -34,7 +34,7 @@ typegen: wasm
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
     rm -rf generated/types
     RUST_LOG=info cargo run \
-        --package shared \
+        --package shared_ffi \
         --bin codegen \
         --features codegen,facet_typegen \
         -- \
@@ -44,7 +44,7 @@ typegen: wasm
 # build wasm package (`boltffi pack wasm` type-checks the bindings against
 # `@boltffi/runtime` and `@types/node` in this shell's node_modules, so the
 # install runs first)
-[working-directory('../shared')]
+[working-directory('../ffi')]
 wasm: install
     @echo '{{ style("command") }}wasm:{{ NORMAL }}'
     boltffi pack wasm

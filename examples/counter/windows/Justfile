@@ -65,10 +65,10 @@ check: assert-windows typegen pack
 typegen: assert-windows
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
     if (Test-Path generated/types) { Remove-Item generated/types -Recurse -Force }
-    $env:RUST_LOG='info'; cargo run --package shared --bin codegen --features codegen,facet_typegen -- --language csharp --output-dir generated/types
+    $env:RUST_LOG='info'; cargo run --package shared_ffi --bin codegen --features codegen,facet_typegen -- --language csharp --output-dir generated/types
 
 # pack the C# FFI bindings + native dll into a local NuGet via BoltFFI
-[working-directory('../shared')]
+[working-directory('../ffi')]
 pack: assert-windows
     @echo '{{ style("command") }}pack:{{ NORMAL }}'
     boltffi pack csharp --release {{ overlay }}

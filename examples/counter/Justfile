@@ -15,7 +15,7 @@ pnpm_crux_shells := "web-nextjs web-react-router tauri"
 # Every subdirectory with its own Justfile: the shared core is not a shell, but
 # the aggregate recipes below drive it the same way. Core first, so a broken
 # core fails before any shell tries to build against it.
-subprojects := "shared " + crux_shells
+subprojects := "shared ffi " + crux_shells
 
 # checks required tools across the core and all Crux shells
 [unix]
