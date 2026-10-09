@@ -1,11 +1,15 @@
 #![allow(clippy::used_underscore_items)]
+// `boltffi::scaffolding!()` emits an empty enum.
+#![allow(clippy::empty_enums)]
 
 use crux_core::{
     Core,
     bridge::{Bridge, EffectId},
 };
 
-use crate::Counter;
+use shared::Counter;
+
+boltffi::scaffolding!();
 
 /// The main interface used by the shell
 #[boltffi::export]

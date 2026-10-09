@@ -58,13 +58,13 @@ dependencies of a linked package, so the app lists `@boltffi/runtime` itself.
 The app also needs `@types/node` in its `devDependencies` (the React Router
 template adds it).
 
-Now that we have `boltffi` installed, we can build our `shared` library to
+Now that we have `boltffi` installed, we can build our core, from its `ffi` crate, to
 WebAssembly for the browser. BoltFFI type-checks the TypeScript bindings that
 it generates against `@boltffi/runtime` and `@types/node` in the `node_modules`
 of `web-react-router`. Thus you must install the dependencies before you run it:
 
 ```sh
-(cd ../shared && boltffi pack wasm)
+(cd ../ffi && boltffi pack wasm)
 ```
 
 ````admonish tip
@@ -76,7 +76,7 @@ of `web-react-router`. Thus you must install the dependencies before you run it:
     "scripts": {
       "build": "pnpm run wasm:build && react-router build",
       "dev": "pnpm run wasm:build && react-router dev",
-      "wasm:build": "cd ../shared && boltffi pack wasm"
+      "wasm:build": "cd ../ffi && boltffi pack wasm"
     }
   }
   ```
@@ -99,7 +99,7 @@ To generate the shared types for TypeScript, run the `codegen` binary, telling
 it which language to emit and where to put the output:
 
 ```sh
-cargo run --package shared --bin codegen --features codegen,facet_typegen -- \
+cargo run --package shared_ffi --bin codegen --features codegen,facet_typegen -- \
     --language typescript --output-dir generated/types
 ```
 
