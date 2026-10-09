@@ -26,6 +26,7 @@ directly.
 - Android/Kotlin: `Android/`
 - Leptos: `web-leptos/`
 - NextJS: `web-nextjs/`
+- Embedded firmware (Circuit Playground Bluefruit, `no_std`, over BLE): `cpb/`
 
 The Swift, Kotlin and TypeScript shells use the `Core` that type generation
 emits: the codegen binary is told where `boltffi pack` puts the FFI bindings
@@ -48,4 +49,5 @@ sending every chunk it reads into the `EffectSink` it is given, and then
 3. Run `just dev` to generate code and build that shell
 4. Run `just run` in the shell directory. This recipe builds the shell and
   opens it in the iOS Simulator, an Android emulator or a browser. To use the
-  IDE, run `just open`.
+  IDE, run `just open`. For `cpb`, follow its [README](./cpb/README.md)
+  instead.
