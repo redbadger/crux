@@ -28,6 +28,7 @@ binary that generates their types. The Rust shells depend on `shared` directly.
 - React Router — `web-react-router/`
 - Tauri — `tauri/`
 - TUI (ratatui) — `tui/`
+- Embedded firmware (Circuit Playground Bluefruit, `no_std`) — `cpb/`
 
 The Swift, Kotlin, TypeScript and C# shells use the `Core` that type
 generation emits: the codegen binary is told where `boltffi pack` puts the FFI
@@ -47,7 +48,8 @@ directly as Part I of the book walks through, see
 3. Run `just dev` to generate code and build that shell
 4. Run `just run` in the shell directory. This recipe builds the shell and
   opens it in a simulator, emulator, browser, desktop window or terminal. To
-  use the IDE (Xcode, Android Studio or Visual Studio), run `just open`.
+  use the IDE (Xcode, Android Studio or Visual Studio), run `just open`. For
+  `cpb`, follow its [README](./cpb/README.md) instead.
 
 ### On Windows
 

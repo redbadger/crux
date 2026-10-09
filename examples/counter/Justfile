@@ -8,7 +8,8 @@ default: dev
 
 # The Crux shells: the platform-specific UI layers wrapping the shared core.
 # `apple` and `windows` only build on their own platform.
-crux_shells_common := "tui web-leptos web-yew web-dioxus web-nextjs web-react-router tauri Android"
+# `cpb` is firmware: it needs the thumbv7em-none-eabihf target, which `shared/check` needs already.
+crux_shells_common := "tui web-leptos web-yew web-dioxus web-nextjs web-react-router tauri Android cpb"
 crux_shells := if os() == "macos" { crux_shells_common + " apple" } else if os() == "windows" { crux_shells_common + " windows" } else { crux_shells_common }
 pnpm_crux_shells := "web-nextjs web-react-router tauri"
 
