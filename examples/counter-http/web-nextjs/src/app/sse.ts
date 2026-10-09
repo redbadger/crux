@@ -5,8 +5,8 @@ export async function* request({ url }: SseRequest) {
   const req = new Request(url);
 
   const response = await fetch(req);
-  if (!response.body) {
-    throw new Error("SSE response has no body");
+  if (!response.ok || !response.body) {
+    throw new Error(`SSE request failed: ${response.status}`);
   }
 
   const reader = response.body.getReader();
