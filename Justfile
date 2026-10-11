@@ -92,8 +92,8 @@ check-versions:
     $(grep -E -A2 -H '"boltffi",[[:space:]]*"boltffi_cli"' renovate.json | grep -E 'allowedVersions' || true)
     PINS
 
-    if [ "$checked" -lt 25 ]; then
-        echo "  {{ style("error") }}✗ only found $checked BoltFFI pins, expected at least 25, has a pin site moved or been renamed?{{ NORMAL }}"
+    if [ "$checked" -lt 29 ]; then
+        echo "  {{ style("error") }}✗ only found $checked BoltFFI pins, expected at least 29, has a pin site moved or been renamed?{{ NORMAL }}"
         status=1
     fi
 
@@ -139,8 +139,8 @@ check-versions:
     $(grep -HoE "^[[:space:]]*coroutines_version=[\"']?[0-9]+\.[0-9]+\.[0-9]+" .github/workflows/build.yaml || true)
     COROUTINES_PINS
 
-    if [ "$coroutines_checked" -lt 6 ]; then
-        echo "  {{ style("error") }}✗ only found $coroutines_checked kotlinx-coroutines pins, expected at least 6 — has a pin site moved or been renamed?{{ NORMAL }}"
+    if [ "$coroutines_checked" -lt 7 ]; then
+        echo "  {{ style("error") }}✗ only found $coroutines_checked kotlinx-coroutines pins, expected at least 7 — has a pin site moved or been renamed?{{ NORMAL }}"
         status=1
     fi
 
