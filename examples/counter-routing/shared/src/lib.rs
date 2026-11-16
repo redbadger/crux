@@ -1,4 +1,6 @@
 #![allow(clippy::unsafe_derive_deserialize)]
+// `boltffi::scaffolding!()` emits an empty enum.
+#![allow(clippy::empty_enums)]
 pub mod app;
 mod capabilities;
 #[cfg(feature = "ffi")]
