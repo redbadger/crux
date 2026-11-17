@@ -6,6 +6,8 @@
 extend-ignore-re = [
     # The "Did you mean" suggestion of the `operation` macro
     '#\[operation\(reqest,',
+    # The unknown key in a test of the `effect` macro
+    'typegen\(grup|unknown key `grup`',
     # Parts of "hello", which the tests of the notes example type and edit
     'Event::Insert\("[Hh]el"',
     'view\.text, "helo"',
