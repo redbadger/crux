@@ -1,40 +1,23 @@
 import App
-import Foundation
 
-private nonisolated let logger = Log.core
+/// `WeatherHandler` is the shell's side of the effect protocol. It holds one
+/// handler for each effect group, and the generated `GroupedEffectHandler`
+/// extension forwards the methods of each group to that handler. Nothing here
+/// calls `resolve`. The generated `EffectDispatcher` does that, as often as
+/// the kind of the operation says.
+///
+/// The location effects are in no group, so `WeatherHandler` implements them
+/// itself, in `location.swift`. There is no `render` method. The generated
+/// `Core` handles `Render` before the dispatcher gets it, so the default
+/// no-op of the protocol applies.
+public nonisolated struct WeatherHandler: GroupedEffectHandler {
+    public let network: any NetworkHandler
+    public let store: any StoreHandler
+    public let time: any TimeHandler
 
-/// `WeatherHandler` is the shell's side of the effect protocol: it implements
-/// the generated `EffectHandler`, one method per operation the app declares,
-/// each answering with the single output that operation expects. Nothing here
-/// calls `resolve` — the generated `EffectDispatcher` does that, exactly as
-/// often as the operation's kind says.
-///
-/// There is no `render` method: the generated `Core` intercepts `Render`
-/// before the dispatcher sees it, so the protocol's default no-op stands.
-///
-/// The methods live beside the platform code they use: `http.swift`,
-/// `keyValue.swift`, `location.swift`, `secret.swift` and `time.swift`. The
-/// state they share — the key-value store and the timer table — lives here.
-///
-/// `EffectHandler` is `Sendable` and its requirements are not actor-isolated,
-/// so the handler methods are `nonisolated`: URLSession, Keychain and
-/// CoreLocation work does not belong on the main actor anyway. Where a method
-/// does need main-actor state it hops, and only ever carries `Sendable`
-/// values across.
-@MainActor
-public final class WeatherHandler {
-    let keyValueStore: KeyValueStore
-    var activeTimers: [UInt64: Task<Void, Never>] = [:]
-
-    public init() {
-        do {
-            keyValueStore = try KeyValueStore()
-            logger.debug("KeyValueStore initialized successfully")
-        } catch {
-            logger.error("Failed to initialize KeyValueStore: \(error.localizedDescription)")
-            fatalError("KeyValueStore initialization failed: \(error)")
-        }
+    public init(network: any NetworkHandler, store: any StoreHandler, time: any TimeHandler) {
+        self.network = network
+        self.store = store
+        self.time = time
     }
 }
-
-nonisolated extension WeatherHandler: EffectHandler {}
