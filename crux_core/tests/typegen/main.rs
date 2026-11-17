@@ -54,6 +54,18 @@ mod facet_variant_named_like_its_effect;
 #[cfg(feature = "facet_typegen")]
 mod facet_effect_named_in_snake_case;
 
+/// An app that puts its effects into handler groups with
+/// `#[codegen(group = "...")]`.
+#[cfg(feature = "facet_typegen")]
+mod facet_groups;
+
+/// An app that puts its effects into handler groups, with its effect in the
+/// namespace `Feature`. The group handlers and `EffectHandler` go in
+/// `Feature`, and `Core` goes in ROOT. One group carries an operation of
+/// `crux_http`, whose types are in a third namespace.
+#[cfg(feature = "facet_typegen")]
+mod facet_groups_in_a_namespace;
+
 /// Effects in two namespaces that carry the same capability operations
 /// (crux#710). The ROOT effect and the `Feature` effect both carry
 /// `RenderOperation` and `HttpRequest`. Each capability type has one home,
