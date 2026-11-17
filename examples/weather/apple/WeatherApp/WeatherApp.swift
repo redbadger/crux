@@ -9,7 +9,13 @@ struct WeatherApp: App {
 
     // ANCHOR: start
     init() {
-        let core = Core(handler: WeatherHandler())
+        let core = Core(
+            handler: WeatherHandler(
+                network: SessionNetworkHandler(),
+                store: DeviceStoreHandler(),
+                time: TaskSleepTimeHandler()
+            )
+        )
 
         _core = State(wrappedValue: core)
         updater = CoreUpdater { core.update($0) }
