@@ -38,10 +38,10 @@ check: check-versions
 # the wrong side. The facet pin is also locked to facet_generate, which itself
 # depends on `facet =<facet_version>`, so the two can only move together.
 #
-# The coroutines version is the one that the generator writes into every
-# build.gradle.kts, so lib.just only records what crux_core already decides.
-# The check holds the generator, its test, the Android shells and the jar that
-# CI fetches for the typegen tests to one version.
+# The generator does not write a build.gradle.kts, so each Android shell
+# chooses its own coroutines version. lib.just records that version. The check
+# holds the Android shells and the jar that CI fetches for the typegen tests
+# to it.
 #
 # The greps tolerate whitespace and quote style, and each kind of pin has a
 # floor on how many sites it finds, so a format change that stops a grep
@@ -135,14 +135,12 @@ check-versions:
             status=1
         fi
     done <<COROUTINES_PINS
-    $(grep -HoE 'KOTLIN_COROUTINES_VERSION[[:space:]]*:[[:space:]]*&str[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' crux_core/src/type_generation/facet/plugins/core/mod.rs || true)
-    $(grep -HoE 'kotlinx-coroutines-core:[0-9]+\.[0-9]+\.[0-9]+' crux_core/src/type_generation/facet/plugins/tests.rs || true)
     $(grep -HoE '^kotlinxCoroutines[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' examples/*/Android/gradle/libs.versions.toml || true)
     $(grep -HoE "^[[:space:]]*coroutines_version=[\"']?[0-9]+\.[0-9]+\.[0-9]+" .github/workflows/build.yaml || true)
     COROUTINES_PINS
 
-    if [ "$coroutines_checked" -lt 7 ]; then
-        echo "  {{ style("error") }}✗ only found $coroutines_checked kotlinx-coroutines pins, expected at least 7 — has a pin site moved or been renamed?{{ NORMAL }}"
+    if [ "$coroutines_checked" -lt 5 ]; then
+        echo "  {{ style("error") }}✗ only found $coroutines_checked kotlinx-coroutines pins, expected at least 5 — has a pin site moved or been renamed?{{ NORMAL }}"
         status=1
     fi
 
