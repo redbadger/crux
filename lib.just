@@ -409,9 +409,10 @@ run-ios-simulator project scheme:
     xcrun simctl install "$udid" "$app"
     xcrun simctl launch "$udid" "$bundle_id"
 
-# Install the debug build of an Android app on a device, and start the app. If
-# no device is attached, start an emulator first. Set AVD to choose the Android
-# Virtual Device. The default is the first AVD that `emulator -list-avds` shows.
+# Install the debug build of an Android app on each attached device, and start
+# the app on each one. If no device is attached, start an emulator first. Set
+# AVD to choose the Android Virtual Device. The default is the first AVD that
+# `emulator -list-avds` shows.
 [no-cd]
 [unix]
 [script('bash')]
@@ -450,7 +451,10 @@ run-android app_id:
         done
     fi
     ./gradlew --no-daemon :app:installDebug
-    "$adb" shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    # `adb` needs `-s` when more than one device is attached.
+    for serial in $("$adb" devices | awk 'NR > 1 && $2 == "device" { print $1 }'); do
+        "$adb" -s "$serial" shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    done
 
 [no-cd]
 [windows]
@@ -482,8 +486,12 @@ run-android app_id:
     }
     .\gradlew.bat --no-daemon :app:installDebug
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $adb shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # `adb` needs `-s` when more than one device is attached.
+    $serials = & $adb devices | Select-Object -Skip 1 | Where-Object { $_ -match '\sdevice$' } | ForEach-Object { ($_ -split '\s+')[0] }
+    foreach ($serial in $serials) {
+        & $adb -s $serial shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 
 # Check tools for shared crate
 [no-cd]
