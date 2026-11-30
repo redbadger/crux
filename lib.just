@@ -287,6 +287,204 @@ open-android-studio:
     @echo '{{ style("command") }}open:{{ NORMAL }}'
     studio64 .
 
+# Run a dev server in the foreground, and open its URL in the browser when the
+# server answers. The command must accept `--port <port>`. The port is $PORT,
+# or else the first free port from 3000.
+[no-cd]
+[unix]
+[script('bash')]
+serve-and-open +command:
+    set -euo pipefail
+    in_use() {
+        if command -v lsof >/dev/null 2>&1; then
+            lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+        else
+            (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+        fi
+    }
+    port="${PORT:-}"
+    if [ -z "$port" ]; then
+        port=3000
+        while in_use "$port"; do port=$((port + 1)); done
+    fi
+    url="http://localhost:$port"
+    if [ "$(uname)" = Darwin ]; then opener=open; else opener=xdg-open; fi
+    (
+        until curl -s -o /dev/null "$url"; do sleep 1; done
+        echo "  Opening $url"
+        "$opener" "$url"
+    ) &
+    waiter=$!
+    trap 'kill "$waiter" 2>/dev/null || true' EXIT
+    {{ command }} --port "$port"
+
+[no-cd]
+[windows]
+[script('powershell')]
+serve-and-open +command:
+    $port = if ($env:PORT) { [int]$env:PORT } else { 3000 }
+    if (-not $env:PORT) {
+        while (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { $port++ }
+    }
+    $url = "http://localhost:$port"
+    $waiter = Start-Job -ArgumentList $url -ScriptBlock {
+        param($url)
+        while ($true) {
+            try { Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 120 | Out-Null; break }
+            catch { if ($_.Exception.Response) { break } ; Start-Sleep -Seconds 1 }
+        }
+        Start-Process $url
+    }
+    try {
+        {{ command }} --port $port
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Stop-Job $waiter
+        Remove-Job $waiter -Force
+    }
+
+# Build an iOS app for the iOS Simulator, then install and start it there.
+# Set SIMULATOR to a device name or UDID to choose the simulator. If SIMULATOR
+# is not set, the recipe uses a booted iPhone. If no iPhone is booted, it uses
+# an iPhone on the newest iOS runtime, and prefers "iPhone <N> Pro".
+[no-cd]
+[macos]
+[script('bash')]
+run-ios-simulator project scheme:
+    set -euo pipefail
+    pick='
+      [.devices | to_entries[]
+        | select(.key | test("SimRuntime\\.iOS-"))
+        | (.key | capture("iOS-(?<v>[0-9-]+)$").v | split("-") | map(tonumber)) as $ver
+        | .value[]
+        | . + {ver: $ver, runtime: ("iOS " + ($ver | map(tostring) | join("."))),
+               n: ((.name | capture("^iPhone (?<n>[0-9]+)").n | tonumber) // 0)}]
+      | sort_by(.ver) | reverse
+      | (if $want != "" then
+           (map(select(.udid == $want or .name == $want)) | first | select(. != null)
+             | . + {why: "SIMULATOR is set"})
+         else
+           (map(select(.state == "Booted" and (.name | startswith("iPhone")))) | first
+             | select(. != null) | . + {why: "it is already booted"})
+           // ((map(.ver) | max) as $top
+               | map(select(.ver == $top and (.name | startswith("iPhone")))) as $new
+               | ($new | map(select(.name | test("^iPhone [0-9]+ Pro$"))) | max_by(.n)
+                   | select(. != null)
+                   | . + {why: "it is the newest iPhone Pro on the newest iOS runtime"})
+                 // ($new | map(select(.n > 0))
+                   | sort_by([.n, (.name | test("^iPhone [0-9]+$"))]) | last
+                   | select(. != null)
+                   | . + {why: "it is the newest numbered iPhone on the newest iOS runtime"})
+                 // ($new | first | select(. != null)
+                   | . + {why: "it is an iPhone on the newest iOS runtime"}))
+         end)
+      | select(. != null)
+      | [.udid, .name, .runtime, .state, .why] | @tsv'
+    choice=$(xcrun simctl list devices available --json | jq -r --arg want "${SIMULATOR:-}" "$pick")
+    if [ -z "$choice" ]; then
+        if [ -n "${SIMULATOR:-}" ]; then
+            echo "{{ style("error") }}No available iOS simulator has the name or UDID '$SIMULATOR'.{{ NORMAL }}"
+        else
+            echo "{{ style("error") }}No iPhone simulator is available. Add one in Xcode (Window > Devices and Simulators).{{ NORMAL }}"
+        fi
+        exit 1
+    fi
+    IFS=$'\t' read -r udid name runtime state why <<<"$choice"
+    echo "  Simulator: $name ($runtime, $udid), because $why"
+    if [ "$state" != Booted ]; then xcrun simctl boot "$udid"; fi
+    # Xcode 27 replaces Simulator.app with DeviceHub.app
+    apps="$(xcode-select -p)/../Applications"
+    if [ -d "$apps/Simulator.app" ]; then open "$apps/Simulator.app"; else open "$apps/DeviceHub.app"; fi
+    xcodebuild \
+        -project {{ project }} \
+        -scheme {{ scheme }} \
+        -configuration Debug \
+        -destination "id=$udid" \
+        -derivedDataPath build \
+        -skipPackagePluginValidation \
+        build
+    app=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -n 1)
+    bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+    xcrun simctl bootstatus "$udid" >/dev/null
+    xcrun simctl install "$udid" "$app"
+    xcrun simctl launch "$udid" "$bundle_id"
+
+# Install the debug build of an Android app on a device, and start the app. If
+# no device is attached, start an emulator first. Set AVD to choose the Android
+# Virtual Device. The default is the first AVD that `emulator -list-avds` shows.
+[no-cd]
+[unix]
+[script('bash')]
+run-android app_id:
+    set -euo pipefail
+    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+    if [ -z "$sdk" ]; then
+        if [ "$(uname)" = Darwin ]; then sdk="$HOME/Library/Android/sdk"; else sdk="$HOME/Android/Sdk"; fi
+    fi
+    adb="$sdk/platform-tools/adb"
+    if [ ! -x "$adb" ]; then adb=adb; fi
+    emulator="$sdk/emulator/emulator"
+    if ! "$adb" devices | grep -qE '[[:space:]]device$'; then
+        avd="${AVD:-$("$emulator" -list-avds | grep -v '^INFO' | head -n 1 || true)}"
+        if [ -z "$avd" ]; then
+            echo "{{ style("error") }}No Android Virtual Device found. Create one in Android Studio, or set AVD.{{ NORMAL }}"
+            exit 1
+        fi
+        log="${TMPDIR:-/tmp}/crux-emulator-$avd.log"
+        echo "  Starting emulator $avd (log: $log)"
+        # The emulator ignores Ctrl-C, so that it continues to run after this recipe
+        (trap '' INT; exec "$emulator" -avd "$avd" </dev/null >"$log" 2>&1) &
+        emulator_pid=$!
+        tries=0
+        until [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+                echo "{{ style("error") }}The emulator stopped. See $log.{{ NORMAL }}"
+                exit 1
+            fi
+            tries=$((tries + 1))
+            if [ "$tries" -gt 150 ]; then
+                echo "{{ style("error") }}The emulator did not boot in 5 minutes. See $log.{{ NORMAL }}"
+                exit 1
+            fi
+            sleep 2
+        done
+    fi
+    ./gradlew --no-daemon :app:installDebug
+    "$adb" shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+
+[no-cd]
+[windows]
+[script('powershell')]
+run-android app_id:
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+    $adb = Join-Path $sdk 'platform-tools\adb.exe'
+    $emulator = Join-Path $sdk 'emulator\emulator.exe'
+    if (-not ((& $adb devices) -match '\sdevice$')) {
+        $avd = if ($env:AVD) { $env:AVD } else { & $emulator -list-avds | Where-Object { $_ -and $_ -notmatch '^INFO' } | Select-Object -First 1 }
+        if (-not $avd) {
+            Write-Host "{{ style("error") }}No Android Virtual Device found. Create one in Android Studio, or set AVD.{{ NORMAL }}"
+            exit 1
+        }
+        Write-Host "  Starting emulator $avd"
+        $process = Start-Process -FilePath $emulator -ArgumentList '-avd', $avd -PassThru
+        $deadline = (Get-Date).AddMinutes(5)
+        while ((((& $adb shell getprop sys.boot_completed 2>$null) -join '').Trim()) -ne '1') {
+            if ($process.HasExited) {
+                Write-Host "{{ style("error") }}The emulator stopped.{{ NORMAL }}"
+                exit 1
+            }
+            if ((Get-Date) -gt $deadline) {
+                Write-Host "{{ style("error") }}The emulator did not boot in 5 minutes.{{ NORMAL }}"
+                exit 1
+            }
+            Start-Sleep -Seconds 2
+        }
+    }
+    .\gradlew.bat --no-daemon :app:installDebug
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $adb shell monkey -p {{ app_id }} -c android.intent.category.LAUNCHER 1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # Check tools for shared crate
 [no-cd]
 check-shared:

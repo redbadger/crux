@@ -57,30 +57,35 @@ This verifies that the required tools are installed.
 
 ## Running
 
+In each shell directory, `just run` builds the shell and opens it in a
+simulator, emulator or browser.
+
 ### Web (Leptos or Next.js)
 
 ```sh
 cd web-leptos  # or web-nextjs
-just serve
+just run
 ```
+
+The app opens in your browser.
 
 ### Android
 
 ```sh
 cd Android
-just open
+just run
 ```
 
-Build and run from Android Studio.
+The recipe installs the app on an attached device or emulator, and starts it.
+If no device is attached, the recipe starts an emulator first. To use Android Studio, run
+`just open`.
 
 ### Apple (iOS/macOS)
 
-Generate the Xcode project and open it:
-
 ```sh
 cd apple
-just generate
-just open
+just run
 ```
 
-Build and run from Xcode.
+The recipe builds the iOS app and starts it in the iOS Simulator. To use
+Xcode, run `just generate` and then `just open`.

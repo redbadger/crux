@@ -77,3 +77,8 @@ ci: check build test
 # open in Android Studio
 open:
     @just lib::open-android-studio
+
+# install the debug APK on a device or emulator and start the app
+run: typegen
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    @just lib::run-android com.crux.examples.counter.middleware

@@ -83,3 +83,8 @@ ci: typegen check build test
 serve: typegen install
     @echo '{{ style("command") }}serve:{{ NORMAL }}'
     pnpm dev
+
+# serve the app locally and open it in the browser when the server is ready
+run: typegen install
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    @just lib::serve-and-open pnpm dev

@@ -80,3 +80,8 @@ ci: install check test
 serve: install
     @echo '{{ style("command") }}serve:{{ NORMAL }}'
     pnpm tauri dev
+
+# build the app and open it in a desktop window
+run: install
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    pnpm tauri dev

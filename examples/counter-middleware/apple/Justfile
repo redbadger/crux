@@ -93,3 +93,9 @@ ci: check build test
 open:
     @echo '{{ style("command") }}open:{{ NORMAL }}'
     xed .
+
+# build the iOS app and run it in the iOS Simulator
+[macos]
+run: generate
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    @just lib::run-ios-simulator CounterApp.xcodeproj CounterApp-iOS
