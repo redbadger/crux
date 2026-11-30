@@ -100,3 +100,8 @@ ci: check build test
 open: assert-windows
     @echo '{{ style("command") }}open:{{ NORMAL }}'
     Start-Process CounterApp.sln
+
+# build the selected WinUI3 app and start it
+run: assert-windows build
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    $exe = Get-ChildItem 'CounterApp/bin/{{ platform }}' -Recurse -Filter CounterApp.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $exe) { throw 'Could not find CounterApp.exe under CounterApp/bin/{{ platform }}.' }; Start-Process $exe.FullName

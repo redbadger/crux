@@ -49,3 +49,8 @@ ci: check build test
 serve:
     @echo '{{ style("command") }}serve:{{ NORMAL }}'
     RUSTC_WRAPPER="" dx serve
+
+# serve the app locally and open it in the browser
+run:
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    RUSTC_WRAPPER="" dx serve --open true

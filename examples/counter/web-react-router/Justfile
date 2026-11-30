@@ -82,3 +82,8 @@ ci: check build test
 serve: typegen install wasm
     @echo '{{ style("command") }}serve:{{ NORMAL }}'
     pnpm dev
+
+# serve the app locally and open it in the browser
+run: typegen install wasm
+    @echo '{{ style("command") }}run:{{ NORMAL }}'
+    pnpm dev --open

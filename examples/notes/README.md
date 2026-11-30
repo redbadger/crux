@@ -18,8 +18,8 @@ Collaborative note editor demonstrating real-time sync between browser tabs.
 
 1. `cd web-nextjs`
 2. `just doctor` to check you have the right tools
-3. `just serve` to start the dev server
-4. Open the app in two browser tabs
+3. `just run` to start the dev server and open the app in the browser
+4. Open the app in a second browser tab
 5. Type in one tab and watch the text appear in the other
 
 ## Architecture

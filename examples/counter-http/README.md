@@ -28,5 +28,6 @@ The `shared` directory adds two capabilities on top of the basic counter:
 2. In the shell's directory, run `just doctor` to make sure you have the right
   tools installed
 3. Run `just dev` to generate code and build that shell
-4. For `apple` and `android` shells, open the IDE. For others, run `just serve`
-  in the shell directory.
+4. Run `just run` in the shell directory. This recipe builds the shell and
+  opens it in the iOS Simulator, an Android emulator or a browser. To use the
+  IDE, run `just open`.

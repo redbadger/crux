@@ -31,9 +31,9 @@ The `shared` directory is a crate that implements the shared crux core. It conta
 2. In the shell's directory, run `just doctor` to make sure you have the right
   tools installed
 3. Run `just dev` to generate code and build that shell
-4. For `apple`, `Android`, and `windows` shells, open the IDE (Xcode,
-  Android Studio, or Visual Studio). For `tui`, run `just run`. For others,
-  run `just serve` in the shell directory.
+4. Run `just run` in the shell directory. This recipe builds the shell and
+  opens it in a simulator, emulator, browser, desktop window or terminal. To
+  use the IDE (Xcode, Android Studio or Visual Studio), run `just open`.
 
 ### On Windows
 
