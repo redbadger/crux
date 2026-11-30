@@ -4,6 +4,8 @@
  * @type {import('next').NextConfig}
  */
 const nextConfig = {
+  // stop `next dev` from writing an AGENTS.md into this directory
+  agentRules: false,
   /* config options here */
   turbopack: {
     // Empty config to acknowledge Turbopack usage and silence webpack config warning
