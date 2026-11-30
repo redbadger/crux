@@ -73,7 +73,9 @@ Your repo's directory structure might now look something like this
 This shared Android library (`aar`) is going to wrap our shared Rust library.
 
 Under `File -> New -> New Module`, choose "Android Library" and give it the "Module name"
-`shared`. Set the "Package name" to match your Android namespace.
+`shared`. Set the "Package name" to `com.crux.examples.counter.shared`. Each
+Android module needs its own namespace, so this is the app namespace with
+`.shared` added.
 
 Again, set the "Build configuration language" to `Kotlin DSL (build.gradle.kts)`.
 
@@ -145,8 +147,8 @@ When you have edited the Gradle files, don't forget to click "sync now".
 ```
 
 As you can see, The `sourceSets` directive in the shared library Gradle 
-file points both `kotlin.srcDirs` and `jniLibs.srcDirs` at the `generated`
-directory. Let's populate it.
+file adds the `generated` directory to both `kotlin.directories` and
+`jniLibs.directories`. Let's populate it.
 
 First generate the data types using `codegen`:
 
