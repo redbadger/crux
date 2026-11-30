@@ -35,9 +35,12 @@ check:
     @echo '{{ style("command") }}check:{{ NORMAL }}'
     swiftlint lint CounterApp/
 
+# The codegen binary does not delete files that it no longer writes, so
+# `typegen` deletes its output first.
 # generates Swift types via codegen binary
 typegen:
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
+    rm -rf generated/App
     RUST_LOG=info cargo run \
         --package shared \
         --bin codegen \

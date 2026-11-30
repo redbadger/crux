@@ -27,10 +27,13 @@ check: typegen install
     node_modules/.bin/oxlint
     node_modules/.bin/oxfmt --check
 
+# The codegen binary does not delete files that it no longer writes, so
+# `typegen` deletes its output first.
 # generate types for typescript (needs the wasm package: the generated
 # package.json depends on it by path, and typegen runs `pnpm install`)
 typegen: wasm
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
+    rm -rf generated/types
     RUST_LOG=info cargo run \
         --package shared \
         --bin codegen \

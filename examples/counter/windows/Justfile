@@ -59,9 +59,12 @@ check: assert-windows typegen pack
     @echo '{{ style("command") }}check:{{ NORMAL }}'
     dotnet format CounterApp/CounterApp.csproj --verify-no-changes --verbosity minimal
 
+# The codegen binary does not delete files that it no longer writes, so
+# `typegen` deletes its output first.
 # generate C# types via the codegen binary
 typegen: assert-windows
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
+    if (Test-Path generated/types) { Remove-Item generated/types -Recurse -Force }
     $env:RUST_LOG='info'; cargo run --package shared --bin codegen --features codegen,facet_typegen -- --language csharp --output-dir generated/types
 
 # pack the C# FFI bindings + native dll into a local NuGet via BoltFFI
