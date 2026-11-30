@@ -61,10 +61,13 @@ package: install-targets
     @echo '{{ style("command") }}package:{{ NORMAL }}'
     boltffi pack android {{ overlay }}
 
+# The codegen binary does not delete files that it no longer writes, so
+# `typegen` deletes its output first.
 # generate Kotlin app types
 [unix]
 typegen: package
     @echo '{{ style("command") }}typegen:{{ NORMAL }}'
+    rm -rf generated/com
     RUST_LOG=info cargo run \
         --package shared \
         --bin codegen \
@@ -78,6 +81,7 @@ typegen: package
 typegen: package
     $ErrorActionPreference = 'Stop'
     Write-Host "{{ style("command") }}typegen:{{ NORMAL }}"
+    if (Test-Path generated/com) { Remove-Item -Recurse -Force generated/com }
     $env:RUST_LOG='info'
     cargo run --package shared --bin codegen --features codegen,facet_typegen -- --language kotlin --output-dir generated
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
