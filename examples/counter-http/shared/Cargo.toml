@@ -50,7 +50,3 @@ workspace = true
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["yaml"] }
 crux_core = { workspace = true, features = ["testing"] }
-
-# wasm
-[target.'cfg(target_family = "wasm")'.dependencies]
-getrandom = { version = "=0.3.4", features = ["wasm_js"] }
