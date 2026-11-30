@@ -22,10 +22,9 @@ kotlin_version := "2.4.21"
 
 # kotlinx-coroutines, on which the generated Kotlin package depends. `Core`
 # uses CoroutineScope, launch and StateFlow, and none of them are in the
-# standard library. The generator is the source of truth
-# (KOTLIN_COROUTINES_VERSION in crux_core). This pin makes sure that the
-# Android shells and the jar that CI fetches for the tests name the version
-# that the generated build.gradle.kts requests.
+# standard library. The generator writes no build.gradle.kts, so this pin is
+# the source of truth. `just check-versions` makes sure that the Android shells
+# and the jar that CI fetches for the tests use this version.
 kotlinx_coroutines_version := "1.10.2"
 
 # Check if a tool is installed, report status (does not fail build)
