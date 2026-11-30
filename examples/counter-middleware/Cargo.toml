@@ -24,7 +24,6 @@ boltffi = "=0.32.1"
 crux_core = { path = "../../crux_core" }
 crux_http = { path = "../../crux_http" }
 serde = "1.0.229"
-js-sys = "0.3.107"                        # FIXME: bring into crux_core, make conditional
 
 [profile]
 
