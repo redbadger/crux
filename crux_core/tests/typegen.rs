@@ -1374,6 +1374,88 @@ mod facet_clash_test {
             "unexpected message: {message}"
         );
     }
+
+    pub mod feature {
+        use crux_core::{Command, macros::effect, render::RenderOperation};
+        use facet::Facet;
+
+        use super::{Event, ViewModel};
+
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub enum Effect {
+            Render(RenderOperation),
+        }
+
+        #[derive(Default)]
+        pub struct App;
+
+        impl crux_core::App for App {
+            type Event = Event;
+            type Model = ();
+            type ViewModel = ViewModel;
+            type Effect = Effect;
+
+            fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+                Command::done()
+            }
+
+            fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+                ViewModel
+            }
+        }
+
+        #[allow(clippy::unsafe_derive_deserialize)]
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub struct Core {
+            pub whoops: String,
+        }
+    }
+
+    pub mod other {
+        use facet::Facet;
+
+        #[allow(clippy::unsafe_derive_deserialize)]
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Other")]
+        pub struct Core {
+            pub ok: String,
+        }
+    }
+
+    #[test]
+    fn a_reserved_name_clashes_in_the_effect_namespace() {
+        let error = TypeRegistry::new()
+            .register_app::<feature::App>()
+            .expect("should register the app")
+            .register_type::<feature::Core>()
+            .expect("should register the clashing type")
+            .build()
+            .err()
+            .expect("should reject the clashing type");
+
+        let TypeGenError::Generation(message) = error else {
+            panic!("expected a generation error");
+        };
+        assert!(
+            message.contains("`Core` is generated for the shell API"),
+            "unexpected message: {message}"
+        );
+    }
+
+    #[test]
+    fn a_reserved_name_is_allowed_outside_the_effect_namespace() {
+        TypeRegistry::new()
+            .register_app::<feature::App>()
+            .expect("should register the app")
+            .register_type::<Core>()
+            .expect("should register the root type")
+            .register_type::<other::Core>()
+            .expect("should register the other-namespace type")
+            .build()
+            .expect("should allow reserved names outside the effect namespace");
+    }
 }
 
 /// A request effect whose output is `()` should generate a Swift dispatcher

@@ -184,8 +184,8 @@ impl Export for () {
     }
 }
 
-/// Names the generated shell API claims in the root namespace of every
-/// generated package. A registered type using one of these would be silently
+/// Names the generated shell API claims in the primary effect's namespace.
+/// A registered type in that namespace using one of these would be silently
 /// shadowed, so [`TypeRegistry::build`] rejects it instead.
 const RESERVED_TYPE_NAMES: &[&str] = &[
     "OperationKind",
@@ -391,10 +391,14 @@ impl TypeRegistry {
 /// Rejects registered types and effect variants that would collide with the
 /// generated effect handler API.
 fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
-    use facet_generate::reflection::format::Namespace;
+    let Some(primary) = effects.first() else {
+        return Ok(());
+    };
 
     for name in registry.keys() {
-        if name.namespace == Namespace::Root && RESERVED_TYPE_NAMES.contains(&name.name.as_str()) {
+        if name.namespace == primary.effect.namespace
+            && RESERVED_TYPE_NAMES.contains(&name.name.as_str())
+        {
             return Err(TypeGenError::Generation(format!(
                 "`{}` is generated for the shell API, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`.",
                 name.name
