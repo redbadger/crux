@@ -414,17 +414,66 @@ fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), Typ
     }
 
     for effect in effects {
+        let registry_variants = match registry.get(&effect.effect) {
+            Some(facet_generate::reflection::format::ContainerFormat::Enum(variants, _, _)) => {
+                Some(variants)
+            }
+            _ => None,
+        };
         for variant in &effect.variants {
-            if variant.ident == "OperationKind" {
+            // The name in the registry is the one after `#[facet(rename)]`.
+            // Each language respells it, so the name that collides can differ
+            // from the Rust identifier.
+            let registry_name = registry_variants
+                .and_then(|variants| variants.get(&u32::try_from(variant.index).ok()?))
+                .map_or(variant.ident.as_str(), |named| named.name.as_str());
+
+            if let Some(collision) =
+                operation_kind_collision(&effect.effect.name, variant.ident.as_str(), registry_name)
+            {
                 return Err(TypeGenError::Generation(format!(
-                    "effect `{}` has a variant called `OperationKind`, which collides with the generated operation kind accessor. Rename the variant.",
-                    effect.effect.name
+                    "variant `{}` of effect `{}` collides with the generated {collision}. Rename the variant with `#[facet(rename = \"...\")]`.",
+                    variant.ident, effect.effect.name
                 )));
             }
         }
     }
 
     Ok(())
+}
+
+/// Describes the generated `OperationKind` name that a variant of the effect
+/// enum `effect` would take, or returns `None` if the variant does not take
+/// one.
+///
+/// `ident` is the Rust identifier of the variant, and `registry_name` is its
+/// name in the registry (after any `#[facet(rename)]`). The check compares the
+/// name that each language emits: the C# emitter and the Swift emitter respell
+/// the registry name, but Kotlin and TypeScript use it as it is.
+fn operation_kind_collision(effect: &str, ident: &str, registry_name: &str) -> Option<String> {
+    const KIND: &str = "OperationKind";
+
+    if ident == KIND || registry_name == KIND {
+        return Some(format!(
+            "`{KIND}` type, because the variant is called `{KIND}`"
+        ));
+    }
+
+    let record = plugins::csharp_variant_record(effect, registry_name);
+    if record == KIND {
+        return Some(format!(
+            "`{KIND}` type, because the C# record of the variant is called `{record}`"
+        ));
+    }
+
+    let case = swift::case_name(registry_name);
+    if case == "operationKind" {
+        return Some(format!(
+            "`operationKind` accessor, because the Swift case of the variant is called `{case}`"
+        ));
+    }
+
+    None
 }
 
 /// Removes the file or folder at `path`. A path that does not exist is not an

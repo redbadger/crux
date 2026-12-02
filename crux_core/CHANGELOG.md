@@ -193,7 +193,9 @@ and this project adheres to
   generated names (`OperationKind`, `EffectSink`/`IEffectSink`,
   `EffectHandler`/`IEffectHandler`, `EffectDispatcher`) are now reserved:
   `TypeRegistry::build` reports an error if a shared type or an effect variant
-  claims one.
+  claims one. For a variant, the check uses the name that each language emits,
+  so `operation_kind` and `#[facet(rename = "operation_kind")]` are rejected
+  too: C# spells both as the record `OperationKind`.
 
   The plugins use the `after_type` plugin hook of `facet_generate`, which
   fires for every top-level type, and the helpers that it exposes for them.
