@@ -10,7 +10,10 @@ use facet_generate::generation::{
 };
 
 use super::{
-    super::{Variant, csharp_newtype_property, csharp_variant_record, lower_camel},
+    super::{
+        Variant, csharp_namespace, csharp_newtype_property, csharp_type_name,
+        csharp_variant_record, lower_camel,
+    },
     Matched,
 };
 
@@ -53,7 +56,11 @@ fn emit_handler(
 ) -> io::Result<()> {
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
-    writeln!(w, "/// Handles every effect <c>{}</c> can carry.", m.name)?;
+    writeln!(
+        w,
+        "/// Handles every effect <c>{}</c> can carry.",
+        csharp_type_name(m.name)
+    )?;
     writeln!(w, "///")?;
     writeln!(
         w,
@@ -117,8 +124,8 @@ fn emit_dispatcher(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    let ns = &config.module_name;
-    let effect = m.name;
+    let ns = &csharp_namespace(config);
+    let effect = csharp_type_name(m.name);
 
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
@@ -158,7 +165,7 @@ fn emit_dispatcher(
     w.indent();
     for variant in &m.variants {
         let binding = escape_identifier(&lower_camel(variant.name)).into_owned();
-        let record = csharp_variant_record(effect, variant.name);
+        let record = csharp_variant_record(&effect, variant.name);
         writeln!(w, "case {ns}.{effect}.{record} {binding}:")?;
         w.indent();
         let operation = format!("{binding}.{}", csharp_newtype_property(&record));

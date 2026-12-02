@@ -395,6 +395,11 @@ and this project adheres to
   ([redbadger/facet-generate#270](https://github.com/redbadger/facet-generate/issues/270)).
   The generated `OperationKind` property, `EffectDispatcher` and `Core` refer
   to the record by that name. The Bincode variant index does not change.
+- **C#: an effect with a name that is not in `UpperCamelCase` builds.** The
+  record of the effect `my_effect` is `MyEffect`
+  ([redbadger/facet-generate#289](https://github.com/redbadger/facet-generate/issues/289)).
+  The generated `OperationKind` property, `EffectDispatcher` and `Core` refer
+  to the record by that name.
 
 ### ⚙️ Miscellaneous Tasks
 

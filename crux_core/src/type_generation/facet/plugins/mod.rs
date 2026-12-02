@@ -181,6 +181,31 @@ pub fn lower_camel(name: &str) -> String {
     name.to_lower_camel_case()
 }
 
+/// The C# name of the type with the registry name `name`: `name` in
+/// `UpperCamelCase`, as the C# emitter declares it. For example, the record
+/// of `#[facet(rename = "my_effect")]` is `MyEffect`.
+///
+/// This is the rule of `facet_generate::generation::csharp::naming::type_case`,
+/// which is not public.
+pub fn csharp_type_name(name: &str) -> String {
+    name.to_upper_camel_case()
+}
+
+/// The C# namespace of the module that `config` describes: each segment of
+/// the module name in `UpperCamelCase`, as the C# emitter declares it. For
+/// example, the module `example.shared` is the namespace `Example.Shared`.
+///
+/// This is the rule of `facet_generate::generation::csharp::emitter::namespace_name`,
+/// which is not public.
+pub fn csharp_namespace(config: &CodeGeneratorConfig) -> String {
+    config
+        .module_name
+        .split('.')
+        .map(csharp_type_name)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 /// The name of the C# record for the variant `variant` of the effect enum
 /// `effect`.
 ///
@@ -193,8 +218,8 @@ pub fn lower_camel(name: &str) -> String {
 /// which is not public. The two must give the same name, because the C#
 /// emitter declares the record and the plugins refer to it.
 pub fn csharp_variant_record(effect: &str, variant: &str) -> String {
-    let record = variant.to_upper_camel_case();
-    if record == effect.to_upper_camel_case() {
+    let record = csharp_type_name(variant);
+    if record == csharp_type_name(effect) {
         format!("{record}_")
     } else {
         record

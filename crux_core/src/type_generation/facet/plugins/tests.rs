@@ -188,7 +188,7 @@ where
 }
 
 /// [`emit`] for a fixture other than the default one. The registry must
-/// contain `Effect`, `Event` and `ViewModel`.
+/// contain `Event`, `ViewModel` and the first effect of the fixture.
 fn emit_from<Language: Requalify, F>(
     (registry, effects): (Registry, Vec<EffectMeta>),
     hook: F,
@@ -208,7 +208,7 @@ where
 
     let (name, format) = registry
         .iter()
-        .find(|(name, _)| name.name == "Effect")
+        .find(|(name, _)| **name == effects[0].effect)
         .expect("the registry should contain the effect");
     let container = Container::from((name, format));
     let ctx = EmitContext::top_level(&container, &config);
@@ -1107,4 +1107,79 @@ fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
         !source.contains("Shared.Effect.Effect "),
         "expected no reference to a record `Effect.Effect`:\n{source}"
     );
+}
+
+/// An effect with a name that is not in `UpperCamelCase`. In C#, its record
+/// is `MyEffect`.
+fn effect_named_in_snake_case() -> (Registry, Vec<EffectMeta>) {
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(rename = "my_effect")]
+    enum SnakeFfi {
+        Render(RenderOperation),
+        Http(HttpRequest),
+    }
+
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_type::<SnakeFfi>()
+        .expect("should register the effect")
+        .register_type::<HttpResult>()
+        .expect("should register the request output")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_effect::<SnakeFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .variant::<HttpRequest>("Http")
+        .expect("Http")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// Each C# plugin refers to the record of the effect by the name that the
+/// emitter gives it.
+#[test]
+fn csharp_refers_to_an_effect_by_its_record() {
+    let source = emit_from::<CSharp, _>(effect_named_in_snake_case(), |w, ctx, effects, app| {
+        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+        let operation_kind = OperationKindPlugin::new(&effects);
+        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
+    });
+
+    for expected in [
+        "Shared.MyEffect.Http => Shared.OperationKind.Request,",
+        "case Shared.MyEffect.Http http:",
+        "if (request.Effect is Shared.MyEffect.Render)",
+    ] {
+        assert!(
+            source.contains(expected),
+            "expected `{expected}` in the generated C#:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("my_effect"),
+        "expected no reference to `my_effect`:\n{source}"
+    );
+}
+
+/// A C# namespace is the module name with each segment in `UpperCamelCase`.
+#[test]
+fn csharp_namespace_follows_the_emitter() {
+    let namespace =
+        |module: &str| super::csharp_namespace(&CodeGeneratorConfig::new(module.to_string()));
+
+    assert_eq!(namespace("Shared"), "Shared");
+    assert_eq!(namespace("example.shared"), "Example.Shared");
+    assert_eq!(namespace("shared_types"), "SharedTypes");
 }

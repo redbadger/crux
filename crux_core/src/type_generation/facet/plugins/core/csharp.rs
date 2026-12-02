@@ -13,7 +13,7 @@ use facet_generate::{
 };
 
 use super::{
-    super::{Matched, csharp_variant_record},
+    super::{Matched, csharp_namespace, csharp_type_name, csharp_variant_record},
     AppMeta, BoltFfi, render,
 };
 
@@ -118,8 +118,8 @@ fn emit_core(
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> io::Result<()> {
-    let ns = &config.module_name;
-    let effect = m.name;
+    let ns = &csharp_namespace(config);
+    let effect = csharp_type_name(m.name);
     let render = m
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
@@ -207,7 +207,7 @@ fn emit_core(
         config,
         &Names {
             ns,
-            effect,
+            effect: &effect,
             render: render.name,
             event: &event,
             event_param: &event_param,
