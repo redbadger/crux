@@ -774,4 +774,4 @@ larger one.
   and TypeScript, and every shell then has to alias one of them at the
   import. The bundled capabilities avoid this with verb+noun names such as
   `SetValue`, and your own operations are worth naming the same way.
-- Facet type generation requires `facet_generate` 0.22.5 or later.
+- Facet type generation requires `facet_generate` 0.22.6 or later.

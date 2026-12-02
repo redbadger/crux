@@ -25,11 +25,7 @@ mod tests;
 use facet_generate::{
     generation::{
         CodeGeneratorConfig, PackageLocation,
-        csharp::{self, CSharp},
-        kotlin::{self, Kotlin},
-        plugin::EmitContext,
-        swift::{self, Swift},
-        typescript::{self, TypeScript},
+        plugin::{EmitContext, Requalify},
     },
     reflection::format::{
         ContainerFormat, Format, FormatHolder as _, QualifiedTypeName, VariantFormat,
@@ -55,71 +51,6 @@ pub const SWIFT_AVAILABILITY: &str = "@available(macOS 10.15, iOS 13.0, tvOS 13.
 /// [`SWIFT_AVAILABILITY`].
 pub const SWIFT_OBSERVABLE_AVAILABILITY: &str =
     "@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)";
-
-/// How a language's emitter spells a reference to a type.
-///
-/// The formats an [`EmitContext`] carries are already in the emitter's
-/// spelling, but a name Crux recorded itself — the app's event and view model,
-/// an operation's output — is in registry spelling, and has to be respelled
-/// exactly once before it is rendered or looked up in
-/// [`CodeGeneratorConfig::is_enum`]. A second pass is not harmless: for C#,
-/// Kotlin and TypeScript it qualifies an already-qualified name again.
-pub trait Requalify {
-    /// The language's `requalify`, e.g. [`csharp::requalify`].
-    fn requalify(config: &CodeGeneratorConfig, name: &QualifiedTypeName) -> QualifiedTypeName;
-
-    /// `format` with every type name in it respelled, by the language's
-    /// `requalify_format`, e.g. [`csharp::requalify_format`].
-    fn requalify_format(config: &CodeGeneratorConfig, format: &Format) -> Format;
-}
-
-impl Requalify for Swift {
-    fn requalify(config: &CodeGeneratorConfig, name: &QualifiedTypeName) -> QualifiedTypeName {
-        swift::requalify(config, name)
-    }
-
-    fn requalify_format(config: &CodeGeneratorConfig, format: &Format) -> Format {
-        let mut format = format.clone();
-        swift::requalify_format(config, &mut format);
-        format
-    }
-}
-
-impl Requalify for Kotlin {
-    fn requalify(config: &CodeGeneratorConfig, name: &QualifiedTypeName) -> QualifiedTypeName {
-        kotlin::requalify(config, name)
-    }
-
-    fn requalify_format(config: &CodeGeneratorConfig, format: &Format) -> Format {
-        let mut format = format.clone();
-        kotlin::requalify_format(config, &mut format);
-        format
-    }
-}
-
-impl Requalify for TypeScript {
-    fn requalify(config: &CodeGeneratorConfig, name: &QualifiedTypeName) -> QualifiedTypeName {
-        typescript::requalify(config, name)
-    }
-
-    fn requalify_format(config: &CodeGeneratorConfig, format: &Format) -> Format {
-        let mut format = format.clone();
-        typescript::requalify_format(config, &mut format);
-        format
-    }
-}
-
-impl Requalify for CSharp {
-    fn requalify(config: &CodeGeneratorConfig, name: &QualifiedTypeName) -> QualifiedTypeName {
-        csharp::requalify(config, name)
-    }
-
-    fn requalify_format(config: &CodeGeneratorConfig, format: &Format) -> Format {
-        let mut format = format.clone();
-        csharp::requalify_format(config, &mut format);
-        format
-    }
-}
 
 /// One variant of an effect enum, as the plugins see it: the registry's view
 /// of the variant (its emitted name and payload type) paired with what the
@@ -191,7 +122,11 @@ pub fn matched<'a, Language: Requalify>(
         variants.push(Variant {
             name: named.name.as_str(),
             kind: meta.kind,
-            output: output_of(meta).map(|format| Language::requalify_format(ctx.config, format)),
+            output: output_of(meta).map(|format| {
+                let mut format = format.clone();
+                Language::requalify_format(ctx.config, &mut format);
+                format
+            }),
             operation: operation.as_ref(),
             render: meta.render,
             doc: &meta.doc,

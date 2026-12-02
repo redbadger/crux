@@ -157,15 +157,7 @@ fn app_meta(registry: &Registry) -> AppMeta {
 /// reference is respelled for `Language`, and the enum names the config looks up are
 /// respelled with them. The keys stay in registry spelling.
 fn respell<Language: Requalify>(registry: &Registry, config: &mut CodeGeneratorConfig) -> Registry {
-    let respell = |set: &std::collections::BTreeSet<_>| {
-        set.iter()
-            .map(|name| Language::requalify(config, name))
-            .collect()
-    };
-    let enums = respell(&config.enum_type_names);
-    let unit_enums = respell(&config.unit_variant_enums);
-    config.enum_type_names = enums;
-    config.unit_variant_enums = unit_enums;
+    Language::requalify_enums(config, registry);
 
     let mut registry = registry.clone();
     for format in registry.values_mut() {
