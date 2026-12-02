@@ -269,6 +269,18 @@ Before each run, type generation deletes `node_modules`, `pnpm-lock.yaml` and
 build then cannot stop `pnpm install`, and `tsc` always compiles the new
 sources.
 
+The `package.json` of the package has `typescript` as its dev dependency, with
+the range `^7.0.2`. Type generation builds the package with this TypeScript
+version. To use a different range, for example the range that your web shell
+uses, call `CodeGenerator::typescript_version`:
+
+```rust,ignore
+let typegen = TypeRegistry::new()
+    .register_app::<Counter>()?
+    .build()?
+    .typescript_version("^7.1.0");
+```
+
 ## Operation kinds and the effect handler API
 
 A shell holding a `Request { id, effect }` has to know two things that

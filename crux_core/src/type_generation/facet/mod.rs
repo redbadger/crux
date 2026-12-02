@@ -203,6 +203,11 @@ const RESERVED_TYPE_NAMES: &[&str] = &[
     FFI_BRIDGE_FILE,
 ];
 
+/// The range of the `typescript` dev dependency in the `package.json` that
+/// [`CodeGenerator::typescript`] writes, unless the app sets a different range
+/// with [`CodeGenerator::typescript_version`].
+pub const DEFAULT_TYPESCRIPT_VERSION: &str = "^7.0.2";
+
 pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
@@ -216,6 +221,7 @@ pub struct CodeGenerator {
     handlers: bool,
     core: bool,
     boltffi: Option<BoltFfi>,
+    typescript_version: String,
 }
 
 /// The `TypeRegistry` struct stores the registered types so that they can be generated for foreign languages
@@ -383,6 +389,7 @@ impl TypeRegistry {
             app: self.app.clone(),
             handlers: true,
             core: true,
+            typescript_version: DEFAULT_TYPESCRIPT_VERSION.to_string(),
             boltffi: None,
         })
     }
@@ -712,6 +719,7 @@ impl CodeGenerator {
         remove_if_present(&output_dir.join("tsconfig.tsbuildinfo"))?;
 
         let mut installer = typescript::Installer::new(&config.package_name, output_dir)
+            .typescript_version(&self.typescript_version)
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
@@ -733,7 +741,6 @@ impl CodeGenerator {
                 "declaration": true,
                 "esModuleInterop": true,
                 "strict": true,
-                "esModuleInterop": true,
                 "skipLibCheck": true,
                 "forceConsistentCasingInFileNames": true
             }
@@ -818,6 +825,29 @@ impl CodeGenerator {
     #[must_use]
     pub fn boltffi(mut self, boltffi: BoltFfi) -> Self {
         self.boltffi = Some(boltffi);
+        self
+    }
+
+    /// Sets the range of the `typescript` dev dependency in the `package.json`
+    /// that [`typescript`](Self::typescript) writes.
+    ///
+    /// The default is [`DEFAULT_TYPESCRIPT_VERSION`] (`^7.0.2`). The generated
+    /// package builds with this TypeScript version, so use the range that
+    /// your web shell uses. If the range is empty or has only whitespace,
+    /// [`typescript`](Self::typescript) returns an error before it writes
+    /// anything.
+    ///
+    /// ```rust
+    /// # use crux_core::type_generation::facet::TypeRegistry;
+    /// let typegen = TypeRegistry::new()
+    ///     .build()?
+    ///     .typescript_version("^7.1.0");
+    /// # let _ = typegen;
+    /// # Ok::<(), crux_core::type_generation::facet::TypeGenError>(())
+    /// ```
+    #[must_use]
+    pub fn typescript_version(mut self, version: impl Into<String>) -> Self {
+        self.typescript_version = version.into();
         self
     }
 

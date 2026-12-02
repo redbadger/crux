@@ -343,6 +343,14 @@ and this project adheres to
   carry variant index zero, and its errors number variants instead of naming
   them.
 
+- **`CodeGenerator::typescript_version` sets the TypeScript version of the
+  generated package.** `CodeGenerator::typescript` writes `typescript` as the
+  dev dependency in the `package.json` of the generated package. Then it builds
+  the package with that TypeScript version. The new builder method sets the
+  range, for example `.typescript_version("^7.1.0")`. The default range is
+  `^7.0.2` (it was `^5.8.3`), which agrees with the web shells in the examples.
+  The constant `DEFAULT_TYPESCRIPT_VERSION` holds the default range.
+
 ### 🐛 Bug Fixes
 
 - **Two shared types that generate the same name are now an error.** The type

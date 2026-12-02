@@ -148,7 +148,8 @@ mod facet_test {
     use crux_core::{
         OperationKind,
         type_generation::facet::{
-            BoltFfi, Config, Format, PackageLocation, TypeGenError, TypeRegistry,
+            BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Format, PackageLocation, TypeGenError,
+            TypeRegistry,
         },
     };
 
@@ -500,8 +501,8 @@ mod facet_test {
             serde_json::from_str(&manifest).expect("package.json should be valid JSON");
 
         assert_eq!(json["name"], "shared_types");
-        assert!(
-            json["devDependencies"]["typescript"].is_string(),
+        assert_eq!(
+            json["devDependencies"]["typescript"], DEFAULT_TYPESCRIPT_VERSION,
             "the fields that the installer wrote should stay"
         );
         assert_eq!(json["main"], "./shared_types.js");
@@ -538,6 +539,23 @@ mod facet_test {
                 "every export target should exist, but {module} does not"
             );
         }
+    }
+
+    /// `typescript_version` sets the range of the `typescript` dev dependency,
+    /// and `tsc` from that range builds the package.
+    #[test]
+    fn typescript_version_sets_the_dev_dependency() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript_version("~6.0.3")
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("typescript type generation should succeed");
+
+        let manifest =
+            fs::read_to_string(dir.path().join("package.json")).expect("should write package.json");
+        let json: serde_json::Value =
+            serde_json::from_str(&manifest).expect("package.json should be valid JSON");
+        assert_eq!(json["devDependencies"]["typescript"], "~6.0.3");
     }
 
     /// `typescript()` fails unless `tsc` accepts the module, so success means
