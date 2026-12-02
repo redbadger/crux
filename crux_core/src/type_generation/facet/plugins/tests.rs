@@ -184,7 +184,23 @@ where
         &AppMeta,
     ) -> std::io::Result<()>,
 {
-    let (registry, effects) = fixture();
+    emit_from::<Language, F>(fixture(), hook)
+}
+
+/// [`emit`] for a fixture other than the default one. The registry must
+/// contain `Effect`, `Event` and `ViewModel`.
+fn emit_from<Language: Requalify, F>(
+    (registry, effects): (Registry, Vec<EffectMeta>),
+    hook: F,
+) -> String
+where
+    F: FnOnce(
+        &mut IndentedWriter<&mut Vec<u8>>,
+        &EmitContext<'_>,
+        &[EffectMeta],
+        &AppMeta,
+    ) -> std::io::Result<()>,
+{
     let mut config = CodeGeneratorConfig::new("Shared".to_string());
     config.update_from(&registry);
     let app = app_meta(&registry);
@@ -997,5 +1013,98 @@ fn handler_swift_unit_output() {
              \x20           }"
         ),
         "expected non-unit request arm to keep binding `output`:\n{source}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// C# names
+// ---------------------------------------------------------------------------
+
+/// The record of a variant is the variant name in `UpperCamelCase`, with a
+/// trailing underscore when that is the name of the enum.
+#[test]
+fn csharp_variant_record_follows_the_emitter() {
+    assert_eq!(super::csharp_variant_record("Effect", "Render"), "Render");
+    assert_eq!(super::csharp_variant_record("Effect", "Effect"), "Effect_");
+    assert_eq!(
+        super::csharp_variant_record("my_effect", "MyEffect"),
+        "MyEffect_"
+    );
+    assert_eq!(
+        super::csharp_variant_record("Effect", "get_value"),
+        "GetValue"
+    );
+}
+
+/// An effect with a variant named like the effect, and a variant named
+/// `Value`. In C#, the record of the first is `Effect.Effect_`, and the
+/// property of the record `Effect.Value` is `Value_`.
+fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(rename = "Effect")]
+    enum ClashFfi {
+        Render(RenderOperation),
+        Effect(HttpRequest),
+        Value(Subscribe),
+    }
+
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_type::<ClashFfi>()
+        .expect("should register the effect")
+        .register_type::<HttpResult>()
+        .expect("should register the request output")
+        .register_type::<Message>()
+        .expect("should register the stream output")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_effect::<ClashFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .variant::<HttpRequest>("Effect")
+        .expect("Effect")
+        .variant::<Subscribe>("Value")
+        .expect("Value")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// Each C# plugin refers to the record of a variant by the name that the
+/// emitter gives it.
+#[test]
+fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
+    let source = emit_from::<CSharp, _>(variant_named_like_its_effect(), |w, ctx, effects, app| {
+        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+        let operation_kind = OperationKindPlugin::new(&effects);
+        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
+    });
+
+    for expected in [
+        "Shared.Effect.Effect_ => Shared.OperationKind.Request,",
+        "case Shared.Effect.Effect_ effect:",
+        "_ = DispatchEffect(effect.Value, id);",
+        "case Shared.Effect.Value value:",
+        "_handler.Value(value.Value_, new DelegateEffectSink<Message>(item =>",
+        "if (request.Effect is Shared.Effect.Render)",
+    ] {
+        assert!(
+            source.contains(expected),
+            "expected `{expected}` in the generated C#:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("Shared.Effect.Effect "),
+        "expected no reference to a record `Effect.Effect`:\n{source}"
     );
 }

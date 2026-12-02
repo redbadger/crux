@@ -1568,6 +1568,117 @@ mod facet_swift_unit_output {
     }
 }
 
+/// An app whose effect has a variant named like the effect, and a variant
+/// named `Value`. C# does not let a member have the name of the type that
+/// holds it (CS0542). So the record of the variant `Effect` is
+/// `Effect.Effect_`, and the property of the record `Effect.Value` is
+/// `Value_`.
+///
+/// These tests do not compile the Kotlin. For this effect, facet-generate
+/// writes a Kotlin class `Effect` inside the interface `Effect`, and `kotlinc`
+/// rejects it.
+#[cfg(feature = "facet_typegen")]
+mod facet_variant_named_like_its_effect {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+    // The variant `Effect` of `Effect` is the case that these tests check.
+    #![allow(clippy::enum_variant_names)]
+
+    use crux_core::{
+        Command,
+        macros::{Operation, effect},
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeRegistry},
+    };
+    use facet::Facet;
+    use serde::{Deserialize, Serialize};
+
+    use super::toolchain::{build, swift_build};
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        None,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel;
+
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(request, output = u32)]
+    pub struct Count;
+
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(notify)]
+    pub struct Measure;
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        Effect(Count),
+        Value(Measure),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel
+        }
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .build()
+            .expect("should build the registry")
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("Example.Shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        swift_build(&dir.path().join("App"));
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the module.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated module");
+    }
+}
+
 /// Helpers that compile generated code with the toolchain of each shell
 /// language. A test skips a toolchain that is not installed, unless
 /// `CRUX_REQUIRE_SHELL_TOOLCHAINS` is set.

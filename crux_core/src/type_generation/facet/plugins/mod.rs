@@ -31,7 +31,7 @@ use facet_generate::{
         ContainerFormat, Format, FormatHolder as _, QualifiedTypeName, VariantFormat,
     },
 };
-use heck::ToLowerCamelCase;
+use heck::{ToLowerCamelCase, ToUpperCamelCase};
 
 pub(super) use core::{CorePlugin, FFI_BRIDGE_FILE};
 pub(super) use handler::EffectHandlerPlugin;
@@ -179,6 +179,38 @@ pub fn output_types(effect: &EffectMeta) -> Vec<QualifiedTypeName> {
 /// for a member derived from a type or variant name.
 pub fn lower_camel(name: &str) -> String {
     name.to_lower_camel_case()
+}
+
+/// The name of the C# record for the variant `variant` of the effect enum
+/// `effect`.
+///
+/// The name is `variant` in `UpperCamelCase`. C# does not let a nested type
+/// have the name of the type that holds it (CS0542). If the name is the name
+/// of the enum in `UpperCamelCase`, it gets a trailing underscore, so the
+/// variant `Effect` of `enum Effect` is the record `Effect.Effect_`.
+///
+/// This is a copy of `facet_generate::generation::csharp::naming::variant_record_name`,
+/// which is not public. The two must give the same name, because the C#
+/// emitter declares the record and the plugins refer to it.
+pub fn csharp_variant_record(effect: &str, variant: &str) -> String {
+    let record = variant.to_upper_camel_case();
+    if record == effect.to_upper_camel_case() {
+        format!("{record}_")
+    } else {
+        record
+    }
+}
+
+/// The name of the property that holds the operation in the C# record
+/// `record` of an effect variant: `Value`, or `Value_` if the record is
+/// `Value`.
+///
+/// C# does not let a member have the name of the type that holds it (CS0542),
+/// so the C# emitter adds a trailing underscore to such a property. This is
+/// the rule of `facet_generate::generation::csharp::naming::variant_properties`
+/// for a newtype variant, which is not public.
+pub fn csharp_newtype_property(record: &str) -> &'static str {
+    if record == "Value" { "Value_" } else { "Value" }
 }
 
 /// Whether the dispatcher will serialize an output, which is what needs a

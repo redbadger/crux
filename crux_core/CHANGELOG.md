@@ -389,6 +389,12 @@ and this project adheres to
   clear, or any item after an abort, crashed the core. A malformed item is
   still an error. `Request::resolve` in a Rust shell still returns
   `ResolveError::FinishedMany`.
+- **C#: an effect with a variant named like the effect builds.** C# does not
+  let a nested type have the name of the type that holds it (CS0542). The
+  record of the variant `Effect` in `enum Effect` is now `Effect.Effect_`
+  ([redbadger/facet-generate#270](https://github.com/redbadger/facet-generate/issues/270)).
+  The generated `OperationKind` property, `EffectDispatcher` and `Core` refer
+  to the record by that name. The Bincode variant index does not change.
 
 ### ⚙️ Miscellaneous Tasks
 

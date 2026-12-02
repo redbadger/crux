@@ -12,7 +12,10 @@ use facet_generate::{
     reflection::format::Format,
 };
 
-use super::{super::Matched, AppMeta, BoltFfi, render};
+use super::{
+    super::{Matched, csharp_variant_record},
+    AppMeta, BoltFfi, render,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -312,7 +315,8 @@ fn emit_methods(
     writeln!(w, "foreach (var request in requests)")?;
     writeln!(w, "{{")?;
     w.indent();
-    writeln!(w, "if (request.Effect is {ns}.{effect}.{render})")?;
+    let record = csharp_variant_record(effect, render);
+    writeln!(w, "if (request.Effect is {ns}.{effect}.{record})")?;
     writeln!(w, "{{")?;
     w.indent();
     writeln!(w, "View = ReadView();")?;
