@@ -251,22 +251,45 @@ pub fn serializes_output(effects: &[EffectMeta]) -> bool {
     })
 }
 
-/// Where the TypeScript bincode runtime lives, resolved the same way the
-/// bincode plugin resolves the serde runtime.
+/// Where the TypeScript bincode runtime lives: `./bincode`, or the import path
+/// of the external package for the `bincode` namespace.
+///
+/// facet-generate imports an external package by the same rule, so the import
+/// agrees with the dependency in `package.json`:
+///
+/// * A [`PackageLocation::Path`] package is imported as its `for_namespace`,
+///   then `/` and the `module_name` if it has one.
+/// * A [`PackageLocation::Url`] package is imported as the last segment of
+///   the URL, or the last two segments for a scoped `@scope/name` package.
+///   A `?` query, a `#` fragment, trailing slashes and a `.git` suffix are
+///   not part of the name. The `module_name` is not used, because C# reads it
+///   as the `NuGet` package ID.
+///
+/// This is a copy of `facet_generate::generation::typescript::import_path`,
+/// which is not public.
 pub fn bincode_import_path(config: &CodeGeneratorConfig) -> String {
-    config.external_packages.get("bincode").map_or_else(
-        || "./bincode".to_string(),
-        |package| match &package.location {
-            PackageLocation::Path(_) => {
-                let name = &package.for_namespace;
-                package
-                    .module_name
-                    .as_ref()
-                    .map_or_else(|| name.clone(), |module| format!("{name}/{module}"))
-            }
-            PackageLocation::Url(_) => package.for_namespace.clone(),
-        },
-    )
+    let Some(package) = config.external_packages.get("bincode") else {
+        return "./bincode".to_string();
+    };
+    match (&package.location, &package.module_name) {
+        (PackageLocation::Path(_), Some(module)) => format!("{}/{module}", package.for_namespace),
+        (PackageLocation::Path(_), None) => package.for_namespace.clone(),
+        (PackageLocation::Url(url), _) => npm_name_of_url(url),
+    }
+}
+
+/// The npm name of the package at `url`, as
+/// `facet_generate::generation::typescript::package_name` reads it.
+fn npm_name_of_url(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let segments: Vec<&str> = url.split('/').collect();
+    match segments.as_slice() {
+        [.., scope, name] if scope.starts_with('@') => format!("{scope}/{name}"),
+        [.., name] => (*name).to_string(),
+        [] => url.to_string(),
+    }
 }
 
 impl<'a> Matched<'a> {

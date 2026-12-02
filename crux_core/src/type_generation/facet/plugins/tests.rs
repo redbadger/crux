@@ -31,7 +31,8 @@ use crate::{
     // the fixture has to use the real one too.
     render::RenderOperation,
     type_generation::facet::{
-        AppMeta, BoltFfi, EffectMeta, EffectVariantMeta, PackageLocation, TypeRegistry,
+        AppMeta, BoltFfi, EffectMeta, EffectVariantMeta, ExternalPackage, PackageLocation,
+        TypeRegistry,
     },
 };
 
@@ -1182,4 +1183,148 @@ fn csharp_namespace_follows_the_emitter() {
     assert_eq!(namespace("Shared"), "Shared");
     assert_eq!(namespace("example.shared"), "Example.Shared");
     assert_eq!(namespace("shared_types"), "SharedTypes");
+}
+
+// ---------------------------------------------------------------------------
+// TypeScript import of the bincode runtime
+// ---------------------------------------------------------------------------
+
+/// A config with an external package for the `bincode` namespace.
+fn bincode_package(location: PackageLocation, module_name: Option<&str>) -> CodeGeneratorConfig {
+    let mut config = CodeGeneratorConfig::new("Shared".to_string());
+    config.external_packages.insert(
+        "bincode".to_string(),
+        ExternalPackage {
+            for_namespace: "bincode".to_string(),
+            location,
+            module_name: module_name.map(ToString::to_string),
+            version: None,
+        },
+    );
+    config
+}
+
+/// The import path of the bincode runtime is the import path that
+/// facet-generate gives an external package.
+#[test]
+fn bincode_import_path_follows_the_typescript_installer() {
+    let path = |location: PackageLocation, module_name: Option<&str>| {
+        super::bincode_import_path(&bincode_package(location, module_name))
+    };
+    let url = |url: &str| PackageLocation::Url(url.to_string());
+
+    assert_eq!(
+        super::bincode_import_path(&CodeGeneratorConfig::new("Shared".to_string())),
+        "./bincode"
+    );
+    assert_eq!(
+        path(PackageLocation::Path("../bincode".to_string()), None),
+        "bincode"
+    );
+    assert_eq!(
+        path(
+            PackageLocation::Path("../bincode".to_string()),
+            Some("runtime")
+        ),
+        "bincode/runtime"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/@example/bincode"), None),
+        "@example/bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode/"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode.git"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(
+            url("https://example.com/@example/bincode.git/?ref=main#readme"),
+            None
+        ),
+        "@example/bincode"
+    );
+    // C# reads the `module_name` of a `Url` package as the NuGet package ID,
+    // so TypeScript does not use it.
+    assert_eq!(
+        path(
+            url("https://example.com/js-bincode"),
+            Some("Example.Bincode")
+        ),
+        "js-bincode"
+    );
+}
+
+/// The generated TypeScript imports a `Url` package by the name of its
+/// `package.json` dependency.
+#[test]
+fn typescript_imports_a_url_package_by_its_dependency_name() {
+    let (registry, effects) = fixture();
+    let mut config = bincode_package(
+        PackageLocation::Url("https://example.com/@example/bincode.git".to_string()),
+        None,
+    );
+    config.update_from(&registry);
+    let app = app_meta(&registry);
+
+    let plugin = CorePlugin::new(&effects.into(), app, None);
+    assert_eq!(
+        EmitterPlugin::<TypeScript>::imports(&plugin, &config),
+        vec![r#"import { BincodeDeserializer } from "@example/bincode";"#.to_string()]
+    );
+}
+
+/// The copy of the upstream rule in `bincode_import_path` gives the path that
+/// facet-generate's own `BincodePlugin` gives the `serde` runtime, for the
+/// same package.
+#[test]
+fn bincode_import_path_agrees_with_the_bincode_plugin() {
+    use facet_generate::generation::bincode::BincodePlugin;
+
+    for (location, module_name) in [
+        (PackageLocation::Path("../runtime".to_string()), None),
+        (PackageLocation::Path("../runtime".to_string()), Some("lib")),
+        (
+            PackageLocation::Url("https://example.com/js-runtime".to_string()),
+            None,
+        ),
+        (
+            PackageLocation::Url(
+                "https://example.com/@example/runtime.git/?ref=main#readme".to_string(),
+            ),
+            Some("Example.Runtime"),
+        ),
+    ] {
+        let package = |namespace: &str| ExternalPackage {
+            for_namespace: namespace.to_string(),
+            location: location.clone(),
+            module_name: module_name.map(ToString::to_string),
+            version: None,
+        };
+        let mut config = CodeGeneratorConfig::new("Shared".to_string());
+        config
+            .external_packages
+            .insert("bincode".to_string(), package("bincode"));
+        config
+            .external_packages
+            .insert("serde".to_string(), package("serde"));
+
+        // The two packages differ only in `for_namespace`, which a `Path`
+        // package uses as its name.
+        let expected = EmitterPlugin::<TypeScript>::imports(&BincodePlugin, &config)
+            .concat()
+            .replace("serde", "bincode");
+        let actual = format!(
+            r#"import type {{ Serializer, Deserializer }} from "{}";"#,
+            super::bincode_import_path(&config)
+        );
+        assert_eq!(actual, expected, "for {location:?} and {module_name:?}");
+    }
 }
