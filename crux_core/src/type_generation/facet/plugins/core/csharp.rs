@@ -12,7 +12,10 @@ use facet_generate::{
     reflection::format::Format,
 };
 
-use super::{super::Matched, AppMeta, BoltFfi, render};
+use super::{
+    super::{Matched, csharp_namespace, csharp_type_name, csharp_variant_record},
+    AppMeta, BoltFfi, render,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -115,8 +118,8 @@ fn emit_core(
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> io::Result<()> {
-    let ns = &config.module_name;
-    let effect = m.name;
+    let ns = &csharp_namespace(config);
+    let effect = csharp_type_name(m.name);
     let render = m
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
@@ -204,7 +207,7 @@ fn emit_core(
         config,
         &Names {
             ns,
-            effect,
+            effect: &effect,
             render: render.name,
             event: &event,
             event_param: &event_param,
@@ -312,7 +315,8 @@ fn emit_methods(
     writeln!(w, "foreach (var request in requests)")?;
     writeln!(w, "{{")?;
     w.indent();
-    writeln!(w, "if (request.Effect is {ns}.{effect}.{render})")?;
+    let record = csharp_variant_record(effect, render);
+    writeln!(w, "if (request.Effect is {ns}.{effect}.{record})")?;
     writeln!(w, "{{")?;
     w.indent();
     writeln!(w, "View = ReadView();")?;

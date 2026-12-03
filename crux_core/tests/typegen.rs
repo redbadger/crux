@@ -148,7 +148,8 @@ mod facet_test {
     use crux_core::{
         OperationKind,
         type_generation::facet::{
-            BoltFfi, Config, Format, PackageLocation, TypeGenError, TypeRegistry,
+            BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Format, PackageLocation, TypeGenError,
+            TypeRegistry,
         },
     };
 
@@ -500,8 +501,8 @@ mod facet_test {
             serde_json::from_str(&manifest).expect("package.json should be valid JSON");
 
         assert_eq!(json["name"], "shared_types");
-        assert!(
-            json["devDependencies"]["typescript"].is_string(),
+        assert_eq!(
+            json["devDependencies"]["typescript"], DEFAULT_TYPESCRIPT_VERSION,
             "the fields that the installer wrote should stay"
         );
         assert_eq!(json["main"], "./shared_types.js");
@@ -538,6 +539,23 @@ mod facet_test {
                 "every export target should exist, but {module} does not"
             );
         }
+    }
+
+    /// `typescript_version` sets the range of the `typescript` dev dependency,
+    /// and `tsc` from that range builds the package.
+    #[test]
+    fn typescript_version_sets_the_dev_dependency() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript_version("~6.0.3")
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("typescript type generation should succeed");
+
+        let manifest =
+            fs::read_to_string(dir.path().join("package.json")).expect("should write package.json");
+        let json: serde_json::Value =
+            serde_json::from_str(&manifest).expect("package.json should be valid JSON");
+        assert_eq!(json["devDependencies"]["typescript"], "~6.0.3");
     }
 
     /// `typescript()` fails unless `tsc` accepts the module, so success means
@@ -1550,6 +1568,227 @@ mod facet_swift_unit_output {
     }
 }
 
+/// An app whose effect has a variant named like the effect, and a variant
+/// named `Value`. C# does not let a member have the name of the type that
+/// holds it (CS0542). So the record of the variant `Effect` is
+/// `Effect.Effect_`, and the property of the record `Effect.Value` is
+/// `Value_`.
+///
+/// These tests do not compile the Kotlin. For this effect, facet-generate
+/// writes a Kotlin class `Effect` inside the interface `Effect`, and `kotlinc`
+/// rejects it.
+#[cfg(feature = "facet_typegen")]
+mod facet_variant_named_like_its_effect {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+    // The variant `Effect` of `Effect` is the case that these tests check.
+    #![allow(clippy::enum_variant_names)]
+
+    use crux_core::{
+        Command,
+        macros::{Operation, effect},
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeRegistry},
+    };
+    use facet::Facet;
+    use serde::{Deserialize, Serialize};
+
+    use super::toolchain::{build, swift_build};
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        None,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel;
+
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(request, output = u32)]
+    pub struct Count;
+
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(notify)]
+    pub struct Measure;
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        Effect(Count),
+        Value(Measure),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel
+        }
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .build()
+            .expect("should build the registry")
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("Example.Shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        swift_build(&dir.path().join("App"));
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the module.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated module");
+    }
+}
+
+/// An app whose effect has a name that is not in `UpperCamelCase`. In C#, the
+/// record of the effect `my_effect` is `MyEffect`. The C# module name
+/// `example.shared` is also not in `UpperCamelCase`, and its namespace is
+/// `Example.Shared`.
+#[cfg(feature = "facet_typegen")]
+mod facet_effect_named_in_snake_case {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+    #![allow(non_camel_case_types)]
+
+    use crux_core::{
+        Command,
+        macros::{Operation, effect},
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeRegistry},
+    };
+    use facet::Facet;
+    use serde::{Deserialize, Serialize};
+
+    use super::toolchain::{build, kotlinc_build, swift_build};
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        None,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel;
+
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(request, output = u32)]
+    pub struct Count;
+
+    #[effect(facet_typegen)]
+    pub enum my_effect {
+        Render(RenderOperation),
+        Count(Count),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = my_effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<my_effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel
+        }
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .build()
+            .expect("should build the registry")
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("example.shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    #[test]
+    fn the_generated_kotlin_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .kotlin(&Config::builder("com.example.shared", dir.path()).build())
+            .expect("kotlin type generation should succeed");
+
+        kotlinc_build(dir.path());
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        swift_build(&dir.path().join("App"));
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the module.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated module");
+    }
+}
+
 /// Helpers that compile generated code with the toolchain of each shell
 /// language. A test skips a toolchain that is not installed, unless
 /// `CRUX_REQUIRE_SHELL_TOOLCHAINS` is set.
@@ -1680,5 +1919,113 @@ mod toolchain {
                 (jar && !name.ends_with("-sources.jar")).then(|| path.clone())
             }
         })
+    }
+}
+
+/// The generated `OperationKind` type and accessor are in every shell, so an
+/// effect variant cannot take the name, in any spelling that a language emits.
+#[cfg(feature = "facet_typegen")]
+mod facet_variant_clash_test {
+    use crux_core::{
+        render::RenderOperation,
+        type_generation::facet::{TypeGenError, TypeRegistry},
+    };
+    use facet::Facet;
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Plain {
+        Render(RenderOperation),
+        OperationKind(RenderOperation),
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    #[allow(non_camel_case_types)]
+    pub enum SnakeCase {
+        Render(RenderOperation),
+        operation_kind(RenderOperation),
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Renamed {
+        Render(RenderOperation),
+        #[facet(rename = "operation_kind")]
+        Kind(RenderOperation),
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Fine {
+        Render(RenderOperation),
+        #[facet(rename = "operation_type")]
+        Kind(RenderOperation),
+    }
+
+    fn message_for<'a, E: Facet<'a>>(second: &str) -> Option<String> {
+        let mut registry = TypeRegistry::new();
+        registry
+            .register_type::<E>()
+            .expect("should register the effect");
+        registry
+            .register_effect::<E>()
+            .expect("should start recording the effect")
+            .variant::<RenderOperation>("Render")
+            .expect("Render")
+            .variant::<RenderOperation>(second)
+            .expect("second variant")
+            .finish();
+
+        match registry.build() {
+            Ok(_) => None,
+            Err(TypeGenError::Generation(message)) => Some(message),
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn a_variant_cannot_be_called_operation_kind() {
+        let message = message_for::<Plain>("OperationKind").expect("should reject the variant");
+        assert!(
+            message.contains("variant `OperationKind` of effect `Plain`"),
+            "unexpected message: {message}"
+        );
+    }
+
+    /// The C# emitter spells `operation_kind` as the record `OperationKind`,
+    /// and the Swift emitter spells it as the case `operationKind`.
+    #[test]
+    fn a_snake_case_variant_collides_with_the_generated_names() {
+        let message =
+            message_for::<SnakeCase>("operation_kind").expect("should reject the variant");
+        assert!(
+            message.contains("variant `operation_kind` of effect `SnakeCase`"),
+            "unexpected message: {message}"
+        );
+        assert!(
+            message.contains("C# record of the variant is called `OperationKind`"),
+            "unexpected message: {message}"
+        );
+    }
+
+    /// The Rust identifier is fine here. The registry name is the one that
+    /// each language respells.
+    #[test]
+    fn a_renamed_variant_collides_with_the_generated_names() {
+        let message = message_for::<Renamed>("Kind").expect("should reject the variant");
+        assert!(
+            message.contains("variant `Kind` of effect `Renamed`"),
+            "unexpected message: {message}"
+        );
+        assert!(
+            message.contains("C# record of the variant is called `OperationKind`"),
+            "unexpected message: {message}"
+        );
+    }
+
+    #[test]
+    fn a_variant_with_another_name_is_accepted() {
+        assert_eq!(message_for::<Fine>("Kind"), None);
     }
 }

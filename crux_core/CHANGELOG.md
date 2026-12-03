@@ -193,7 +193,9 @@ and this project adheres to
   generated names (`OperationKind`, `EffectSink`/`IEffectSink`,
   `EffectHandler`/`IEffectHandler`, `EffectDispatcher`) are now reserved:
   `TypeRegistry::build` reports an error if a shared type or an effect variant
-  claims one.
+  claims one. For a variant, the check uses the name that each language emits,
+  so `operation_kind` and `#[facet(rename = "operation_kind")]` are rejected
+  too: C# spells both as the record `OperationKind`.
 
   The plugins use the `after_type` plugin hook of `facet_generate`, which
   fires for every top-level type, and the helpers that it exposes for them.
@@ -343,6 +345,14 @@ and this project adheres to
   carry variant index zero, and its errors number variants instead of naming
   them.
 
+- **`CodeGenerator::typescript_version` sets the TypeScript version of the
+  generated package.** `CodeGenerator::typescript` writes `typescript` as the
+  dev dependency in the `package.json` of the generated package. Then it builds
+  the package with that TypeScript version. The new builder method sets the
+  range, for example `.typescript_version("^7.1.0")`. The default range is
+  `^7.0.2` (it was `^5.8.3`), which agrees with the web shells in the examples.
+  The constant `DEFAULT_TYPESCRIPT_VERSION` holds the default range.
+
 ### 🐛 Bug Fixes
 
 - **Two shared types that generate the same name are now an error.** The type
@@ -381,10 +391,21 @@ and this project adheres to
   clear, or any item after an abort, crashed the core. A malformed item is
   still an error. `Request::resolve` in a Rust shell still returns
   `ResolveError::FinishedMany`.
+- **C#: an effect with a variant named like the effect builds.** C# does not
+  let a nested type have the name of the type that holds it (CS0542). The
+  record of the variant `Effect` in `enum Effect` is now `Effect.Effect_`
+  ([redbadger/facet-generate#270](https://github.com/redbadger/facet-generate/issues/270)).
+  The generated `OperationKind` property, `EffectDispatcher` and `Core` refer
+  to the record by that name. The Bincode variant index does not change.
+- **C#: an effect with a name that is not in `UpperCamelCase` builds.** The
+  record of the effect `my_effect` is `MyEffect`
+  ([redbadger/facet-generate#289](https://github.com/redbadger/facet-generate/issues/289)).
+  The generated `OperationKind` property, `EffectDispatcher` and `Core` refer
+  to the record by that name.
 
 ### ⚙️ Miscellaneous Tasks
 
-- **Facet type generation now requires `facet_generate` 0.22.5.** Only the
+- **Facet type generation now requires `facet_generate` 0.22.6.** Only the
   `facet_typegen` feature is affected; every other feature of this crate is
   unchanged.
 - Requires `crux_macros` 0.11, which carries `#[derive(Operation)]`.

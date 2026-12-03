@@ -8,7 +8,10 @@ use std::io;
 
 use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext};
 
-use super::Matched;
+use super::{
+    super::{csharp_namespace, csharp_type_name, csharp_variant_record},
+    Matched,
+};
 
 pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     if !m.primary {
@@ -45,8 +48,8 @@ pub(super) fn emit_accessor(
     m: &Matched<'_>,
     ctx: &EmitContext,
 ) -> io::Result<()> {
-    let ns = &ctx.config.module_name;
-    let effect = m.name;
+    let ns = &csharp_namespace(ctx.config);
+    let effect = csharp_type_name(m.name);
 
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
@@ -63,14 +66,14 @@ pub(super) fn emit_accessor(
     writeln!(w, "{{")?;
     w.indent();
     for variant in &m.variants {
-        let name = variant.name;
+        let record = csharp_variant_record(&effect, variant.name);
         let kind = match variant.kind {
             Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
             Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),
             Some(crate::OperationKind::Stream) => format!("{ns}.OperationKind.Stream"),
             None => "null".to_string(),
         };
-        writeln!(w, "{ns}.{effect}.{name} => {kind},")?;
+        writeln!(w, "{ns}.{effect}.{record} => {kind},")?;
     }
     writeln!(w, "_ => null,")?;
     w.unindent();

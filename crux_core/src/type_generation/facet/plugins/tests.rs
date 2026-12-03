@@ -31,7 +31,8 @@ use crate::{
     // the fixture has to use the real one too.
     render::RenderOperation,
     type_generation::facet::{
-        AppMeta, BoltFfi, EffectMeta, EffectVariantMeta, PackageLocation, TypeRegistry,
+        AppMeta, BoltFfi, EffectMeta, EffectVariantMeta, ExternalPackage, PackageLocation,
+        TypeRegistry,
     },
 };
 
@@ -157,15 +158,7 @@ fn app_meta(registry: &Registry) -> AppMeta {
 /// reference is respelled for `Language`, and the enum names the config looks up are
 /// respelled with them. The keys stay in registry spelling.
 fn respell<Language: Requalify>(registry: &Registry, config: &mut CodeGeneratorConfig) -> Registry {
-    let respell = |set: &std::collections::BTreeSet<_>| {
-        set.iter()
-            .map(|name| Language::requalify(config, name))
-            .collect()
-    };
-    let enums = respell(&config.enum_type_names);
-    let unit_enums = respell(&config.unit_variant_enums);
-    config.enum_type_names = enums;
-    config.unit_variant_enums = unit_enums;
+    Language::requalify_enums(config, registry);
 
     let mut registry = registry.clone();
     for format in registry.values_mut() {
@@ -192,7 +185,23 @@ where
         &AppMeta,
     ) -> std::io::Result<()>,
 {
-    let (registry, effects) = fixture();
+    emit_from::<Language, F>(fixture(), hook)
+}
+
+/// [`emit`] for a fixture other than the default one. The registry must
+/// contain `Event`, `ViewModel` and the first effect of the fixture.
+fn emit_from<Language: Requalify, F>(
+    (registry, effects): (Registry, Vec<EffectMeta>),
+    hook: F,
+) -> String
+where
+    F: FnOnce(
+        &mut IndentedWriter<&mut Vec<u8>>,
+        &EmitContext<'_>,
+        &[EffectMeta],
+        &AppMeta,
+    ) -> std::io::Result<()>,
+{
     let mut config = CodeGeneratorConfig::new("Shared".to_string());
     config.update_from(&registry);
     let app = app_meta(&registry);
@@ -200,7 +209,7 @@ where
 
     let (name, format) = registry
         .iter()
-        .find(|(name, _)| name.name == "Effect")
+        .find(|(name, _)| **name == effects[0].effect)
         .expect("the registry should contain the effect");
     let container = Container::from((name, format));
     let ctx = EmitContext::top_level(&container, &config);
@@ -1006,4 +1015,316 @@ fn handler_swift_unit_output() {
         ),
         "expected non-unit request arm to keep binding `output`:\n{source}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// C# names
+// ---------------------------------------------------------------------------
+
+/// The record of a variant is the variant name in `UpperCamelCase`, with a
+/// trailing underscore when that is the name of the enum.
+#[test]
+fn csharp_variant_record_follows_the_emitter() {
+    assert_eq!(super::csharp_variant_record("Effect", "Render"), "Render");
+    assert_eq!(super::csharp_variant_record("Effect", "Effect"), "Effect_");
+    assert_eq!(
+        super::csharp_variant_record("my_effect", "MyEffect"),
+        "MyEffect_"
+    );
+    assert_eq!(
+        super::csharp_variant_record("Effect", "get_value"),
+        "GetValue"
+    );
+}
+
+/// An effect with a variant named like the effect, and a variant named
+/// `Value`. In C#, the record of the first is `Effect.Effect_`, and the
+/// property of the record `Effect.Value` is `Value_`.
+fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(rename = "Effect")]
+    enum ClashFfi {
+        Render(RenderOperation),
+        Effect(HttpRequest),
+        Value(Subscribe),
+    }
+
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_type::<ClashFfi>()
+        .expect("should register the effect")
+        .register_type::<HttpResult>()
+        .expect("should register the request output")
+        .register_type::<Message>()
+        .expect("should register the stream output")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_effect::<ClashFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .variant::<HttpRequest>("Effect")
+        .expect("Effect")
+        .variant::<Subscribe>("Value")
+        .expect("Value")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// Each C# plugin refers to the record of a variant by the name that the
+/// emitter gives it.
+#[test]
+fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
+    let source = emit_from::<CSharp, _>(variant_named_like_its_effect(), |w, ctx, effects, app| {
+        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+        let operation_kind = OperationKindPlugin::new(&effects);
+        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
+    });
+
+    for expected in [
+        "Shared.Effect.Effect_ => Shared.OperationKind.Request,",
+        "case Shared.Effect.Effect_ effect:",
+        "_ = DispatchEffect(effect.Value, id);",
+        "case Shared.Effect.Value value:",
+        "_handler.Value(value.Value_, new DelegateEffectSink<Message>(item =>",
+        "if (request.Effect is Shared.Effect.Render)",
+    ] {
+        assert!(
+            source.contains(expected),
+            "expected `{expected}` in the generated C#:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("Shared.Effect.Effect "),
+        "expected no reference to a record `Effect.Effect`:\n{source}"
+    );
+}
+
+/// An effect with a name that is not in `UpperCamelCase`. In C#, its record
+/// is `MyEffect`.
+fn effect_named_in_snake_case() -> (Registry, Vec<EffectMeta>) {
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(rename = "my_effect")]
+    enum SnakeFfi {
+        Render(RenderOperation),
+        Http(HttpRequest),
+    }
+
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_type::<SnakeFfi>()
+        .expect("should register the effect")
+        .register_type::<HttpResult>()
+        .expect("should register the request output")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_effect::<SnakeFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .variant::<HttpRequest>("Http")
+        .expect("Http")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// Each C# plugin refers to the record of the effect by the name that the
+/// emitter gives it.
+#[test]
+fn csharp_refers_to_an_effect_by_its_record() {
+    let source = emit_from::<CSharp, _>(effect_named_in_snake_case(), |w, ctx, effects, app| {
+        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+        let operation_kind = OperationKindPlugin::new(&effects);
+        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
+        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
+    });
+
+    for expected in [
+        "Shared.MyEffect.Http => Shared.OperationKind.Request,",
+        "case Shared.MyEffect.Http http:",
+        "if (request.Effect is Shared.MyEffect.Render)",
+    ] {
+        assert!(
+            source.contains(expected),
+            "expected `{expected}` in the generated C#:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("my_effect"),
+        "expected no reference to `my_effect`:\n{source}"
+    );
+}
+
+/// A C# namespace is the module name with each segment in `UpperCamelCase`.
+#[test]
+fn csharp_namespace_follows_the_emitter() {
+    let namespace =
+        |module: &str| super::csharp_namespace(&CodeGeneratorConfig::new(module.to_string()));
+
+    assert_eq!(namespace("Shared"), "Shared");
+    assert_eq!(namespace("example.shared"), "Example.Shared");
+    assert_eq!(namespace("shared_types"), "SharedTypes");
+}
+
+// ---------------------------------------------------------------------------
+// TypeScript import of the bincode runtime
+// ---------------------------------------------------------------------------
+
+/// A config with an external package for the `bincode` namespace.
+fn bincode_package(location: PackageLocation, module_name: Option<&str>) -> CodeGeneratorConfig {
+    let mut config = CodeGeneratorConfig::new("Shared".to_string());
+    config.external_packages.insert(
+        "bincode".to_string(),
+        ExternalPackage {
+            for_namespace: "bincode".to_string(),
+            location,
+            module_name: module_name.map(ToString::to_string),
+            version: None,
+        },
+    );
+    config
+}
+
+/// The import path of the bincode runtime is the import path that
+/// facet-generate gives an external package.
+#[test]
+fn bincode_import_path_follows_the_typescript_installer() {
+    let path = |location: PackageLocation, module_name: Option<&str>| {
+        super::bincode_import_path(&bincode_package(location, module_name))
+    };
+    let url = |url: &str| PackageLocation::Url(url.to_string());
+
+    assert_eq!(
+        super::bincode_import_path(&CodeGeneratorConfig::new("Shared".to_string())),
+        "./bincode"
+    );
+    assert_eq!(
+        path(PackageLocation::Path("../bincode".to_string()), None),
+        "bincode"
+    );
+    assert_eq!(
+        path(
+            PackageLocation::Path("../bincode".to_string()),
+            Some("runtime")
+        ),
+        "bincode/runtime"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/@example/bincode"), None),
+        "@example/bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode/"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(url("https://example.com/js-bincode.git"), None),
+        "js-bincode"
+    );
+    assert_eq!(
+        path(
+            url("https://example.com/@example/bincode.git/?ref=main#readme"),
+            None
+        ),
+        "@example/bincode"
+    );
+    // C# reads the `module_name` of a `Url` package as the NuGet package ID,
+    // so TypeScript does not use it.
+    assert_eq!(
+        path(
+            url("https://example.com/js-bincode"),
+            Some("Example.Bincode")
+        ),
+        "js-bincode"
+    );
+}
+
+/// The generated TypeScript imports a `Url` package by the name of its
+/// `package.json` dependency.
+#[test]
+fn typescript_imports_a_url_package_by_its_dependency_name() {
+    let (registry, effects) = fixture();
+    let mut config = bincode_package(
+        PackageLocation::Url("https://example.com/@example/bincode.git".to_string()),
+        None,
+    );
+    config.update_from(&registry);
+    let app = app_meta(&registry);
+
+    let plugin = CorePlugin::new(&effects.into(), app, None);
+    assert_eq!(
+        EmitterPlugin::<TypeScript>::imports(&plugin, &config),
+        vec![r#"import { BincodeDeserializer } from "@example/bincode";"#.to_string()]
+    );
+}
+
+/// The copy of the upstream rule in `bincode_import_path` gives the path that
+/// facet-generate's own `BincodePlugin` gives the `serde` runtime, for the
+/// same package.
+#[test]
+fn bincode_import_path_agrees_with_the_bincode_plugin() {
+    use facet_generate::generation::bincode::BincodePlugin;
+
+    for (location, module_name) in [
+        (PackageLocation::Path("../runtime".to_string()), None),
+        (PackageLocation::Path("../runtime".to_string()), Some("lib")),
+        (
+            PackageLocation::Url("https://example.com/js-runtime".to_string()),
+            None,
+        ),
+        (
+            PackageLocation::Url(
+                "https://example.com/@example/runtime.git/?ref=main#readme".to_string(),
+            ),
+            Some("Example.Runtime"),
+        ),
+    ] {
+        let package = |namespace: &str| ExternalPackage {
+            for_namespace: namespace.to_string(),
+            location: location.clone(),
+            module_name: module_name.map(ToString::to_string),
+            version: None,
+        };
+        let mut config = CodeGeneratorConfig::new("Shared".to_string());
+        config
+            .external_packages
+            .insert("bincode".to_string(), package("bincode"));
+        config
+            .external_packages
+            .insert("serde".to_string(), package("serde"));
+
+        // The two packages differ only in `for_namespace`, which a `Path`
+        // package uses as its name.
+        let expected = EmitterPlugin::<TypeScript>::imports(&BincodePlugin, &config)
+            .concat()
+            .replace("serde", "bincode");
+        let actual = format!(
+            r#"import type {{ Serializer, Deserializer }} from "{}";"#,
+            super::bincode_import_path(&config)
+        );
+        assert_eq!(actual, expected, "for {location:?} and {module_name:?}");
+    }
 }

@@ -9,7 +9,13 @@ use facet_generate::generation::{
     indent::IndentWrite,
 };
 
-use super::{super::Variant, super::lower_camel, Matched};
+use super::{
+    super::{
+        Variant, csharp_namespace, csharp_newtype_property, csharp_type_name,
+        csharp_variant_record, lower_camel,
+    },
+    Matched,
+};
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
@@ -50,7 +56,11 @@ fn emit_handler(
 ) -> io::Result<()> {
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
-    writeln!(w, "/// Handles every effect <c>{}</c> can carry.", m.name)?;
+    writeln!(
+        w,
+        "/// Handles every effect <c>{}</c> can carry.",
+        csharp_type_name(m.name)
+    )?;
     writeln!(w, "///")?;
     writeln!(
         w,
@@ -114,8 +124,8 @@ fn emit_dispatcher(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    let ns = &config.module_name;
-    let effect = m.name;
+    let ns = &csharp_namespace(config);
+    let effect = csharp_type_name(m.name);
 
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
@@ -155,9 +165,11 @@ fn emit_dispatcher(
     w.indent();
     for variant in &m.variants {
         let binding = escape_identifier(&lower_camel(variant.name)).into_owned();
-        writeln!(w, "case {ns}.{effect}.{} {binding}:", variant.name)?;
+        let record = csharp_variant_record(&effect, variant.name);
+        writeln!(w, "case {ns}.{effect}.{record} {binding}:")?;
         w.indent();
-        emit_arm(w, variant, &binding, config)?;
+        let operation = format!("{binding}.{}", csharp_newtype_property(&record));
+        emit_arm(w, variant, &operation, config)?;
         writeln!(w, "break;")?;
         w.unindent();
     }
@@ -184,7 +196,7 @@ fn emit_dispatcher(
 fn emit_arm(
     w: &mut dyn IndentWrite,
     variant: &Variant<'_>,
-    binding: &str,
+    operation: &str,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     let method = escape_identifier(variant.name);
@@ -192,13 +204,13 @@ fn emit_arm(
     if variant.is_legacy() {
         writeln!(
             w,
-            "_handler.{method}({binding}.Value, id, bytes => _resolve(id, bytes));"
+            "_handler.{method}({operation}, id, bytes => _resolve(id, bytes));"
         )?;
     } else if variant.is_stream() {
         let output = render_output(variant, config);
         writeln!(
             w,
-            "_handler.{method}({binding}.Value, new DelegateEffectSink<{output}>(item =>"
+            "_handler.{method}({operation}, new DelegateEffectSink<{output}>(item =>"
         )?;
         writeln!(w, "{{")?;
         w.indent();
@@ -206,9 +218,9 @@ fn emit_arm(
         w.unindent();
         writeln!(w, "}}));")?;
     } else if variant.is_request() {
-        writeln!(w, "_ = Dispatch{}({binding}.Value, id);", variant.name)?;
+        writeln!(w, "_ = Dispatch{}({operation}, id);", variant.name)?;
     } else {
-        writeln!(w, "_handler.{method}({binding}.Value);")?;
+        writeln!(w, "_handler.{method}({operation});")?;
     }
 
     Ok(())
