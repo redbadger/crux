@@ -671,14 +671,32 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Caches the Gradle home. Only master writes the cache, and pull requests
-      # read it.
-      - uses: gradle/actions/setup-gradle@v6
+      # Each example has its own Gradle cache, because a shared key lets only
+      # one example save its dependencies. Only master saves the cache, and
+      # pull requests read it. The save step is at the end of the job.
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v6
         with:
-          # The default provider (`enhanced`) is closed source and requires
-          # the Gradle Terms of Use. The `basic` provider is open source.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.job }}-counter-${{ hashFiles('examples/counter/Android/**/*.gradle*', 'examples/counter/Android/gradle/libs.versions.toml', 'examples/counter/Android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-${{ github.job }}-counter-
+
+      # Maven Central rate-limits GitHub-hosted runners (HTTP 429), so Gradle
+      # gets its artifacts from Google's mirror of Maven Central.
+      - name: Use a mirror of Maven Central
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.init.gradle.kts" ~/.gradle/init.d/
+
+      # Only validates the Gradle wrapper JARs. The Gradle cache steps are
+      # above and at the end of the job.
+      - uses: gradle/actions/wrapper-validation@v6
 
       - uses: android-actions/setup-android@v4
         with:
@@ -692,6 +710,17 @@ jobs:
 
       - name: CI
         run: just Android/ci
+
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/master' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   # Apple (iOS/macOS) shells. Needs: macOS runner, Rust with Apple targets,
   # BoltFFI, xcodegen, swiftlint. The shell is always "apple", so the job name
@@ -793,14 +822,32 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Caches the Gradle home. Only master writes the cache, and pull requests
-      # read it.
-      - uses: gradle/actions/setup-gradle@v6
+      # Each example has its own Gradle cache, because a shared key lets only
+      # one example save its dependencies. Only master saves the cache, and
+      # pull requests read it. The save step is at the end of the job.
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v6
         with:
-          # The default provider (`enhanced`) is closed source and requires
-          # the Gradle Terms of Use. The `basic` provider is open source.
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.job }}-${{ matrix.example }}-${{ hashFiles(format('examples/{0}/Android/**/*.gradle*', matrix.example), format('examples/{0}/Android/gradle/libs.versions.toml', matrix.example), format('examples/{0}/Android/gradle/wrapper/gradle-wrapper.properties', matrix.example)) }}
+          restore-keys: gradle-${{ runner.os }}-${{ github.job }}-${{ matrix.example }}-
+
+      # Maven Central rate-limits GitHub-hosted runners (HTTP 429), so Gradle
+      # gets its artifacts from Google's mirror of Maven Central.
+      - name: Use a mirror of Maven Central
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.init.gradle.kts" ~/.gradle/init.d/
+
+      # Only validates the Gradle wrapper JARs. The Gradle cache steps are
+      # above and at the end of the job.
+      - uses: gradle/actions/wrapper-validation@v6
 
       - uses: android-actions/setup-android@v4
         with:
@@ -814,3 +861,14 @@ jobs:
 
       - name: CI
         run: just Android/ci
+
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/master' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
