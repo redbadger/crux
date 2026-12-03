@@ -9,7 +9,10 @@ use facet_generate::generation::{
     indent::IndentWrite,
 };
 
-use super::{super::Variant, super::lower_camel, Matched};
+use super::{
+    super::{Member, Variant, lower_camel},
+    Matched,
+};
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
@@ -48,7 +51,32 @@ fn emit_handler(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
+    let members = m.members();
+    if !members.is_empty() {
+        return emit_grouped_handler(w, m, &members, config);
+    }
+
     writeln!(w)?;
+    emit_handler_summary(w, m, &[])?;
+    writeln!(w, "public interface IEffectHandler")?;
+    writeln!(w, "{{")?;
+    w.indent();
+    for variant in &m.variants {
+        emit_method(w, variant, config)?;
+    }
+    w.unindent();
+    writeln!(w, "}}")?;
+
+    Ok(())
+}
+
+/// The doc comment of `IEffectHandler`, with extra lines when the methods
+/// are in the group interfaces.
+fn emit_handler_summary(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    extra: &[&str],
+) -> io::Result<()> {
     writeln!(w, "/// <summary>")?;
     writeln!(w, "/// Handles every effect <c>{}</c> can carry.", m.name)?;
     writeln!(w, "///")?;
@@ -60,53 +88,227 @@ fn emit_handler(
         w,
         "/// no <c>resolve</c> to call at the wrong time or with the wrong bytes."
     )?;
-    writeln!(w, "/// </summary>")?;
-    writeln!(w, "public interface IEffectHandler")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    for variant in &m.variants {
+    if !extra.is_empty() {
+        writeln!(w, "///")?;
+    }
+    for line in extra {
+        writeln!(w, "/// {line}")?;
+    }
+    writeln!(w, "/// </summary>")
+}
+
+/// One method of a handler interface. A method other than `Render` carries
+/// the doc comment of its operation, and `Render` does nothing by default.
+fn emit_method(
+    w: &mut dyn IndentWrite,
+    variant: &Variant<'_>,
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    // `Core` handles the render operation, and its method has a doc of its
+    // own, so only the other operations carry the operation's doc.
+    if !variant.render {
+        write_doc(w, variant.doc)?;
+    }
+    if variant.render && !variant.is_legacy() && !variant.is_stream() && !variant.is_request() {
         let method = escape_identifier(variant.name);
         let operation = render_type(variant.operation, config);
-        // `Core` handles the render operation, and its method has a doc of its
-        // own, so only the other operations carry the operation's doc.
-        if !variant.render {
-            write_doc(w, variant.doc)?;
+        writeln!(w, "/// <summary>")?;
+        writeln!(
+            w,
+            "/// <c>Core</c> handles <c>{}</c> itself, so this does nothing;",
+            variant.name
+        )?;
+        writeln!(
+            w,
+            "/// implement it only if you drive <c>EffectDispatcher</c> yourself."
+        )?;
+        writeln!(w, "/// </summary>")?;
+        writeln!(w, "void {method}({operation} operation) {{ }}")?;
+    } else {
+        writeln!(w, "{};", signature(variant, config))?;
+    }
+
+    Ok(())
+}
+
+/// The signature of the handler method for `variant`, without the `;` of an
+/// interface member.
+fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
+    signature_of(&escape_identifier(variant.name), variant, config)
+}
+
+/// The signature of an explicit implementation of the handler method for
+/// `variant`, which is a member of `interface`.
+fn explicit_signature(
+    interface: &str,
+    variant: &Variant<'_>,
+    config: &CodeGeneratorConfig,
+) -> String {
+    let method = format!("{interface}.{}", escape_identifier(variant.name));
+    signature_of(&method, variant, config)
+}
+
+/// The signature of the handler method for `variant`, with the method name
+/// `method`.
+fn signature_of(method: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
+    let operation = render_type(variant.operation, config);
+    if variant.is_legacy() {
+        format!("void {method}({operation} operation, uint requestId, Action<byte[]> resolve)")
+    } else if variant.is_stream() {
+        let output = render_output(variant, config);
+        format!("void {method}({operation} operation, IEffectSink<{output}> sink)")
+    } else if variant.is_request() {
+        let output = render_output(variant, config);
+        format!("Task<{output}> {method}({operation} operation)")
+    } else {
+        format!("void {method}({operation} operation)")
+    }
+}
+
+/// The handler API when the app puts its effects into groups: one interface
+/// for each group, `IEffectHandler` that inherits them all and declares the
+/// methods of the variants in no group, and `IGroupedEffectHandler`.
+///
+/// `IGroupedEffectHandler` requires one property for each group, and has a
+/// default implementation of each method of a group that forwards to that
+/// property. The app writes its own handler class that implements it. The
+/// generated `Core` calls the handler through `IEffectHandler`, so the default
+/// implementations apply.
+fn emit_grouped_handler(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    members: &[Member<'_>],
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    for member in members {
+        writeln!(w)?;
+        writeln!(w, "/// <summary>")?;
+        writeln!(
+            w,
+            "/// Handles the effects of <c>{}</c> in the <c>{}</c> group.",
+            m.name, member.name
+        )?;
+        writeln!(w, "/// </summary>")?;
+        writeln!(w, "public interface I{}", member.handler())?;
+        writeln!(w, "{{")?;
+        w.indent();
+        for variant in &member.variants {
+            emit_method(w, variant, config)?;
         }
-        if variant.is_legacy() {
+        w.unindent();
+        writeln!(w, "}}")?;
+    }
+
+    writeln!(w)?;
+    emit_handler_summary(
+        w,
+        m,
+        &[
+            "The methods of each group are in the group interfaces that this",
+            "interface inherits. To hold one handler for each group, implement",
+            "<c>IGroupedEffectHandler</c>.",
+        ],
+    )?;
+    let handlers: Vec<String> = members
+        .iter()
+        .map(|member| format!("I{}", member.handler()))
+        .collect();
+    writeln!(
+        w,
+        "public interface IEffectHandler : {}",
+        handlers.join(", ")
+    )?;
+    writeln!(w, "{{")?;
+    w.indent();
+    for variant in m.ungrouped() {
+        emit_method(w, variant, config)?;
+    }
+    w.unindent();
+    writeln!(w, "}}")?;
+
+    emit_grouped_interface(w, m, members, config)
+}
+
+/// The name of the property that holds the handler of `member`.
+fn property(member: &Member<'_>) -> String {
+    escape_identifier(member.name).into_owned()
+}
+
+/// `IGroupedEffectHandler`, which forwards each method of a group to the
+/// property for that group.
+///
+/// A property hides a method of `IEffectHandler` with the same name, so such
+/// a property is declared `new`. Each forwarding method is an explicit
+/// implementation of the member of its group interface, so it cannot clash
+/// with a property.
+fn emit_grouped_interface(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    members: &[Member<'_>],
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    writeln!(w)?;
+    writeln!(w, "/// <summary>")?;
+    writeln!(
+        w,
+        "/// An <c>IEffectHandler</c> that holds one handler for each group. Each"
+    )?;
+    writeln!(
+        w,
+        "/// method of a group forwards to the handler of that group."
+    )?;
+    writeln!(w, "///")?;
+    writeln!(
+        w,
+        "/// Implement this interface in your handler class. Give the class one"
+    )?;
+    writeln!(
+        w,
+        "/// property for each group, and implement the methods of the effects in"
+    )?;
+    writeln!(w, "/// no group.")?;
+    writeln!(w, "/// </summary>")?;
+    writeln!(w, "public interface IGroupedEffectHandler : IEffectHandler")?;
+    writeln!(w, "{{")?;
+    w.indent();
+    for member in members {
+        let hides = m.variants.iter().any(|variant| variant.name == member.name);
+        let modifier = if hides { "new " } else { "" };
+        writeln!(
+            w,
+            "{modifier}I{} {} {{ get; }}",
+            member.handler(),
+            property(member)
+        )?;
+    }
+    for member in members {
+        let target = property(member);
+        for variant in &member.variants {
+            writeln!(w)?;
             writeln!(
                 w,
-                "void {method}({operation} operation, uint requestId, Action<byte[]> resolve);"
+                "{} => {};",
+                explicit_signature(&format!("I{}", member.handler()), variant, config),
+                forward(&target, variant)
             )?;
-        } else if variant.is_stream() {
-            let output = render_output(variant, config);
-            writeln!(
-                w,
-                "void {method}({operation} operation, IEffectSink<{output}> sink);"
-            )?;
-        } else if variant.is_request() {
-            let output = render_output(variant, config);
-            writeln!(w, "Task<{output}> {method}({operation} operation);")?;
-        } else if variant.render {
-            writeln!(w, "/// <summary>")?;
-            writeln!(
-                w,
-                "/// <c>Core</c> handles <c>{}</c> itself, so this does nothing;",
-                variant.name
-            )?;
-            writeln!(
-                w,
-                "/// implement it only if you drive <c>EffectDispatcher</c> yourself."
-            )?;
-            writeln!(w, "/// </summary>")?;
-            writeln!(w, "void {method}({operation} operation) {{ }}")?;
-        } else {
-            writeln!(w, "void {method}({operation} operation);")?;
         }
     }
     w.unindent();
     writeln!(w, "}}")?;
 
     Ok(())
+}
+
+/// The call that forwards `variant` to the same method on `target`.
+fn forward(target: &str, variant: &Variant<'_>) -> String {
+    let method = escape_identifier(variant.name);
+    if variant.is_legacy() {
+        format!("{target}.{method}(operation, requestId, resolve)")
+    } else if variant.is_stream() {
+        format!("{target}.{method}(operation, sink)")
+    } else {
+        format!("{target}.{method}(operation)")
+    }
 }
 
 fn emit_dispatcher(

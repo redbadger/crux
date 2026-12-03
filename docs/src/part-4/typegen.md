@@ -417,6 +417,120 @@ public sealed class EffectDispatcher
 }
 ```
 
+### Effect groups
+
+An app can put the variants of its effect into groups with
+`#[codegen(group = "Name")]`. The attribute changes only the generated shell
+code. A test or a preview can then replace one group with a fake and keep the
+real handlers for the other groups.
+
+```rust,no_run,noplayground
+// Rust
+#[effect(facet_typegen)]
+pub enum Effect {
+    Render(RenderOperation),
+    #[codegen(group = "Network")]
+    Http(HttpRequest),
+    #[codegen(group = "Store")]
+    KvGet(GetValue),
+    #[codegen(group = "Store")]
+    KvSet(SetValue),
+    GetLocation(GetLocation),
+}
+```
+
+The group name must be in upper camel case. Variants with the same name are in
+the same group. For this effect, type generation emits:
+
+- a `NetworkHandler` and a `StoreHandler`, with the methods of their variants
+  (`INetworkHandler` and `IStoreHandler` in C#)
+- an `EffectHandler` that refines (Swift), extends (Kotlin, TypeScript) or
+  inherits (C#) the group handlers, and declares `render` and the methods of
+  the variants in no group (here `getLocation`)
+
+The shell then has one handler type of its own. This type holds one handler
+for each group, and it implements the methods of the variants in no group
+itself. Each language forwards the methods of a group in its own way:
+
+- **Swift:** the type conforms to the generated `GroupedEffectHandler`
+  protocol. The protocol requires one property for each group, and its
+  extension forwards each method of a group to that property.
+- **Kotlin:** the type delegates each group interface to its handler with
+  `by`. Type generation emits no other type for this.
+- **TypeScript:** the generated `groupedEffectHandler` function makes the
+  handler. It takes an object with one handler for each group, and an object
+  with the methods of the variants in no group. The second object can also
+  have `render`. If it has `render`, the handler forwards `render` to it. If
+  not, `render` does nothing.
+- **C#:** the type implements the generated `IGroupedEffectHandler`
+  interface. The interface requires one property for each group, and has a
+  default implementation of each method of a group. The generated `Core` calls
+  the handler through `IEffectHandler`, so these implementations apply.
+
+```swift
+// Swift
+struct AppEffectHandler: GroupedEffectHandler {
+    let network: any NetworkHandler
+    let store: any StoreHandler
+
+    func getLocation(_: GetLocation) async -> Location? { /* ... */ }
+}
+
+let handler = AppEffectHandler(network: OfflineNetwork(), store: InMemoryStore())
+```
+
+In Swift, the type of each property must be the protocol of its group
+(`any NetworkHandler`), not the type of one handler.
+
+```kotlin
+// Kotlin
+class AppEffectHandler(
+    network: NetworkHandler,
+    store: StoreHandler,
+) : EffectHandler, NetworkHandler by network, StoreHandler by store {
+    override suspend fun getLocation(operation: GetLocation): Location? = TODO()
+}
+```
+
+```typescript
+// TypeScript
+const handler = groupedEffectHandler(
+  { network: new OfflineNetwork(), store: new InMemoryStore() },
+  { getLocation: () => Promise.resolve(london) },
+);
+```
+
+```csharp
+// C#
+public sealed class AppEffectHandler : IGroupedEffectHandler
+{
+    public AppEffectHandler(INetworkHandler network, IStoreHandler store)
+    {
+        Network = network;
+        Store = store;
+    }
+
+    public INetworkHandler Network { get; }
+    public IStoreHandler Store { get; }
+
+    public Task<Location?> GetLocation(GetLocation operation) =>
+        throw new NotImplementedException();
+}
+```
+
+If every variant except `Render` is in a group, the handler type has only the
+group handlers. The second argument of `groupedEffectHandler` is then
+optional, and it can have only `render`.
+
+One type that implements all of `EffectHandler` still compiles, so you can add
+groups and change the shell later. If no variant is in a group, type generation
+emits one `EffectHandler` with all the methods, as described above. Type
+generation rejects `Render` in a group. It also rejects a group whose handler
+has the name of a shared type or a name of the generated API, for example
+`group = "Effect"`. A group cannot have the name of a variant in no group,
+because in C# the property of the group and the method of the variant would
+have the same name. A group can have the name of one of its own variants.
+
 ### The generated Core
 
 The dispatcher resolves each request, but the shell still needs a loop

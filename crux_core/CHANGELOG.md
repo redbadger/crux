@@ -306,6 +306,42 @@ and this project adheres to
   from the operation's `Shape`, so it now requires `Op: Facet`. Every
   operation that an effect carries already implements `Facet`.
 
+- **An app can put its effects into handler groups.** An app puts a variant
+  of its effect enum into a group with `#[codegen(group = "Store")]`. Type
+  generation then emits a `<Group>Handler` for each group (`I<Group>Handler`
+  in C#). `EffectHandler` refines (Swift), extends (Kotlin, TypeScript) or
+  inherits (C#) these handlers, and declares `render` and the methods of the
+  variants in no group. The shell writes one handler type that holds one
+  handler for each group and implements the other methods itself. Thus a
+  test or a preview can replace one group with a fake. To forward the methods
+  of each group, a Swift type conforms to the new `GroupedEffectHandler`
+  protocol, and a C# class implements the new `IGroupedEffectHandler`
+  interface. The Swift type and the C# class have one property for each
+  group. A Kotlin class delegates each group interface with `by`, and
+  TypeScript calls the new `groupedEffectHandler` function:
+
+  ```swift
+  struct AppEffectHandler: GroupedEffectHandler {
+      let network: any NetworkHandler
+      let store: any StoreHandler
+
+      func getLocation(_: GetLocation) async -> Location? { /* ... */ }
+  }
+  ```
+
+  The second argument of `groupedEffectHandler` has the methods of the
+  variants in no group, and it can also have `render`. The returned handler
+  forwards `render` to it.
+
+  A type that implements all of `EffectHandler` still compiles. If no variant
+  is in a group, the generated code does not change. `TypeRegistry::build`
+  rejects `Render` in a group. It also rejects a group whose handler has the
+  name of a registered type or a name that the shell API uses, and a group
+  with the name of a variant in no group.
+  `EffectBuilder::group` records the group, and `EffectVariantMeta` has a new
+  `group` field. See the
+  [effect groups RFC](https://redbadger.github.io/crux/rfcs/effect-groups.html).
+
 - **Request ids are structured, so a bad resolve says what is wrong with it.**
   An `EffectId` was a bare counter. The bridge now encodes into each id the
   effect variant the request carries, whether the shell resolves it once or

@@ -143,6 +143,32 @@ pub struct Variant<'a> {
     /// The doc comment of the operation type, which the handler method
     /// carries.
     pub doc: &'a [String],
+    /// The handler group of the variant, or `None` if it is in no group.
+    pub group: Option<&'a str>,
+}
+
+/// One handler group of an effect, with the variants in it.
+#[derive(Debug)]
+pub struct Member<'a> {
+    /// The group name.
+    pub name: &'a str,
+    /// The variants in this group, in declaration order. Never the render
+    /// variant.
+    pub variants: Vec<&'a Variant<'a>>,
+}
+
+impl Member<'_> {
+    /// The name of the handler protocol or interface, without the `I` prefix
+    /// of C#.
+    pub fn handler(&self) -> String {
+        format!("{}Handler", self.name)
+    }
+
+    /// The name of the property or parameter that holds the handler of this
+    /// group, before a language escapes it.
+    pub fn parameter(&self) -> String {
+        lower_camel(self.name)
+    }
 }
 
 /// The effect enum a plugin hook was called for.
@@ -195,6 +221,7 @@ pub fn matched<'a, Language: Requalify>(
             operation: operation.as_ref(),
             render: meta.render,
             doc: &meta.doc,
+            group: meta.group.as_deref(),
         });
     }
 
@@ -284,6 +311,37 @@ impl<'a> Matched<'a> {
     /// its whole job is to own the view loop.
     pub fn render_variant(&self) -> Option<&Variant<'a>> {
         self.variants.iter().find(|variant| variant.render)
+    }
+
+    /// The handler groups of the effect, in the order in which each group
+    /// first appears in the effect.
+    ///
+    /// The list is empty if no variant is in a group. In that case the handler
+    /// API is the same as without groups.
+    pub fn members(&self) -> Vec<Member<'_>> {
+        let mut members: Vec<Member<'_>> = Vec::new();
+        for variant in &self.variants {
+            let Some(name) = variant.group else {
+                continue;
+            };
+            if let Some(member) = members.iter_mut().find(|member| member.name == name) {
+                member.variants.push(variant);
+            } else {
+                members.push(Member {
+                    name,
+                    variants: vec![variant],
+                });
+            }
+        }
+        members
+    }
+
+    /// The variants in no group, in declaration order. This includes the
+    /// render variant. `EffectHandler` declares these methods itself.
+    pub fn ungrouped(&self) -> impl Iterator<Item = &Variant<'a>> {
+        self.variants
+            .iter()
+            .filter(|variant| variant.group.is_none())
     }
 }
 

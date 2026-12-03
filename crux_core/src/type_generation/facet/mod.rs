@@ -203,6 +203,16 @@ const RESERVED_TYPE_NAMES: &[&str] = &[
     FFI_BRIDGE_FILE,
 ];
 
+/// Names that the generated shell API claims only when a variant of the
+/// effect is in a handler group: the Swift protocol and the C# interface that
+/// forward the methods of each group. An app without groups can still use
+/// them.
+///
+/// The TypeScript function `groupedEffectHandler` is a value, not a type. Its
+/// name is in lower camel case, and the names of Rust types are in upper camel
+/// case, so it needs no check.
+const GROUPED_TYPE_NAMES: &[&str] = &["GroupedEffectHandler", "IGroupedEffectHandler"];
+
 pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
@@ -406,6 +416,8 @@ fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), Typ
         }
     }
 
+    validate_groups(registry, effects)?;
+
     for effect in effects {
         for variant in &effect.variants {
             if variant.ident == "OperationKind" {
@@ -528,6 +540,126 @@ fn run_pnpm(dir: &Path, args: &[&str]) -> Result<(), TypeGenError> {
             status,
         })
     }
+}
+
+/// Rejects handler groups that the generated handler API cannot express.
+///
+/// A group name must be in upper camel case. The render variant cannot be in
+/// a group, because `EffectHandler` declares `render` itself. The generated
+/// `<Group>Handler` (and `I<Group>Handler` in C#) must not be a name that the
+/// shell API uses or the name of a registered type. A group cannot have the
+/// name of a variant in no group, because in C# its property would have the
+/// name of the method of that variant. Two variants with the same group name
+/// are in the same group, not in two groups.
+///
+/// The plugins write the group handlers and `GroupedEffectHandler` next to
+/// the effect enum, so the check compares with the registered types in the
+/// namespace of the effect enum only.
+fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
+    use facet_generate::reflection::format::{ContainerFormat, Namespace};
+    use heck::ToUpperCamelCase;
+
+    let upper_camel = |name: &str| {
+        name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && name.chars().all(|c| c.is_ascii_alphanumeric())
+            && name == name.to_upper_camel_case()
+    };
+    let registered = |namespace: &Namespace, name: &str| {
+        registry
+            .keys()
+            .any(|key| &key.namespace == namespace && key.name == name)
+    };
+
+    // The handler plugins name a method after the variant in the registry,
+    // which has a rename applied. Without the effect in the registry, the
+    // name is the Rust identifier.
+    let emitted_name = |effect: &QualifiedTypeName, variant: &EffectVariantMeta| {
+        let named = match registry.get(effect) {
+            Some(ContainerFormat::Enum(variants, ..)) => u32::try_from(variant.index)
+                .ok()
+                .and_then(|index| variants.get(&index)),
+            _ => None,
+        };
+        named.map_or_else(|| variant.ident.clone(), |named| named.name.clone())
+    };
+
+    for effect in effects {
+        let effect_name = &effect.effect.name;
+        let namespace = &effect.effect.namespace;
+        let mut seen: Vec<&str> = Vec::new();
+        for variant in &effect.variants {
+            let Some(group) = variant.group.as_deref() else {
+                continue;
+            };
+            if variant.render {
+                return Err(TypeGenError::Generation(format!(
+                    "variant `{}` of effect `{effect_name}` carries the render operation, so it cannot be in a group. The generated `Core` handles it. Remove its `#[codegen(group = ...)]`.",
+                    variant.ident
+                )));
+            }
+            if seen.contains(&group) {
+                continue;
+            }
+            seen.push(group);
+
+            if !upper_camel(group) {
+                // The same suggestion as `#[codegen(group = ...)]` gives.
+                let suggestion = Some(group.to_upper_camel_case())
+                    .filter(|suggestion| upper_camel(suggestion))
+                    .map_or_else(
+                        || "a name such as `Store`".to_string(),
+                        |suggestion| format!("`{suggestion}`"),
+                    );
+                return Err(TypeGenError::Generation(format!(
+                    "effect group `{group}` is not in upper camel case. A group name becomes part of a type name in the shell (`<Name>Handler`), so use {suggestion}."
+                )));
+            }
+            // In C#, `IGroupedEffectHandler` has a property with the name of
+            // the group, and `IEffectHandler` has a method with the name of
+            // each variant in no group. A class cannot have a property and a
+            // method with the same name, so it would have to implement one
+            // of them explicitly. A variant in the group itself is not a
+            // problem, because `IGroupedEffectHandler` implements its method.
+            // In Swift, Kotlin and TypeScript, the names cannot clash.
+            if let Some(variant) = effect
+                .variants
+                .iter()
+                .filter(|variant| variant.group.is_none())
+                .map(|variant| emitted_name(&effect.effect, variant))
+                .find(|name| name == group)
+            {
+                return Err(TypeGenError::Generation(format!(
+                    "effect group `{group}` has the same name as the variant `{variant}`, which is in no group. In C#, the property of the group and the method of the variant would have the same name. Choose a different group name."
+                )));
+            }
+            for handler in [format!("{group}Handler"), format!("I{group}Handler")] {
+                if RESERVED_TYPE_NAMES.contains(&handler.as_str())
+                    || GROUPED_TYPE_NAMES.contains(&handler.as_str())
+                {
+                    return Err(TypeGenError::Generation(format!(
+                        "effect group `{group}` would generate `{handler}`, which the shell API uses for something else. Choose a different group name."
+                    )));
+                }
+                if registered(namespace, &handler) {
+                    return Err(TypeGenError::Generation(format!(
+                        "effect group `{group}` would generate `{handler}`, but a shared type has that name. Choose a different group name, or rename the type with `#[facet(rename = \"...\")]`."
+                    )));
+                }
+            }
+        }
+
+        if !seen.is_empty()
+            && let Some(name) = GROUPED_TYPE_NAMES
+                .iter()
+                .find(|name| registered(namespace, name))
+        {
+            return Err(TypeGenError::Generation(format!(
+                "`{name}` is generated for the shell API when an effect has groups, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`."
+            )));
+        }
+    }
+
+    Ok(())
 }
 
 impl Default for TypeRegistry {
@@ -869,5 +1001,134 @@ impl CodeGenerator {
         self.app
             .clone()
             .map(|app| CorePlugin::new(&self.effects, app, self.boltffi.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An effect with one variant in the group `group`.
+    fn effect_in_group(group: &str) -> EffectMeta {
+        EffectMeta {
+            effect: QualifiedTypeName::root("Effect".to_string()),
+            variants: vec![EffectVariantMeta {
+                index: 0,
+                ident: "Get".to_string(),
+                kind: None,
+                output: None,
+                render: false,
+                doc: Vec::new(),
+                group: Some(group.to_string()),
+            }],
+        }
+    }
+
+    /// The macro rejects these names first. The check here is for a call to
+    /// `EffectBuilder::group` that does not come from the macro.
+    #[test]
+    fn a_group_name_must_be_upper_camel_case() {
+        for (group, suggestion) in [
+            ("HTTP", "use `Http`."),
+            ("key_value", "use `KeyValue`."),
+            ("", "use a name such as `Store`."),
+        ] {
+            let Err(TypeGenError::Generation(message)) =
+                validate_groups(&Registry::new(), &[effect_in_group(group)])
+            else {
+                panic!("expected a generation error for `{group}`");
+            };
+            assert_eq!(
+                message,
+                format!(
+                    "effect group `{group}` is not in upper camel case. A group name becomes part of a type name in the shell (`<Name>Handler`), so {suggestion}"
+                )
+            );
+        }
+
+        validate_groups(&Registry::new(), &[effect_in_group("Http")])
+            .expect("`Http` is in upper camel case");
+    }
+
+    /// An effect with the variants `Get` in the group `group` and `Probe` in
+    /// no group.
+    fn effect_with_ungrouped_probe(group: &str) -> EffectMeta {
+        let mut effect = effect_in_group(group);
+        effect.variants.push(EffectVariantMeta {
+            index: 1,
+            ident: "Probe".to_string(),
+            group: None,
+            ..effect.variants[0].clone()
+        });
+        effect
+    }
+
+    /// In C#, the property of the group `Probe` and the method of the
+    /// variant `Probe` would have the same name.
+    #[test]
+    fn a_group_cannot_have_the_name_of_a_variant_in_no_group() {
+        let Err(TypeGenError::Generation(message)) =
+            validate_groups(&Registry::new(), &[effect_with_ungrouped_probe("Probe")])
+        else {
+            panic!("expected a generation error for the group `Probe`");
+        };
+        assert_eq!(
+            message,
+            "effect group `Probe` has the same name as the variant `Probe`, which is in no group. In C#, the property of the group and the method of the variant would have the same name. Choose a different group name."
+        );
+    }
+
+    /// `IGroupedEffectHandler` implements the methods of a group, so a group
+    /// can have the name of one of its own variants.
+    #[test]
+    fn a_group_can_have_the_name_of_its_own_variant() {
+        validate_groups(&Registry::new(), &[effect_with_ungrouped_probe("Get")])
+            .expect("the group `Get` can contain the variant `Get`");
+    }
+
+    /// An effect in the namespace `Feature`, with one variant in the group
+    /// `Store`.
+    fn namespaced_effect_in_store() -> EffectMeta {
+        EffectMeta {
+            effect: QualifiedTypeName::namespaced("Feature".to_string(), "Effect".to_string()),
+            ..effect_in_group("Store")
+        }
+    }
+
+    /// A registry with one unit struct called `name`.
+    fn registry_with(name: QualifiedTypeName) -> Registry {
+        use facet_generate::reflection::format::{ContainerFormat, Doc};
+
+        Registry::from([(name, ContainerFormat::UnitStruct(Doc::new()))])
+    }
+
+    /// The group handlers are written next to the effect enum, so a type in
+    /// the namespace of the effect clashes with them.
+    #[test]
+    fn a_group_handler_clashes_with_a_type_in_the_namespace_of_the_effect() {
+        let registry = registry_with(QualifiedTypeName::namespaced(
+            "Feature".to_string(),
+            "StoreHandler".to_string(),
+        ));
+
+        let Err(TypeGenError::Generation(message)) =
+            validate_groups(&registry, &[namespaced_effect_in_store()])
+        else {
+            panic!("expected a generation error for `StoreHandler`");
+        };
+        assert_eq!(
+            message,
+            "effect group `Store` would generate `StoreHandler`, but a shared type has that name. Choose a different group name, or rename the type with `#[facet(rename = \"...\")]`."
+        );
+    }
+
+    /// A type in another namespace is in another module of the generated
+    /// code, so it does not clash with the group handlers.
+    #[test]
+    fn a_group_handler_does_not_clash_with_a_type_in_another_namespace() {
+        let registry = registry_with(QualifiedTypeName::root("StoreHandler".to_string()));
+
+        validate_groups(&registry, &[namespaced_effect_in_store()])
+            .expect("a root `StoreHandler` does not clash with `Feature.StoreHandler`");
     }
 }
