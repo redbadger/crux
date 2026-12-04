@@ -139,7 +139,7 @@ fn render(
 ) -> io::Result<String> {
     let mut buffer = Vec::new();
     {
-        let mut w = IndentedWriter::new(&mut buffer, config.indent);
+        let mut w = IndentedWriter::new(&mut buffer, config.indent());
         write(&mut w)?;
     }
     String::from_utf8(buffer).map_err(io::Error::other)
@@ -277,7 +277,7 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
                 let imports = kotlin
                     .package
                     .iter()
-                    .filter(|package| *package != &config.module_name)
+                    .filter(|package| *package != config.module_name())
                     .map(|package| format!("import {package}.{}", ffi.class_name()))
                     .collect();
 

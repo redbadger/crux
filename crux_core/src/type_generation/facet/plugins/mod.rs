@@ -199,7 +199,7 @@ pub fn csharp_type_name(name: &str) -> String {
 /// which is not public.
 pub fn csharp_namespace(config: &CodeGeneratorConfig) -> String {
     config
-        .module_name
+        .module_name()
         .split('.')
         .map(csharp_type_name)
         .collect::<Vec<_>>()
