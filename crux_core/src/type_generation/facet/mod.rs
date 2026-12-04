@@ -133,7 +133,7 @@ pub use facet_generate::reflection::format::{Format, QualifiedTypeName};
 use facet_generate::{
     Registry,
     generation::{bincode::BincodePlugin, csharp, kotlin, swift, typescript},
-    reflection::RegistryBuilder,
+    reflection::{RegistryBuilder, format::Namespace},
 };
 use log::info;
 use serde_json::json;
@@ -212,6 +212,9 @@ pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
     app: Option<AppMeta>,
+    /// The namespace in which [`register_type`](TypeRegistry::register_type) adds a type, if
+    /// it is not ROOT. See [`TypeRegistry::register_in_namespace_of`].
+    namespace: Option<Namespace>,
 }
 
 pub struct CodeGenerator {
@@ -234,6 +237,7 @@ impl TypeRegistry {
             builder: RegistryBuilder::new(),
             effects: Vec::new(),
             app: None,
+            namespace: None,
         }
     }
 
@@ -321,7 +325,11 @@ impl TypeRegistry {
         T: Facet<'a>,
     {
         let builder = std::mem::take(&mut self.builder);
-        self.builder = builder.add_type::<T>().map_err(|e| {
+        let added = match &self.namespace {
+            Some(namespace) => builder.add_type_in::<T>(namespace.clone()),
+            None => builder.add_type::<T>(),
+        };
+        self.builder = added.map_err(|e| {
             TypeGenError::Generation(format!(
                 "couldn't register type {}: {e} {}",
                 std::any::type_name::<T>(),
@@ -330,6 +338,38 @@ impl TypeRegistry {
         })?;
 
         Ok(self)
+    }
+
+    /// Calls `register`, and puts each type that it registers in the namespace of the effect
+    /// enum `E`.
+    ///
+    /// `#[effect(facet_typegen)]` calls this method to register each operation and its output.
+    /// You do not need to call it yourself. Each type has one namespace in the registry. `E`
+    /// refers to its operations from its own namespace, so the operations and their outputs
+    /// must be in that namespace too. A type with its own `#[facet(fg::namespace)]` keeps it.
+    ///
+    /// # Errors
+    /// Returns a [`TypeGenError`] if `E` is not a named type, or if `register` fails.
+    pub fn register_in_namespace_of<'a, E: Facet<'a>>(
+        &mut self,
+        register: impl for<'r> FnOnce(&'r mut Self) -> Result<&'r mut Self, TypeGenError>,
+    ) -> Result<&mut Self, TypeGenError> {
+        let format = self.builder.format_of::<E>().map_err(|e| {
+            TypeGenError::Generation(format!(
+                "couldn't reflect effect {}: {e}",
+                std::any::type_name::<E>()
+            ))
+        })?;
+        let Format::TypeName(name) = format else {
+            return Err(TypeGenError::Generation(format!(
+                "effect {} is not a named type",
+                std::any::type_name::<E>()
+            )));
+        };
+        let outer = self.namespace.replace(name.namespace);
+        let result = register(self).map(|_| ());
+        self.namespace = outer;
+        result.map(|()| self)
     }
 
     /// Starts recording what type generation needs to know about the effect

@@ -370,7 +370,12 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                         generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
                     ) -> Result<&mut ::crux_core::type_generation::facet::TypeRegistry, ::crux_core::type_generation::facet::TypeGenError> {
                         use ::crux_core::capability::Operation;
-                        #(#effect_gen)*
+                        // Each operation and its output go in the namespace of the effect,
+                        // which refers to them.
+                        let generator = generator.register_in_namespace_of::<#ffi_enum_ident>(|generator| {
+                            #(#effect_gen)*
+                            Ok(generator)
+                        })?;
                         generator
                             .register_type::<#ffi_enum_ident>()
                             .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?
