@@ -1,5 +1,8 @@
 # RFC: Per-operation types with static request kinds
 
+Superseded in part by [One trait per operation kind](operation-kind-traits.md),
+which replaces this RFC's breaking-release stage.
+
 ```admonish
 This RFC has been **accepted** and implemented, it's kept for future reference
 as additional context for the design choices. See the
