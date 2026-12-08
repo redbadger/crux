@@ -162,14 +162,11 @@ fn respell<Language: Requalify>(registry: &Registry, config: &mut CodeGeneratorC
 
     let mut registry = registry.clone();
     for format in registry.values_mut() {
-        format
-            .visit_mut(&mut |format| {
-                if let Format::TypeName(name) = format {
-                    *name = Language::requalify(config, name);
-                }
-                Ok(())
-            })
-            .expect("should respell the registry");
+        format.visit_mut(&mut |format| {
+            if let Format::TypeName(name) = format {
+                *name = Language::requalify(config, name);
+            }
+        });
     }
     registry
 }
@@ -428,8 +425,9 @@ fn ffi_bridge_csharp() {
 /// facet-generate's module split makes it: named after the namespace, nested
 /// under the package, and saying which namespace it generates.
 fn namespaced_config(registry: &Registry) -> CodeGeneratorConfig {
-    let mut config = CodeGeneratorConfig::new("Feature".to_string()).with_parent("Shared");
-    config.namespace = Namespace::Named("Feature".to_string());
+    let mut config = CodeGeneratorConfig::new("Feature".to_string())
+        .with_parent("Shared")
+        .with_namespace(Namespace::Named("Feature".to_string()));
     config.update_from(registry);
     config
 }
@@ -1191,17 +1189,15 @@ fn csharp_namespace_follows_the_emitter() {
 
 /// A config with an external package for the `bincode` namespace.
 fn bincode_package(location: PackageLocation, module_name: Option<&str>) -> CodeGeneratorConfig {
-    let mut config = CodeGeneratorConfig::new("Shared".to_string());
-    config.external_packages.insert(
-        "bincode".to_string(),
+    CodeGeneratorConfig::new("Shared".to_string()).with_external_package(
+        "bincode",
         ExternalPackage {
             for_namespace: "bincode".to_string(),
             location,
             module_name: module_name.map(ToString::to_string),
             version: None,
         },
-    );
-    config
+    )
 }
 
 /// The import path of the bincode runtime is the import path that
@@ -1308,13 +1304,9 @@ fn bincode_import_path_agrees_with_the_bincode_plugin() {
             module_name: module_name.map(ToString::to_string),
             version: None,
         };
-        let mut config = CodeGeneratorConfig::new("Shared".to_string());
-        config
-            .external_packages
-            .insert("bincode".to_string(), package("bincode"));
-        config
-            .external_packages
-            .insert("serde".to_string(), package("serde"));
+        let config = CodeGeneratorConfig::new("Shared".to_string())
+            .with_external_package("bincode", package("bincode"))
+            .with_external_package("serde", package("serde"));
 
         // The two packages differ only in `for_namespace`, which a `Path`
         // package uses as its name.

@@ -165,8 +165,8 @@ pub enum TypeGenError {
     },
 }
 
-impl From<facet_generate::generation::Error> for TypeGenError {
-    fn from(e: facet_generate::generation::Error) -> Self {
+impl From<facet_generate::generation::GenerationError> for TypeGenError {
+    fn from(e: facet_generate::generation::GenerationError) -> Self {
         Self::Generation(e.to_string())
     }
 }

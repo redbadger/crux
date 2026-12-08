@@ -188,12 +188,12 @@ impl EmitterPlugin<Swift> for CorePlugin {
         swift::ffi_bridge(swift, ffi.class_name(), config).map_or_else(
             |_| vec![],
             |contents| {
-                vec![CompanionFile {
-                    file_name: format!("{FFI_BRIDGE_FILE}.swift"),
+                vec![CompanionFile::new(
+                    format!("{FFI_BRIDGE_FILE}.swift"),
                     // `Data` is Foundation's; `CoreFfi` is the FFI module's.
-                    imports: vec!["Foundation".to_string(), swift.module.clone()],
+                    vec!["Foundation".to_string(), swift.module.clone()],
                     contents,
-                }]
+                )]
             },
         )
     }
@@ -281,11 +281,11 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
                     .map(|package| format!("import {package}.{}", ffi.class_name()))
                     .collect();
 
-                vec![CompanionFile {
-                    file_name: format!("{FFI_BRIDGE_FILE}.kt"),
+                vec![CompanionFile::new(
+                    format!("{FFI_BRIDGE_FILE}.kt"),
                     imports,
                     contents,
-                }]
+                )]
             },
         )
     }
@@ -392,11 +392,11 @@ impl EmitterPlugin<CSharp> for CorePlugin {
                     .map(|ns| format!("using {ns};"))
                     .collect();
 
-                vec![CompanionFile {
-                    file_name: format!("{FFI_BRIDGE_FILE}.cs"),
+                vec![CompanionFile::new(
+                    format!("{FFI_BRIDGE_FILE}.cs"),
                     imports,
                     contents,
-                }]
+                )]
             },
         )
     }
