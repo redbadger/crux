@@ -1,6 +1,8 @@
 package com.crux.examples.counter.routing
 
 import android.util.Log
+import com.crux.examples.counter.routing.crux_http.HttpRequest
+import com.crux.examples.counter.routing.crux_http.HttpResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException

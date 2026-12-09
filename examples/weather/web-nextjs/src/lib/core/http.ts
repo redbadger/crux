@@ -1,5 +1,5 @@
-import type { HttpRequest, HttpResult } from "shared_types/app";
-import { HttpResponse, HttpHeader, httpResultOk } from "shared_types/app";
+import type { HttpRequest, HttpResult } from "shared_types/crux_http";
+import { HttpResponse, HttpHeader, httpResultOk } from "shared_types/crux_http";
 
 export async function request({
   url,

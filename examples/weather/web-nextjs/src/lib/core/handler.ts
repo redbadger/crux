@@ -1,21 +1,16 @@
 import type {
-  ClearTimer,
   DeleteSecret,
   EffectHandler,
   FetchSecret,
-  GetValue,
-  HttpRequest,
-  HttpResult,
   Location,
-  NotifyAfter,
   SecretDeleteResponse,
   SecretFetchResponse,
   SecretStoreResponse,
-  SetValue,
   StoreSecret,
-  TimerId,
-  ValueResult,
 } from "shared_types/app";
+import type { HttpRequest, HttpResult } from "shared_types/crux_http";
+import type { GetValue, SetValue, ValueResult } from "shared_types/crux_kv";
+import type { ClearTimer, NotifyAfter, TimerId } from "shared_types/crux_time";
 
 import * as http from "./http";
 import * as kv from "./kv";

@@ -1,4 +1,4 @@
-import type { HttpRequest, HttpResult } from "shared_types/app";
+import type { HttpRequest, HttpResult } from "shared_types/crux_http";
 import {
   HttpHeader,
   HttpResponse,
@@ -7,7 +7,7 @@ import {
   httpErrorUrl,
   httpResultErr,
   httpResultOk,
-} from "shared_types/app";
+} from "shared_types/crux_http";
 
 /**
  * Sends an `HttpRequest` with the browser's `fetch`.

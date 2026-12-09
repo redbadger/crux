@@ -1,9 +1,9 @@
 package com.crux.example.weather.core
 
 import android.util.Log
-import com.crux.example.weather.ClearTimer
-import com.crux.example.weather.NotifyAfter
-import com.crux.example.weather.TimerId
+import com.crux.example.weather.crux_time.ClearTimer
+import com.crux.example.weather.crux_time.NotifyAfter
+import com.crux.example.weather.crux_time.TimerId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import javax.inject.Inject

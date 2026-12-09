@@ -1,10 +1,10 @@
 package com.crux.example.weather.core
 
 import android.util.Log
-import com.crux.example.weather.GetValue
-import com.crux.example.weather.SetValue
-import com.crux.example.weather.Value
-import com.crux.example.weather.ValueResult
+import com.crux.example.weather.crux_kv.GetValue
+import com.crux.example.weather.crux_kv.SetValue
+import com.crux.example.weather.crux_kv.Value
+import com.crux.example.weather.crux_kv.ValueResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject

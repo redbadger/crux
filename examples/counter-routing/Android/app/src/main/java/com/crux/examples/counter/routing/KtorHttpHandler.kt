@@ -1,5 +1,10 @@
 package com.crux.examples.counter.routing
 
+import com.crux.examples.counter.routing.crux_http.HttpError
+import com.crux.examples.counter.routing.crux_http.HttpHeader
+import com.crux.examples.counter.routing.crux_http.HttpRequest
+import com.crux.examples.counter.routing.crux_http.HttpResponse
+import com.crux.examples.counter.routing.crux_http.HttpResult
 import com.novi.serde.Bytes
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
