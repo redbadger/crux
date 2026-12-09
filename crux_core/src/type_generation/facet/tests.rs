@@ -120,6 +120,7 @@ fn effect_in_group(group: &str) -> EffectMeta {
             output: None,
             render: false,
             doc: Vec::new(),
+            nested: None,
             group: Some(group.to_string()),
         }],
     }
@@ -158,6 +159,7 @@ fn effect_with_ungrouped_probe(group: &str) -> EffectMeta {
     effect.variants.push(EffectVariantMeta {
         index: 1,
         ident: "Probe".to_string(),
+        nested: None,
         group: None,
         ..effect.variants[0].clone()
     });
