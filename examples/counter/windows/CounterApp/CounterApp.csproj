@@ -24,13 +24,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <!-- MVVMTK0045 warns that [ObservableProperty] on fields is not AOT-friendly
-         for WinRT. Partial properties are the AOT-friendly alternative but are
-         not yet wired up by CommunityToolkit.Mvvm 8.4.0 in this SDK. Suppress
-         until CsWinRT + CTMvvm catch up; non-AOT builds are fine.
-         TODO: switch to CTMvvm partial-property form and enable PublishAot once
-         CsWinRT source-gen supports the partial-property pattern end-to-end. -->
-    <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
