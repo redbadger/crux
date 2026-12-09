@@ -591,6 +591,7 @@ dependencies = [
  "crossbeam-channel",
  "crux_macros",
  "facet",
+ "facet-generate-attrs",
  "facet_generate",
  "futures",
  "heck",

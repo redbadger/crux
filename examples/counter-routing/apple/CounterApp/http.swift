@@ -1,4 +1,5 @@
 import App
+import CruxHttp
 import Foundation
 
 /// Sends an `HttpRequest` over a `URLSession`.

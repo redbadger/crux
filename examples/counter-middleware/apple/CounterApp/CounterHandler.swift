@@ -1,4 +1,5 @@
 import App
+import CruxHttp
 import Foundation
 
 /// `CounterHandler` is the shell's side of the effect protocol: it implements

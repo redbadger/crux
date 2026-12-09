@@ -1,12 +1,11 @@
 import type {
   EffectHandler,
   EffectSink,
-  HttpRequest,
-  HttpResult,
   SseRequest,
   SseResponse,
   ViewModel,
 } from "shared_types/app";
+import type { HttpRequest, HttpResult } from "shared_types/crux_http";
 import { Core } from "shared_types/app";
 
 import { FetchHttpHandler } from "./http";
