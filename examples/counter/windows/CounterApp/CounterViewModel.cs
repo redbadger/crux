@@ -17,12 +17,12 @@ public sealed partial class CounterViewModel : ObservableObject
     private readonly DispatcherQueue dispatcherQueue = DispatcherQueue.GetForCurrentThread();
 
     [ObservableProperty]
-    private ViewModel view;
+    public partial ViewModel View { get; set; }
 
     public CounterViewModel(Core core)
     {
         this.core = core;
-        view = core.View;
+        View = core.View;
         core.PropertyChanged += OnCorePropertyChanged;
     }
 

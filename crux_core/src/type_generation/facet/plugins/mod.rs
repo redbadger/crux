@@ -161,15 +161,12 @@ const fn output_of(meta: &EffectVariantMeta) -> Option<&Format> {
 pub fn output_types(effect: &EffectMeta) -> Vec<QualifiedTypeName> {
     let mut names = Vec::new();
     for format in effect.variants.iter().filter_map(output_of) {
-        // A recorded output has no unresolved variables, which is all that
-        // `visit` fails on.
-        let _ = format.visit(&mut |format| {
+        format.visit(&mut |format| {
             if let Format::TypeName(name) = format
                 && !names.contains(name)
             {
                 names.push(name.clone());
             }
-            Ok(())
         });
     }
     names
@@ -268,7 +265,7 @@ pub fn serializes_output(effects: &[EffectMeta]) -> bool {
 /// This is a copy of `facet_generate::generation::typescript::import_path`,
 /// which is not public.
 pub fn bincode_import_path(config: &CodeGeneratorConfig) -> String {
-    let Some(package) = config.external_packages.get("bincode") else {
+    let Some(package) = config.external_packages().get("bincode") else {
         return "./bincode".to_string();
     };
     match (&package.location, &package.module_name) {
