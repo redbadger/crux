@@ -76,6 +76,26 @@ mod facet_effects_in_two_namespaces;
 #[cfg(feature = "facet_typegen")]
 mod facet_namespaced_root_effect;
 
+/// SPIKE: nested effects. A host app whose effect holds the effect of a
+/// packaged `Account` app in a variant marked `#[effect(nested)]`. The host and
+/// the child both carry `Http` and `Render`.
+///
+/// Only Swift is compiled. The other languages do not support a nested effect
+/// yet, but their generation must not fail.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect;
+
+/// SPIKE: nested effects. A host with no render variant of its own, and a
+/// child that has one. Swift still gets a `Core`, which handles the render of
+/// the child.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_render_only_in_the_child;
+
+/// SPIKE: nested effects. Two levels of nesting: the host holds `Account`,
+/// which holds `Profile`. Each of the three effects has a render variant.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_two_levels;
+
 /// An app whose effect uses every operation of `crux_http`, `crux_kv` and
 /// `crux_time`, including the deprecated enum-shaped ones. Each capability
 /// crate puts its types in a namespace named after the crate, and the
@@ -88,3 +108,8 @@ mod facet_capability_crates;
 /// `CRUX_REQUIRE_SHELL_TOOLCHAINS` is set.
 #[cfg(feature = "facet_typegen")]
 mod toolchain;
+
+/// SPIKE: nested effects. A child effect in the same namespace as its host.
+/// Both FFI enums are called `Effect` in the registry.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_in_the_same_namespace;
