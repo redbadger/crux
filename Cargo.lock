@@ -786,9 +786,9 @@ dependencies = [
 
 [[package]]
 name = "facet-generate-attrs"
-version = "0.18.1"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9748acb73b45dbcbc3fd9b61cc2e6b678ec6e05d6ada20775851e798764e566e"
+checksum = "4fb455aa19b75f43a4936f2b09d473a618dc9151e5df22931c9e22674461d618"
 dependencies = [
  "facet 0.46.5",
 ]
@@ -871,17 +871,15 @@ dependencies = [
 
 [[package]]
 name = "facet_generate"
-version = "0.22.7"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "935372d80c0ffd34e89c1630bb06766fdafa3ba3f02b2e6bcf58ed41a6f4c824"
+checksum = "50b96395536129b19ccb232bc59158ea007b766afe7a752cdfe718f6c31ba6ef"
 dependencies = [
- "anyhow",
  "derive_builder",
  "facet 0.46.5",
  "facet-generate-attrs",
  "heck",
  "include_dir",
- "indent",
  "indoc",
  "regex",
  "serde",
@@ -1442,12 +1440,6 @@ dependencies = [
  "proc-macro2",
  "quote",
 ]
-
-[[package]]
-name = "indent"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9f1a0777d972970f204fdf8ef319f1f4f8459131636d7e3c96c5d59570d0fa6"
 
 [[package]]
 name = "indexmap"
