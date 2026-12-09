@@ -1,4 +1,5 @@
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -6,6 +7,7 @@ use thiserror::Error;
 #[derive(Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
 #[serde(rename_all = "camelCase")]
 #[repr(C)]
+#[facet(fg::namespace = "crux_kv")]
 pub enum KeyValueError {
     #[error("IO error: {message}")]
     Io { message: String },

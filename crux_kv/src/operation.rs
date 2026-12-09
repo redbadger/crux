@@ -34,6 +34,7 @@
 
 use crux_core::macros::Operation;
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -47,6 +48,7 @@ use crate::{
 /// is `Ok` with `Value::None`, not an error.
 #[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[operation(request, output = ValueResult)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct GetValue {
     pub key: String,
 }
@@ -57,6 +59,7 @@ pub struct GetValue {
 /// stored under `key` before, or `Value::None` if there was none.
 #[derive(Operation, Facet, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[operation(request, output = ValueResult)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct SetValue {
     pub key: String,
     #[serde(with = "serde_bytes")]
@@ -69,6 +72,7 @@ pub struct SetValue {
 /// removed, or `Value::None` if `key` had no value.
 #[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[operation(request, output = ValueResult)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct DeleteValue {
     pub key: String,
 }
@@ -79,6 +83,7 @@ pub struct DeleteValue {
 /// and `Ok(false)` if it has none.
 #[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[operation(request, output = ExistsResult)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct KeyExists {
     pub key: String,
 }
@@ -86,6 +91,7 @@ pub struct KeyExists {
 /// List the keys that start with `prefix`, starting at `cursor`.
 #[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[operation(request, output = KeysResult)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct ListKeys {
     /// The prefix to list keys for, or an empty string to list all keys
     pub prefix: String,
@@ -109,6 +115,7 @@ pub struct ListKeys {
 /// currently supported across the FFI boundary, when using `facet_typegen`.
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[facet(fg::namespace = "crux_kv")]
 pub enum ValueResult {
     Ok(Value),
     Err(KeyValueError),
@@ -117,6 +124,7 @@ pub enum ValueResult {
 /// The answer to a [`KeyExists`], or the error that prevented it.
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[facet(fg::namespace = "crux_kv")]
 pub enum ExistsResult {
     Ok(bool),
     Err(KeyValueError),
@@ -125,6 +133,7 @@ pub enum ExistsResult {
 /// The answer to a [`ListKeys`], or the error that prevented it.
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[facet(fg::namespace = "crux_kv")]
 pub enum KeysResult {
     Ok(Keys),
     Err(KeyValueError),
@@ -132,6 +141,7 @@ pub enum KeysResult {
 
 /// A page of keys, and the cursor to continue from.
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[facet(fg::namespace = "crux_kv")]
 pub struct Keys {
     pub keys: Vec<String>,
     /// The cursor to continue listing keys, or 0 if there are no more keys.

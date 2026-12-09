@@ -3,6 +3,7 @@
 use std::future::Future;
 
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
 /// The single operation `Render` implements.
 #[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[facet(fg::namespace = "crux_core")]
 pub struct RenderOperation;
 
 impl Operation for RenderOperation {
