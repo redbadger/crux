@@ -96,6 +96,19 @@ fn emit_handler(
         for variant in &m.variants {
             let method = case_name(variant.name);
             let operation = render_type(variant.operation, config);
+            if let Some(child) = variant.nested {
+                // SPIKE: nested effects. The handler of the child, from the
+                // child's module.
+                let handler = beside_effect::<Swift>(config, child, "EffectHandler", render_type);
+                write_doc(
+                    w,
+                    &[&format!(
+                        "The handler for the effects of the nested `{operation}`."
+                    )],
+                )?;
+                writeln!(w, "var {method}: any {handler} {{ get }}")?;
+                continue;
+            }
             // `Core` handles the render operation, and its method has a doc of its
             // own, so only the other operations carry the operation's doc.
             if !variant.render {
@@ -205,6 +218,19 @@ fn emit_dispatcher(
             indent::switch(w, |w| {
                 for variant in &m.variants {
                     let case = case_name(variant.name);
+                    if let Some(child) = variant.nested {
+                        // SPIKE: nested effects. The dispatcher of the child, from the
+                        // child's module, routes the child effect with the same id.
+                        let dispatcher =
+                            beside_effect::<Swift>(config, child, "EffectDispatcher", render_type);
+                        indent::case(w, format_args!(".{case}(let effect)"), |w| {
+                            writeln!(
+                                w,
+                                "{dispatcher}(handler: handler.{case}, resolve: resolve).dispatch(effect, id: id)"
+                            )
+                        })?;
+                        continue;
+                    }
                     indent::case(w, format_args!(".{case}(let operation)"), |w| {
                         emit_arm(w, variant, &case, config)
                     })?;

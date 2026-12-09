@@ -88,6 +88,10 @@ pub struct Variant<'a> {
     /// The doc comment of the operation type, which the handler method
     /// carries.
     pub doc: &'a [String],
+    /// SPIKE: nested effects. The registry name of the child effect's FFI
+    /// enum, if the variant is marked `#[effect(nested)]`. Then `operation` is
+    /// the child effect enum, and `kind` and `output` are `None`.
+    pub nested: Option<&'a QualifiedTypeName>,
 }
 
 /// The effect enum a plugin hook was called for.
@@ -103,6 +107,10 @@ pub struct Matched<'a> {
     /// the handler API use fixed names, so they are emitted only once per
     /// generated package.
     pub primary: bool,
+    /// SPIKE: nested effects. Whether no earlier registered effect is in the
+    /// same namespace. The Swift plugins emit the fixed names (`OperationKind`
+    /// and the handler API) once in each namespace that has an effect.
+    pub first_in_namespace: bool,
     pub variants: Vec<Variant<'a>>,
 }
 
@@ -163,13 +171,18 @@ fn match_effect<'a, Language: Requalify>(
             operation: operation.as_ref(),
             render: meta.render,
             doc: &meta.doc,
+            nested: meta.nested.as_ref(),
         });
     }
 
+    let namespace = &effects[index].effect.namespace;
     Some(Matched {
         name: name.name.as_str(),
         effect: &effects[index].effect,
         primary: index == 0,
+        first_in_namespace: !effects[..index]
+            .iter()
+            .any(|effect| &effect.effect.namespace == namespace),
         variants,
     })
 }

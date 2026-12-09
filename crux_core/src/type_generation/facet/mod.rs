@@ -476,9 +476,10 @@ impl TypeRegistry {
     /// Builds the type registry and returns a [`CodeGenerator`] instance.
     /// # Errors
     /// Returns a [`TypeGenError`] if the type registration fails, if an effect
-    /// is registered without [`register_app`](Self::register_app), if more than
-    /// one effect is registered, or if a registered type or effect variant
-    /// claims a name that is already taken.
+    /// is registered without [`register_app`](Self::register_app), if an effect
+    /// other than the effect of the app is registered (SPIKE: nested effects,
+    /// except an effect that the effect of the app nests), or if a registered
+    /// type or effect variant claims a name that is already taken.
     pub fn build(&mut self) -> Result<CodeGenerator, TypeGenError> {
         if let Some(effect) = self.effects.first()
             && self.root_effect.is_none()
@@ -489,11 +490,22 @@ impl TypeRegistry {
                 effect.effect
             )));
         }
-        if let [first, second, ..] = self.effects.as_slice() {
+        // SPIKE: nested effects. A nested effect records its metadata before its
+        // host does, and the plugins treat the first effect as the root one.
+        if let Some(root) = &self.root_effect
+            && let Some(index) = self
+                .effects
+                .iter()
+                .position(|effect| &effect.effect == root)
+        {
+            let root = self.effects.remove(index);
+            self.effects.insert(0, root);
+        }
+        if let Some(stray) = stray_effect(&self.effects) {
             return Err(TypeGenError::Generation(format!(
                 "a TypeRegistry holds one effect, but the effects `{}` and `{}` are registered. \
                  Register only the effect of the app, with `TypeRegistry::register_app`.",
-                first.effect, second.effect
+                self.effects[0].effect, stray.effect
             )));
         }
         let effects: Arc<[EffectMeta]> = std::mem::take(&mut self.effects).into();
@@ -521,6 +533,35 @@ impl TypeRegistry {
     }
 }
 
+/// The first effect after the root effect that is not nested in it, or `None`.
+///
+/// SPIKE: nested effects. A registry holds one effect, the root effect, which
+/// is first. It can also hold the effects that the root effect nests, at any
+/// depth, because the plugins emit their handler APIs too. Any other effect is
+/// a second app's effect, which a registry does not hold.
+fn stray_effect(effects: &[EffectMeta]) -> Option<&EffectMeta> {
+    let (root, rest) = effects.split_first()?;
+    let mut reachable = vec![&root.effect];
+    let mut next = 0;
+    while let Some(effect) = reachable.get(next).copied() {
+        next += 1;
+        let Some(meta) = effects.iter().find(|meta| &meta.effect == effect) else {
+            continue;
+        };
+        for child in meta
+            .variants
+            .iter()
+            .filter_map(|variant| variant.nested.as_ref())
+        {
+            if !reachable.contains(&child) {
+                reachable.push(child);
+            }
+        }
+    }
+    rest.iter()
+        .find(|effect| !reachable.contains(&&effect.effect))
+}
+
 /// Where the plugins write the declarations that name `Request`, or `None` if
 /// there is no `Request` or no root effect.
 fn request_site(
@@ -545,12 +586,16 @@ fn validate_names(
     effects: &[EffectMeta],
     site: Option<&RequestSite>,
 ) -> Result<(), TypeGenError> {
-    let Some(primary) = effects.first() else {
+    if effects.is_empty() {
         return Ok(());
-    };
+    }
 
     for name in registry.keys() {
-        let claimed = (name.namespace == primary.effect.namespace
+        // SPIKE: nested effects. The Swift plugins emit the handler API in the
+        // namespace of every effect.
+        let claimed = (effects
+            .iter()
+            .any(|effect| effect.effect.namespace == name.namespace)
             && EFFECT_TYPE_NAMES.contains(&name.name.as_str()))
             || site.is_some_and(|site| {
                 name.namespace == site.request.namespace
@@ -1081,7 +1126,9 @@ impl CodeGenerator {
         } else if self.app.is_none() || self.site.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
         } else if !self.emits_core() {
-            Some("the effect of the app has no render variant, so no `Core` is generated")
+            Some(
+                "the effect of the app has no render variant, and no nested effect has one, so no `Core` is generated",
+            )
         } else {
             None
         };
@@ -1093,12 +1140,13 @@ impl CodeGenerator {
         })
     }
 
-    /// Whether the first registered effect has a render variant, which is what
-    /// the `Core` plugin needs to emit anything.
+    /// Whether the first registered effect has a render variant, or (SPIKE:
+    /// nested effects) a nested effect has one at any depth. The `Core`
+    /// plugin needs one of them to emit anything.
     fn emits_core(&self) -> bool {
         self.effects
             .first()
-            .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
+            .is_some_and(|effect| !effect.render_paths(&self.effects).is_empty())
     }
 
     /// The plugin that emits the handler API.
