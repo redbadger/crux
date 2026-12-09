@@ -23,7 +23,7 @@ export interface EffectHandler {
      * `Core` handles `Render` itself, so this is optional; implement it
      * only if you drive `EffectDispatcher` yourself.
      */
-    render?(operation: RenderOperation): void;
+    render?(operation: CruxCore.RenderOperation): void;
     /**
      * Fetch `url`.
      *

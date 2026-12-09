@@ -1,4 +1,5 @@
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 /// The number of nanoseconds in seconds.
@@ -9,6 +10,7 @@ const NANOS_PER_MILLI: u32 = 1_000_000;
 /// Represents a duration of time, internally stored as nanoseconds
 #[derive(Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[facet(fg::namespace = "crux_time")]
 pub struct Duration {
     pub(crate) nanos: u64,
 }

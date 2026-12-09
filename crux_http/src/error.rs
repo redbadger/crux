@@ -1,4 +1,5 @@
 use facet::Facet;
+use facet_generate_attrs as typegen;
 use http::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error as ThisError;
@@ -55,6 +56,7 @@ use crate::Result;
 /// ```
 #[derive(Facet, Serialize, Deserialize, PartialEq, Eq, Clone, ThisError, Debug)]
 #[repr(C)]
+#[facet(typegen::namespace = "crux_http")]
 pub enum HttpError {
     // Note: Url, Io, Timeout must come first to preserve discriminant order across the FFI.
     /// The request URL could not be parsed.

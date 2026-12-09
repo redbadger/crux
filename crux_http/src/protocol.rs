@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{HttpError, Request, Result};
 
 #[derive(facet::Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[facet(typegen::namespace = "crux_http")]
 pub struct HttpHeader {
     pub name: String,
     pub value: String,
@@ -48,6 +49,7 @@ pub struct HttpHeader {
     build_fn(private, name = "fallible_build"),
     setter(into)
 )]
+#[facet(typegen::namespace = "crux_http")]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
@@ -205,6 +207,7 @@ impl HttpRequestBuilder {
     build_fn(private, name = "fallible_build"),
     setter(into)
 )]
+#[facet(typegen::namespace = "crux_http")]
 pub struct HttpResponse {
     pub status: u16, // FIXME this probably should be a giant enum instead.
     #[builder(setter(custom))]
@@ -284,6 +287,7 @@ impl HttpResponseBuilder {
 /// ```
 #[derive(facet::Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[facet(typegen::namespace = "crux_http")]
 pub enum HttpResult {
     /// The shell completed the HTTP exchange. The response may carry any status code,
     /// including 4xx and 5xx — inspect [`HttpResponse::status`] to distinguish them.

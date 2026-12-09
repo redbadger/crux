@@ -24,7 +24,7 @@ public interface IEffectHandler
     /// <c>Core</c> handles <c>Render</c> itself, so this does nothing;
     /// implement it only if you drive <c>EffectDispatcher</c> yourself.
     /// </summary>
-    void Render(RenderOperation operation) { }
+    void Render(Shared.CruxCore.RenderOperation operation) { }
     /// <summary>
     /// Fetch `url`.
     ///

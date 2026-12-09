@@ -1,4 +1,5 @@
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 /// The value stored under a key.
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// supported across the FFI boundary, when using `facet_typegen`.
 #[derive(Facet, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[facet(fg::namespace = "crux_kv")]
 pub enum Value {
     None,
     Bytes(#[serde(with = "serde_bytes")] Vec<u8>),

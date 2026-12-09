@@ -34,7 +34,7 @@ private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -
 /// `resolve` to call at the wrong time or with the wrong bytes.
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 public protocol EffectHandler: Sendable {
-    func render(_ operation: RenderOperation)
+    func render(_ operation: CruxCore.RenderOperation)
     /// Fetch `url`.
     ///
     /// The handler method for this operation carries this doc, in each language.
@@ -48,7 +48,7 @@ public protocol EffectHandler: Sendable {
 /// only if you drive `EffectDispatcher` yourself.
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 extension EffectHandler {
-    public func render(_ operation: RenderOperation) {}
+    public func render(_ operation: CruxCore.RenderOperation) {}
 }
 
 /// Routes each request to an `EffectHandler` and resolves it for you:
