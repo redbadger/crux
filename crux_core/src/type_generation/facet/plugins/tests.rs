@@ -556,7 +556,8 @@ fn a_namespaced_effect_puts_the_bridge_in_its_own_module() {
     );
     assert!(
         EmitterPlugin::<TypeScript>::imports(&plugin, &feature)
-            .contains(&r#"import * as boltffi from "shared";"#.to_string())
+            .iter()
+            .any(|import| import == r#"import * as boltffi from "shared";"#)
     );
     assert_eq!(
         EmitterPlugin::<Swift>::target_dependencies(&plugin, &feature),
@@ -593,7 +594,8 @@ fn typescript_has_no_companion_and_imports_the_package() {
     assert!(EmitterPlugin::<TypeScript>::companion_files(&plugin, &config).is_empty());
     assert!(
         EmitterPlugin::<TypeScript>::imports(&plugin, &config)
-            .contains(&r#"import * as boltffi from "shared";"#.to_string())
+            .iter()
+            .any(|import| import == r#"import * as boltffi from "shared";"#)
     );
     assert_eq!(
         EmitterPlugin::<TypeScript>::manifest_dependencies(&plugin),
@@ -844,7 +846,8 @@ fn kotlin_imports_coroutines_only_when_it_emits_a_core() {
     let plugin = CorePlugin::new(&effects.clone().into(), app.clone(), None);
     assert!(
         EmitterPlugin::<Kotlin>::imports(&plugin, &config)
-            .contains(&"import kotlinx.coroutines.flow.StateFlow".to_string())
+            .iter()
+            .any(|import| import == "import kotlinx.coroutines.flow.StateFlow")
     );
 
     let mut without_render = effects;
