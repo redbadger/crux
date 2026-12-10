@@ -17,6 +17,10 @@ empty_docs = "allow"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `#[derive(Facet)]` generates a lifetime named `'ʄ`. Nightly rustc reports it
+# as confusable with any identifier named `f`, for example a `Formatter`
+# argument. The lint is about our identifiers, not code that a macro generates.
+confusable_idents = "allow"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
