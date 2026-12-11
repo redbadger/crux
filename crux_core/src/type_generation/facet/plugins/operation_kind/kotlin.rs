@@ -4,7 +4,7 @@
 use std::io;
 
 use facet_generate::generation::{
-    indent::IndentWrite,
+    indent::{self, IndentWrite},
     kotlin::{variant_class_name, write_doc},
     plugin::EmitContext,
 };
@@ -24,18 +24,15 @@ fn emit_kind(w: &mut dyn IndentWrite) -> io::Result<()> {
         w,
         &["How many times the shell is expected to resolve a request."],
     )?;
-    writeln!(w, "enum class OperationKind {{")?;
-    w.indent();
-    write_doc(w, &["Never — the core is not waiting for an answer."])?;
-    writeln!(w, "NOTIFY,")?;
-    write_doc(w, &["Exactly once."])?;
-    writeln!(w, "REQUEST,")?;
-    write_doc(w, &["Any number of times, until the shell stops sending."])?;
-    writeln!(w, "STREAM,")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "enum class OperationKind ")?;
+    indent::block(w, |w| {
+        write_doc(w, &["Never — the core is not waiting for an answer."])?;
+        writeln!(w, "NOTIFY,")?;
+        write_doc(w, &["Exactly once."])?;
+        writeln!(w, "REQUEST,")?;
+        write_doc(w, &["Any number of times, until the shell stops sending."])?;
+        writeln!(w, "STREAM,")
+    })
 }
 
 fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
@@ -50,22 +47,20 @@ fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
         ],
     )?;
     writeln!(w, "val {effect}.operationKind: OperationKind?")?;
-    w.indent();
-    writeln!(w, "get() = when (this) {{")?;
-    w.indent();
-    for variant in &m.variants {
-        let class = variant_class_name(variant.name);
-        let kind = match variant.kind {
-            Some(crate::OperationKind::Notify) => "OperationKind.NOTIFY",
-            Some(crate::OperationKind::Request) => "OperationKind.REQUEST",
-            Some(crate::OperationKind::Stream) => "OperationKind.STREAM",
-            None => "null",
-        };
-        writeln!(w, "is {effect}.{class} -> {kind}")?;
-    }
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-
-    Ok(())
+    indent::indent(w, |w| {
+        write!(w, "get() = when (this) ")?;
+        indent::block(w, |w| {
+            for variant in &m.variants {
+                let class = variant_class_name(variant.name);
+                let kind = match variant.kind {
+                    Some(crate::OperationKind::Notify) => "OperationKind.NOTIFY",
+                    Some(crate::OperationKind::Request) => "OperationKind.REQUEST",
+                    Some(crate::OperationKind::Stream) => "OperationKind.STREAM",
+                    None => "null",
+                };
+                writeln!(w, "is {effect}.{class} -> {kind}")?;
+            }
+            Ok(())
+        })
+    })
 }

@@ -1,6 +1,8 @@
 package com.crux.examples.counter.middleware
 
 import android.util.Log
+import com.crux.examples.counter.middleware.crux_http.HttpRequest
+import com.crux.examples.counter.middleware.crux_http.HttpResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException

@@ -7,7 +7,7 @@ use facet_generate::{
         CodeGeneratorConfig,
         bincode::csharp::write_serialize_value,
         csharp::{escape_identifier, render_type},
-        indent::IndentWrite,
+        indent::{self, IndentWrite},
     },
     reflection::format::Format,
 };
@@ -66,25 +66,23 @@ pub(super) fn ffi_bridge(class: &str, config: &CodeGeneratorConfig) -> io::Resul
             w,
             "public sealed class FfiBridge : ICoreBridge, IDisposable"
         )?;
-        writeln!(w, "{{")?;
-        w.indent();
-        writeln!(w, "private readonly {class} _ffi = new();")?;
-        writeln!(w)?;
-        writeln!(
-            w,
-            "public byte[] Update(byte[] {event}) => _ffi.Update({event});"
-        )?;
-        writeln!(w)?;
-        writeln!(
-            w,
-            "public byte[] Resolve(uint id, byte[] output) => _ffi.Resolve(id, output);"
-        )?;
-        writeln!(w)?;
-        writeln!(w, "public byte[] View() => _ffi.View();")?;
-        writeln!(w)?;
-        writeln!(w, "public void Dispose() => _ffi.Dispose();")?;
-        w.unindent();
-        writeln!(w, "}}")
+        indent::block(w, |w| {
+            writeln!(w, "private readonly {class} _ffi = new();")?;
+            writeln!(w)?;
+            writeln!(
+                w,
+                "public byte[] Update(byte[] {event}) => _ffi.Update({event});"
+            )?;
+            writeln!(w)?;
+            writeln!(
+                w,
+                "public byte[] Resolve(uint id, byte[] output) => _ffi.Resolve(id, output);"
+            )?;
+            writeln!(w)?;
+            writeln!(w, "public byte[] View() => _ffi.View();")?;
+            writeln!(w)?;
+            writeln!(w, "public void Dispose() => _ffi.Dispose();")
+        })
     })
 }
 
@@ -100,15 +98,11 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
     writeln!(w, "/// Rust crate exports, or with a fake for tests.")?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public interface ICoreBridge")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "byte[] Update(byte[] {event});")?;
-    writeln!(w, "byte[] Resolve(uint id, byte[] output);")?;
-    writeln!(w, "byte[] View();")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        writeln!(w, "byte[] Update(byte[] {event});")?;
+        writeln!(w, "byte[] Resolve(uint id, byte[] output);")?;
+        writeln!(w, "byte[] View();")
+    })
 }
 
 fn emit_core(
@@ -161,64 +155,58 @@ fn emit_core(
     writeln!(w, "/// the handler.")?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public sealed class Core : INotifyPropertyChanged")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "private readonly ICoreBridge _bridge;")?;
-    writeln!(w, "private readonly EffectDispatcher _dispatcher;")?;
-    writeln!(w, "private {view_model} _view;")?;
-    writeln!(w)?;
-    writeln!(
-        w,
-        "public event PropertyChangedEventHandler? PropertyChanged;"
-    )?;
-    emit_view_property(w, render.name, &view_model)?;
-    writeln!(w)?;
-    writeln!(w, "public Core(ICoreBridge bridge, IEffectHandler handler)")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "_bridge = bridge;")?;
-    writeln!(w, "_view = ReadView();")?;
-    writeln!(
-        w,
-        "_dispatcher = new EffectDispatcher(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));"
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    if let Some(ffi) = ffi {
+    indent::block(w, |w| {
+        writeln!(w, "private readonly ICoreBridge _bridge;")?;
+        writeln!(w, "private readonly EffectDispatcher _dispatcher;")?;
+        writeln!(w, "private {view_model} _view;")?;
         writeln!(w)?;
-        writeln!(w, "/// <summary>")?;
         writeln!(
             w,
-            "/// Build a <c>Core</c> over the <c>{}</c> the Rust crate exports — the",
-            ffi.class_name()
+            "public event PropertyChangedEventHandler? PropertyChanged;"
         )?;
-        writeln!(w, "/// shell writes the handler and never sees the bridge.")?;
-        writeln!(w, "/// </summary>")?;
-        writeln!(
+        emit_view_property(w, render.name, &view_model)?;
+        writeln!(w)?;
+        writeln!(w, "public Core(ICoreBridge bridge, IEffectHandler handler)")?;
+        indent::block(w, |w| {
+            writeln!(w, "_bridge = bridge;")?;
+            writeln!(w, "_view = ReadView();")?;
+            writeln!(
+                w,
+                "_dispatcher = new EffectDispatcher(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));"
+            )
+        })?;
+
+        if let Some(ffi) = ffi {
+            writeln!(w)?;
+            writeln!(w, "/// <summary>")?;
+            writeln!(
+                w,
+                "/// Build a <c>Core</c> over the <c>{}</c> the Rust crate exports — the",
+                ffi.class_name()
+            )?;
+            writeln!(w, "/// shell writes the handler and never sees the bridge.")?;
+            writeln!(w, "/// </summary>")?;
+            writeln!(
+                w,
+                "public Core(IEffectHandler handler) : this(new FfiBridge(), handler) {{}}"
+            )?;
+        }
+
+        emit_methods(
             w,
-            "public Core(IEffectHandler handler) : this(new FfiBridge(), handler) {{}}"
-        )?;
-    }
-
-    emit_methods(
-        w,
-        app,
-        config,
-        &Names {
-            ns,
-            effect: &effect,
-            render: render.name,
-            event: &event,
-            event_param: &event_param,
-            view_model: &view_model,
-            view_model_bincode: &view_model_bincode,
-        },
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+            app,
+            config,
+            &Names {
+                ns,
+                effect: &effect,
+                render: render.name,
+                event: &event,
+                event_param: &event_param,
+                view_model: &view_model,
+                view_model_bincode: &view_model_bincode,
+            },
+        )
+    })
 }
 
 /// `View` is a property rather than an auto-property so that replacing it
@@ -229,23 +217,17 @@ fn emit_view_property(w: &mut dyn IndentWrite, render: &str, view_model: &str) -
     writeln!(w, "/// The view model as of the last <c>{render}</c>.")?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public {view_model} View")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "get => _view;")?;
-    writeln!(w, "private set")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "_view = value;")?;
-    writeln!(
-        w,
-        "PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(View)));"
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        writeln!(w, "get => _view;")?;
+        writeln!(w, "private set")?;
+        indent::block(w, |w| {
+            writeln!(w, "_view = value;")?;
+            writeln!(
+                w,
+                "PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(View)));"
+            )
+        })
+    })
 }
 
 /// The names `Core`'s methods are spelled with, worked out once in
@@ -284,13 +266,11 @@ fn emit_methods(
     )?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public void Update({event} {event_param})")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "var serializer = new BincodeSerializer();")?;
-    write_serialize_value(w, event_param, &Format::TypeName(app.event.clone()), config)?;
-    writeln!(w, "Process(_bridge.Update(serializer.GetBytes()));")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    indent::block(w, |w| {
+        writeln!(w, "var serializer = new BincodeSerializer();")?;
+        write_serialize_value(w, event_param, &Format::TypeName(app.event.clone()), config)?;
+        writeln!(w, "Process(_bridge.Update(serializer.GetBytes()));")
+    })?;
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
     writeln!(
@@ -299,35 +279,27 @@ fn emit_methods(
     )?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public void Process(byte[] bytes)")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "if (bytes.Length == 0) {{ return; }}")?;
-    writeln!(w, "Process({ns}.Requests.BincodeDeserialize(bytes).Value);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    indent::block(w, |w| {
+        writeln!(w, "if (bytes.Length == 0) {{ return; }}")?;
+        writeln!(w, "Process({ns}.Requests.BincodeDeserialize(bytes).Value);")
+    })?;
     writeln!(w)?;
     writeln!(
         w,
         "public void Process(IReadOnlyList<{ns}.Request> requests)"
     )?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "foreach (var request in requests)")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    let record = csharp_variant_record(effect, render);
-    writeln!(w, "if (request.Effect is {ns}.{effect}.{record})")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "View = ReadView();")?;
-    writeln!(w, "continue;")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w, "_dispatcher.Dispatch(request);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    indent::block(w, |w| {
+        writeln!(w, "foreach (var request in requests)")?;
+        indent::block(w, |w| {
+            let record = csharp_variant_record(effect, render);
+            writeln!(w, "if (request.Effect is {ns}.{effect}.{record})")?;
+            indent::block(w, |w| {
+                writeln!(w, "View = ReadView();")?;
+                writeln!(w, "continue;")
+            })?;
+            writeln!(w, "_dispatcher.Dispatch(request);")
+        })
+    })?;
     writeln!(w)?;
     writeln!(
         w,

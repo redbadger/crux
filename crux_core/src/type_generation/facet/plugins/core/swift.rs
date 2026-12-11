@@ -5,7 +5,7 @@ use std::io;
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        indent::IndentWrite,
+        indent::{self, IndentWrite},
         swift::{case_name, render_type, write_doc},
     },
     reflection::format::Format,
@@ -64,39 +64,31 @@ pub(super) fn ffi_bridge(
                 "Rust side, so calling it from any task is safe.",
             ],
         )?;
-        writeln!(
+        write!(
             w,
-            "public struct FfiBridge: CoreBridge, @unchecked Sendable {{"
+            "public struct FfiBridge: CoreBridge, @unchecked Sendable "
         )?;
-        w.indent();
-        // Qualified by module, so a registered type called `CoreFfi` cannot
-        // shadow the one the bindings declare.
-        writeln!(w, "private let ffi = {}.{class}()", swift.module)?;
-        writeln!(w)?;
-        writeln!(w, "public init() {{}}")?;
-        writeln!(w)?;
-        writeln!(w, "public func update(_ event: [UInt8]) -> [UInt8] {{")?;
-        w.indent();
-        writeln!(w, "[UInt8](ffi.update(data: Data(event)))")?;
-        w.unindent();
-        writeln!(w, "}}")?;
-        writeln!(w)?;
-        writeln!(
-            w,
-            "public func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] {{"
-        )?;
-        w.indent();
-        writeln!(w, "[UInt8](ffi.resolve(id: id, data: Data(output)))")?;
-        w.unindent();
-        writeln!(w, "}}")?;
-        writeln!(w)?;
-        writeln!(w, "public func view() -> [UInt8] {{")?;
-        w.indent();
-        writeln!(w, "[UInt8](ffi.view())")?;
-        w.unindent();
-        writeln!(w, "}}")?;
-        w.unindent();
-        writeln!(w, "}}")
+        indent::block(w, |w| {
+            // Qualified by module, so a registered type called `CoreFfi` cannot
+            // shadow the one the bindings declare.
+            writeln!(w, "private let ffi = {}.{class}()", swift.module)?;
+            writeln!(w)?;
+            writeln!(w, "public init() {{}}")?;
+            writeln!(w)?;
+            write!(w, "public func update(_ event: [UInt8]) -> [UInt8] ")?;
+            indent::block(w, |w| writeln!(w, "[UInt8](ffi.update(data: Data(event)))"))?;
+            writeln!(w)?;
+            write!(
+                w,
+                "public func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] "
+            )?;
+            indent::block(w, |w| {
+                writeln!(w, "[UInt8](ffi.resolve(id: id, data: Data(output)))")
+            })?;
+            writeln!(w)?;
+            write!(w, "public func view() -> [UInt8] ")?;
+            indent::block(w, |w| writeln!(w, "[UInt8](ffi.view())"))
+        })
     })
 }
 
@@ -109,18 +101,15 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
             "Rust crate exports, or with a fake for previews and tests.",
         ],
     )?;
-    writeln!(w, "public protocol CoreBridge: Sendable {{")?;
-    w.indent();
-    writeln!(w, "func update(_ event: [UInt8]) -> [UInt8]")?;
-    writeln!(
-        w,
-        "func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]"
-    )?;
-    writeln!(w, "func view() -> [UInt8]")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "public protocol CoreBridge: Sendable ")?;
+    indent::block(w, |w| {
+        writeln!(w, "func update(_ event: [UInt8]) -> [UInt8]")?;
+        writeln!(
+            w,
+            "func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]"
+        )?;
+        writeln!(w, "func view() -> [UInt8]")
+    })
 }
 
 fn emit_core(
@@ -156,72 +145,64 @@ fn emit_core(
     writeln!(w, "{AVAILABILITY}")?;
     writeln!(w, "@Observable")?;
     writeln!(w, "@MainActor")?;
-    writeln!(w, "public final class Core {{")?;
-    w.indent();
-    write_doc(
-        w,
-        &[&format!("The view model as of the last `{}`.", render.name)],
-    )?;
-    writeln!(w, "public private(set) var view: {view_model}")?;
-    writeln!(w, "@ObservationIgnored private let bridge: any CoreBridge")?;
-    // The resolve callback captures `self`, which Swift will not allow until
-    // every stored property is initialized — hence the implicitly unwrapped
-    // optional.
-    writeln!(
-        w,
-        "@ObservationIgnored private var dispatcher: EffectDispatcher!"
-    )?;
-    writeln!(w)?;
-    writeln!(
-        w,
-        "public init(bridge: any CoreBridge, handler: any EffectHandler) {{"
-    )?;
-    w.indent();
-    writeln!(w, "self.bridge = bridge")?;
-    writeln!(
-        w,
-        "self.view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
-    )?;
-    writeln!(
-        w,
-        "self.dispatcher = EffectDispatcher(handler: handler) {{ [weak self] id, bytes in"
-    )?;
-    w.indent();
-    writeln!(w, "Task {{ @MainActor in")?;
-    w.indent();
-    writeln!(w, "guard let self else {{ return }}")?;
-    writeln!(w, "self.process(bytes: self.bridge.resolve(id, bytes))")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    if let Some(ffi) = ffi {
-        writeln!(w)?;
+    write!(w, "public final class Core ")?;
+    indent::block(w, |w| {
         write_doc(
             w,
-            &[
-                &format!(
-                    "Build a `Core` over the `{}` the Rust crate exports — the shell",
-                    ffi.class_name()
-                ),
-                "writes the handler and never sees the bridge.",
-            ],
+            &[&format!("The view model as of the last `{}`.", render.name)],
         )?;
-        writeln!(w, "public convenience init(handler: any EffectHandler) {{")?;
-        w.indent();
-        writeln!(w, "self.init(bridge: FfiBridge(), handler: handler)")?;
-        w.unindent();
-        writeln!(w, "}}")?;
-    }
+        writeln!(w, "public private(set) var view: {view_model}")?;
+        writeln!(w, "@ObservationIgnored private let bridge: any CoreBridge")?;
+        // The resolve callback captures `self`, which Swift will not allow until
+        // every stored property is initialized — hence the implicitly unwrapped
+        // optional.
+        writeln!(
+            w,
+            "@ObservationIgnored private var dispatcher: EffectDispatcher!"
+        )?;
+        writeln!(w)?;
+        write!(
+            w,
+            "public init(bridge: any CoreBridge, handler: any EffectHandler) "
+        )?;
+        indent::block(w, |w| {
+            writeln!(w, "self.bridge = bridge")?;
+            writeln!(
+                w,
+                "self.view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
+            )?;
+            write!(w, "self.dispatcher = EffectDispatcher(handler: handler) ")?;
+            indent::lambda(w, "[weak self] id, bytes in", |w| {
+                write!(w, "Task ")?;
+                indent::lambda(w, "@MainActor in", |w| {
+                    writeln!(w, "guard let self else {{ return }}")?;
+                    writeln!(w, "self.process(bytes: self.bridge.resolve(id, bytes))")
+                })?;
+                writeln!(w)
+            })?;
+            writeln!(w)
+        })?;
 
-    emit_methods(w, &event, &view_model, &render_case)?;
-    w.unindent();
-    writeln!(w, "}}")?;
+        if let Some(ffi) = ffi {
+            writeln!(w)?;
+            write_doc(
+                w,
+                &[
+                    &format!(
+                        "Build a `Core` over the `{}` the Rust crate exports — the shell",
+                        ffi.class_name()
+                    ),
+                    "writes the handler and never sees the bridge.",
+                ],
+            )?;
+            write!(w, "public convenience init(handler: any EffectHandler) ")?;
+            indent::block(w, |w| {
+                writeln!(w, "self.init(bridge: FfiBridge(), handler: handler)")
+            })?;
+        }
 
-    Ok(())
+        emit_methods(w, &event, &view_model, &render_case)
+    })
 }
 
 fn emit_methods(
@@ -235,47 +216,40 @@ fn emit_methods(
         w,
         &["Send an event to the core and run the loop it starts."],
     )?;
-    writeln!(w, "public func update(_ event: {event}) {{")?;
-    w.indent();
-    writeln!(
-        w,
-        "process(bytes: bridge.update(try! event.bincodeSerialize()))"
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "public func update(_ event: {event}) ")?;
+    indent::block(w, |w| {
+        writeln!(
+            w,
+            "process(bytes: bridge.update(try! event.bincodeSerialize()))"
+        )
+    })?;
     writeln!(w)?;
     write_doc(
         w,
         &["Serialized requests, as returned by the bridge or pushed by middleware."],
     )?;
-    writeln!(w, "public func process(bytes: [UInt8]) {{")?;
-    w.indent();
-    writeln!(w, "if bytes.isEmpty {{ return }}")?;
-    writeln!(
-        w,
-        "process(try! Requests.bincodeDeserialize(input: bytes).value)"
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "public func process(bytes: [UInt8]) ")?;
+    indent::block(w, |w| {
+        writeln!(w, "if bytes.isEmpty {{ return }}")?;
+        writeln!(
+            w,
+            "process(try! Requests.bincodeDeserialize(input: bytes).value)"
+        )
+    })?;
     writeln!(w)?;
-    writeln!(w, "public func process(_ requests: [Request]) {{")?;
-    w.indent();
-    writeln!(w, "for request in requests {{")?;
-    w.indent();
-    writeln!(w, "if case .{render_case} = request.effect {{")?;
-    w.indent();
-    writeln!(
-        w,
-        "view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
-    )?;
-    writeln!(w, "continue")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w, "dispatcher.dispatch(request)")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "public func process(_ requests: [Request]) ")?;
+    indent::block(w, |w| {
+        write!(w, "for request in requests ")?;
+        indent::block(w, |w| {
+            write!(w, "if case .{render_case} = request.effect ")?;
+            indent::block(w, |w| {
+                writeln!(
+                    w,
+                    "view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
+                )?;
+                writeln!(w, "continue")
+            })?;
+            writeln!(w, "dispatcher.dispatch(request)")
+        })
+    })
 }

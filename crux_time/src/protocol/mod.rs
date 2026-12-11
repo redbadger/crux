@@ -13,6 +13,7 @@ pub mod instant;
 
 use crux_core::capability::Operation;
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 pub use duration::Duration;
@@ -26,6 +27,7 @@ pub use instant::Instant;
     since = "0.19.0",
     note = "use crux_time::operation::{Now, NotifyAt, NotifyAfter, ClearTimer} and crux_time::clock::Time; removed in the next breaking release"
 )]
+#[facet(fg::namespace = "crux_time")]
 pub enum TimeRequest {
     Now,
     NotifyAt { id: TimerId, instant: Instant },
@@ -34,6 +36,7 @@ pub enum TimeRequest {
 }
 
 #[derive(Facet, Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[facet(fg::namespace = "crux_time")]
 pub struct TimerId(pub usize);
 
 #[derive(Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +47,7 @@ pub struct TimerId(pub usize);
     since = "0.19.0",
     note = "use crux_time::operation::{Now, NotifyAt, NotifyAfter, ClearTimer} and crux_time::clock::Time; removed in the next breaking release"
 )]
+#[facet(fg::namespace = "crux_time")]
 pub enum TimeResponse {
     Now { instant: Instant },
     InstantArrived { id: TimerId },

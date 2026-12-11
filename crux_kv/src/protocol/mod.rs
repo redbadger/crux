@@ -9,6 +9,7 @@ pub mod value;
 
 use crux_core::capability::Operation;
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 use crate::error::KeyValueError;
@@ -22,6 +23,7 @@ pub use value::*;
     since = "0.15.0",
     note = "use crux_kv::operation::{GetValue, SetValue, DeleteValue, KeyExists, ListKeys} and crux_kv::store::KeyValue; removed in the next breaking release"
 )]
+#[facet(fg::namespace = "crux_kv")]
 pub enum KeyValueOperation {
     /// Read bytes stored under a key
     Get { key: String },
@@ -93,6 +95,7 @@ impl std::fmt::Debug for KeyValueOperation {
     since = "0.15.0",
     note = "use crux_kv::operation::{GetValue, SetValue, DeleteValue, KeyExists, ListKeys} and crux_kv::store::KeyValue; removed in the next breaking release"
 )]
+#[facet(fg::namespace = "crux_kv")]
 pub enum KeyValueResult {
     Ok { response: KeyValueResponse },
     Err { error: KeyValueError },
@@ -105,6 +108,7 @@ pub enum KeyValueResult {
     since = "0.15.0",
     note = "use crux_kv::operation::{GetValue, SetValue, DeleteValue, KeyExists, ListKeys} and crux_kv::store::KeyValue; removed in the next breaking release"
 )]
+#[facet(fg::namespace = "crux_kv")]
 pub enum KeyValueResponse {
     /// Response to a `KeyValueOperation::Get`,
     /// returning the value stored under the key, which may be empty

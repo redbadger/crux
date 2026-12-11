@@ -281,6 +281,90 @@ let typegen = TypeRegistry::new()
     .typescript_version("^7.1.0");
 ```
 
+## Capability types and namespaces
+
+The types of each capability are in a namespace named after the crate that
+defines them:
+
+| Crate       | Types                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `crux_core` | `RenderOperation`                                                                          |
+| `crux_http` | `HttpRequest`, `HttpResult`, `HttpResponse`, `HttpHeader` and `HttpError`                  |
+| `crux_kv`   | the operations, such as `GetValue`, and their outputs, such as `ValueResult` and `Value`   |
+| `crux_time` | the operations, such as `NotifyAfter`, and their outputs, such as `TimerId` and `Instant`  |
+
+Type generation makes one module for each namespace. Your own types stay in
+the module that `Config::builder` names. The generated `Effect`,
+`EffectHandler` and `Core` refer to the capability types in their own
+modules. A shell file that names a capability type must import its module:
+
+| Language   | Module of `crux_http`                          | What a shell file adds                                  |
+| ---------- | ---------------------------------------------- | ------------------------------------------------------- |
+| Swift      | the target `CruxHttp` in the generated package | `import CruxHttp`                                       |
+| Kotlin     | the package `<package>.crux_http`              | `import <package>.crux_http.HttpRequest`                |
+| TypeScript | the file `crux_http.ts`                        | `import { HttpRequest } from "shared_types/crux_http";` |
+| C#         | the namespace `<Namespace>.CruxHttp`           | `using <Namespace>.CruxHttp;`                           |
+
+The other capabilities follow the same rule: `CruxCore`, `CruxKv` and
+`CruxTime` in Swift and C#, and `crux_core`, `crux_kv` and `crux_time` in
+Kotlin and TypeScript. In TypeScript, the helper functions of a type are in
+the module of the type, for example `httpResultOk` in
+`shared_types/crux_http` and `valueBytes` in `shared_types/crux_kv`.
+
+Each capability type has one home, so effects in different namespaces can
+carry the same operation. Type generation rejects a type that is in two
+namespaces.
+
+### Namespaces for a custom capability
+
+A custom capability crate can put its types in a namespace of its own in the
+same way. Add `facet-generate-attrs` as a dependency of the crate. Then put
+the attribute on each operation and on each output:
+
+```rust,ignore
+// Rust
+use facet::Facet;
+use facet_generate_attrs as fg;
+
+/// Ask for the coordinates of the device.
+#[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize)]
+#[operation(request, output = LocationResult)]
+#[facet(fg::namespace = "my_location")]
+pub struct GetLocation;
+
+#[derive(Facet, Clone, Debug, Serialize, Deserialize)]
+#[repr(C)]
+#[facet(fg::namespace = "my_location")]
+pub enum LocationResult {
+    Ok(Location),
+    Err(LocationError),
+}
+```
+
+Type generation adds an operation and its output separately, so each one
+needs the attribute. A type inside them, such as `Location`, gets the
+namespace of the type that holds it, unless it has its own.
+
+If a custom operation has no namespace, type generation puts the operation
+and its output in the namespace of the effect that carries it.
+
+### An event that holds the output of a custom capability
+
+An `Event` can hold the output of a custom capability. If the output has no
+namespace and the effect of the app has a namespace, the output can be in
+two namespaces: the namespace of the effect and the namespace of `Event`.
+Type generation then fails with an error that names the type and the two
+namespaces. Use one of these fixes:
+
+- Give the output a namespace of its own with
+  `#[facet(fg::namespace = "...")]`, as in the example above.
+- Put `Event` in the namespace of the effect.
+- Put the same `#[facet(fg::namespace = "...")]` on the field of `Event`
+  that holds the output.
+
+The types of `crux_core`, `crux_http`, `crux_kv` and `crux_time` have their
+own namespaces, so they do not cause this error.
+
 ## Operation kinds and the effect handler API
 
 A shell holding a `Request { id, effect }` has to know two things that
@@ -311,7 +395,9 @@ capability states its contract with the shell in that doc (for example, what
 each value of the output means), so you read it where you implement the method.
 
 Here is what that looks like for an effect with one variant of each
-kind, plus a `Legacy` operation that declares nothing.
+kind, plus a `Legacy` operation that declares nothing. The generated code
+names each capability type through its module (see
+[Capability types and namespaces](#capability-types-and-namespaces)).
 
 **Swift**
 
@@ -329,8 +415,8 @@ public struct EffectSink<Item>: Sendable {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 public protocol EffectHandler: Sendable {
-    func render(_ operation: RenderOperation)
-    func http(_ operation: HttpRequest) async -> HttpResult
+    func render(_ operation: CruxCore.RenderOperation)
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult
     func subscribe(_ operation: Subscribe, into sink: EffectSink<Message>)
     func legacy(_ operation: LegacyOperation, requestId: UInt32,
                 resolve: @escaping @Sendable ([UInt8]) -> Void)
@@ -338,7 +424,7 @@ public protocol EffectHandler: Sendable {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 extension EffectHandler {
-    public func render(_ operation: RenderOperation) {}
+    public func render(_ operation: CruxCore.RenderOperation) {}
 }
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
@@ -385,8 +471,8 @@ export function effectOperationKind(effect: Effect): OperationKind | undefined;
 export interface EffectSink<T> { send(item: T): void }
 
 export interface EffectHandler {
-    render?(operation: RenderOperation): void;
-    http(operation: HttpRequest): Promise<HttpResult>;
+    render?(operation: CruxCore.RenderOperation): void;
+    http(operation: CruxHttp.HttpRequest): Promise<CruxHttp.HttpResult>;
     subscribe(operation: Subscribe, sink: EffectSink<Message>): void;
     legacy(operation: LegacyOperation, requestId: uint32,
            resolve: (bytes: Uint8Array) => void): void;
@@ -416,8 +502,8 @@ public interface IEffectSink<in T> { void Send(T item); }
 
 public interface IEffectHandler
 {
-    void Render(RenderOperation operation) { }
-    Task<HttpResult> Http(HttpRequest operation);
+    void Render(CruxCore.RenderOperation operation) { }
+    Task<CruxHttp.HttpResult> Http(CruxHttp.HttpRequest operation);
     void Subscribe(Subscribe operation, IEffectSink<Message> sink);
     void Legacy(LegacyOperation operation, uint requestId, Action<byte[]> resolve);
 }
@@ -786,4 +872,4 @@ larger one.
   and TypeScript, and every shell then has to alias one of them at the
   import. The bundled capabilities avoid this with verb+noun names such as
   `SetValue`, and your own operations are worth naming the same way.
-- Facet type generation requires `facet_generate` 0.22.6 or later.
+- Facet type generation requires `facet_generate` 0.23.0 or later.

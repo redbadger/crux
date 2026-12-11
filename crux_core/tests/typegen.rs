@@ -331,14 +331,14 @@ mod facet_test {
                 "public var operationKind: OperationKind? {",
                 "public struct EffectSink<Item>: Sendable {",
                 "public protocol EffectHandler: Sendable {",
-                "func render(_ operation: RenderOperation)",
+                "func render(_ operation: CruxCore.RenderOperation)",
                 "func get(_ operation: Get) async -> GetResult",
                 "func subscribe(_ operation: Subscribe, into sink: EffectSink<Message>)",
                 "func legacy(_ operation: Legacy, requestId: UInt32,",
                 "public struct EffectDispatcher: Sendable {",
                 "public func dispatch(_ request: Request) {",
                 "extension EffectHandler {",
-                "public func render(_ operation: RenderOperation) {}",
+                "public func render(_ operation: CruxCore.RenderOperation) {}",
                 "import Observation",
                 "public protocol CoreBridge: Sendable {",
                 "@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)",
@@ -457,7 +457,7 @@ mod facet_test {
                 "export class EffectDispatcher {",
                 "public dispatch(request: Request): void {",
                 r#"import { BincodeDeserializer } from "./bincode";"#,
-                "render?(operation: RenderOperation): void;",
+                "render?(operation: CruxCore.RenderOperation): void;",
                 "export interface CoreBridge {",
                 "export class Core {",
                 "public update(event: Event): void {",
@@ -1786,6 +1786,390 @@ mod facet_effect_named_in_snake_case {
         generator()
             .typescript(&Config::builder("shared_types", dir.path()).build())
             .expect("tsc should type-check the generated module");
+    }
+}
+
+/// Effects in two namespaces that carry the same capability operations
+/// (crux#710). The ROOT effect and the `Feature` effect both carry
+/// `RenderOperation` and `HttpRequest`. Each capability type has one home,
+/// the namespace of its crate, so both effects can refer to it. ROOT and
+/// `Feature` refer to the capability namespaces, and these refer to neither,
+/// so the Swift package has no cycle.
+///
+/// The test registers the ROOT app with `register_app`. It registers the
+/// types of the `Feature` effect by hand, as `#[effect(facet_typegen)]` does,
+/// with two differences:
+///
+/// - It does not register `Request<EffectFfi>` or `Requests<EffectFfi>`.
+///   Reflection generates one type for each generic type, so a registry
+///   cannot hold `Request` for two effect enums.
+/// - It does not record the `Feature` effect with `register_effect`. The
+///   operation-kind accessor of a second effect refers to `OperationKind`,
+///   which only the module of the first effect declares.
+#[cfg(feature = "facet_typegen")]
+mod facet_effects_in_two_namespaces {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    use crux_core::{
+        Command,
+        capability::Operation,
+        macros::effect,
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeGenError, TypeRegistry},
+    };
+    use crux_http::protocol::HttpRequest;
+    use facet::Facet;
+
+    use super::toolchain::{build, kotlinc_build, swift_build};
+
+    /// The types of a feature, each in the `Feature` namespace.
+    mod feature {
+        #![allow(clippy::unsafe_derive_deserialize)]
+
+        use crux_core::{macros::effect, render::RenderOperation};
+        use crux_http::protocol::HttpRequest;
+        use facet::Facet;
+
+        #[derive(Facet)]
+        #[repr(C)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub enum Event {
+            Refresh,
+        }
+
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub struct ViewModel {
+            pub text: String,
+        }
+
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub enum Effect {
+            Render(RenderOperation),
+            Http(HttpRequest),
+        }
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        Start,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel {
+        pub count: u32,
+    }
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        Http(HttpRequest),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel { count: 0 }
+        }
+    }
+
+    /// Registers the `Feature` effect, its operations and their outputs, and
+    /// the `Event` and `ViewModel` of the feature.
+    fn register_feature(registry: &mut TypeRegistry) -> Result<&mut TypeRegistry, TypeGenError> {
+        let registry = registry.register_in_namespace_of::<feature::EffectFfi>(|registry| {
+            let registry = RenderOperation::register_types_facet(registry)?;
+            HttpRequest::register_types_facet(registry)
+        })?;
+        registry
+            .register_type::<feature::EffectFfi>()?
+            .register_type::<feature::Event>()?
+            .register_type::<feature::ViewModel>()
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        let mut registry = TypeRegistry::new();
+        registry
+            .register_app::<App>()
+            .expect("should register the root app");
+        register_feature(&mut registry).expect("should register the feature effect");
+        registry.build().expect("should build the registry")
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        let package = dir.path().join("App");
+        for module in ["App", "Feature"] {
+            let path = package.join(format!("Sources/{module}/{module}.swift"));
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("should read {}: {e}", path.display()));
+            for import in ["import CruxCore\n", "import CruxHttp\n"] {
+                assert!(
+                    source.contains(import),
+                    "expected `{import}` in the module `{module}`:\n{source}"
+                );
+            }
+        }
+
+        swift_build(&package);
+    }
+
+    #[test]
+    fn the_generated_kotlin_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .kotlin(&Config::builder("com.example.shared", dir.path()).build())
+            .expect("kotlin type generation should succeed");
+
+        kotlinc_build(dir.path());
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("Example.Shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the package.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated package");
+    }
+}
+
+/// An app whose effect uses every operation of `crux_http`, `crux_kv` and
+/// `crux_time`, including the deprecated enum-shaped ones. Each capability
+/// crate puts its types in a namespace named after the crate, and the
+/// generated code must build in every shell language.
+#[cfg(feature = "facet_typegen")]
+mod facet_capability_crates {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+    #![allow(deprecated)]
+
+    use std::{fs, path::Path};
+
+    use crux_core::{
+        Command,
+        macros::effect,
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeRegistry},
+    };
+    use crux_http::protocol::HttpRequest;
+    use crux_kv::{
+        KeyValueOperation,
+        operation::{DeleteValue, GetValue, KeyExists, ListKeys, SetValue},
+    };
+    use crux_time::{
+        TimeRequest,
+        operation::{ClearTimer, NotifyAfter, NotifyAt, NotifyEvery, Now},
+    };
+    use facet::Facet;
+
+    use super::toolchain::{build, kotlinc_build, swift_build};
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        Start,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel {
+        pub text: String,
+    }
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        Http(HttpRequest),
+        KvGet(GetValue),
+        KvSet(SetValue),
+        KvDelete(DeleteValue),
+        KvExists(KeyExists),
+        KvListKeys(ListKeys),
+        KeyValue(KeyValueOperation),
+        TimeNow(Now),
+        TimeNotifyAt(NotifyAt),
+        TimeNotifyAfter(NotifyAfter),
+        TimeNotifyEvery(NotifyEvery),
+        TimeClear(ClearTimer),
+        Time(TimeRequest),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel {
+                text: String::new(),
+            }
+        }
+    }
+
+    /// The crate namespaces, as each language spells the module: the
+    /// Swift target and the C# namespace segment in `UpperCamelCase`, the
+    /// Kotlin package segment and the TypeScript file as the crate name.
+    const NAMESPACES: [(&str, &str); 4] = [
+        ("crux_core", "CruxCore"),
+        ("crux_http", "CruxHttp"),
+        ("crux_kv", "CruxKv"),
+        ("crux_time", "CruxTime"),
+    ];
+
+    /// A capability type from each crate. The root module must not declare
+    /// any of them.
+    const CAPABILITY_TYPES: [&str; 4] = ["RenderOperation", "HttpRequest", "GetValue", "Instant"];
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("should read {}: {e}", path.display()))
+    }
+
+    fn assert_contains(source: &str, fragment: &str) {
+        assert!(
+            source.contains(fragment),
+            "expected the generated source to contain `{fragment}`:\n{source}"
+        );
+    }
+
+    fn assert_declares_no_capability_type(source: &str, declarations: &[&str]) {
+        for name in CAPABILITY_TYPES {
+            for declaration in declarations {
+                let fragment = format!("{declaration} {name}");
+                assert!(
+                    !source.contains(&fragment),
+                    "expected the root module not to declare `{name}`:\n{source}"
+                );
+            }
+        }
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .build()
+            .expect("should build the registry")
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        let package = dir.path().join("App");
+        let root = read(&package.join("Sources/App/App.swift"));
+        for (_, module) in NAMESPACES {
+            read(&package.join(format!("Sources/{module}/{module}.swift")));
+            assert_contains(&root, &format!("import {module}\n"));
+        }
+        assert_declares_no_capability_type(&root, &["struct", "enum"]);
+
+        swift_build(&package);
+    }
+
+    #[test]
+    fn the_generated_kotlin_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .kotlin(&Config::builder("com.example.shared", dir.path()).build())
+            .expect("kotlin type generation should succeed");
+
+        let package = dir.path().join("com/example/shared");
+        for (crate_name, module) in NAMESPACES {
+            let source = read(&package.join(format!("{crate_name}/{module}.kt")));
+            assert_contains(
+                &source,
+                &format!("package com.example.shared.{crate_name}\n"),
+            );
+        }
+        assert_declares_no_capability_type(&read(&package.join("Shared.kt")), &["class", "object"]);
+
+        kotlinc_build(dir.path());
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("Example.Shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        let package = dir.path().join("Example/Shared");
+        for (crate_name, module) in NAMESPACES {
+            let source = read(&package.join(format!("{crate_name}/{module}.cs")));
+            assert_contains(&source, &format!("namespace Example.Shared.{module};"));
+        }
+        assert_declares_no_capability_type(
+            &read(&package.join("Shared.cs")),
+            &["record", "class", "enum"],
+        );
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the package.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated package");
+
+        let root = read(&dir.path().join("shared_types.ts"));
+        for (crate_name, module) in NAMESPACES {
+            read(&dir.path().join(format!("{crate_name}.ts")));
+            assert_contains(
+                &root,
+                &format!("import * as {module} from \"./{crate_name}\";"),
+            );
+        }
+        assert_declares_no_capability_type(&root, &["class", "type"]);
     }
 }
 

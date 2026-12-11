@@ -4,13 +4,12 @@ import type {
   CoreBridge,
   EffectHandler,
   EffectSink,
-  HttpRequest,
-  HttpResult,
   RandomNumberRequest,
   SseRequest,
   SseResponse,
   ViewModel,
 } from "shared_types/app";
+import type { HttpRequest, HttpResult } from "shared_types/crux_http";
 import { Core, RandomNumber } from "shared_types/app";
 
 import { FetchHttpHandler } from "./http";
