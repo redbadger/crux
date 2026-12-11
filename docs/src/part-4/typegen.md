@@ -135,7 +135,10 @@ The key steps are:
 
 1. **`TypeRegistry::new().register_app::<Counter>()?`**: discovers
    all types reachable from your `App` implementation (events, effects,
-   view model, and the operation types they reference).
+   view model, and the operation types they reference). `register_app` is
+   the one way to register an app and its effect. A `TypeRegistry` holds one
+   app, so a second call returns an error. `build()` also returns an error if
+   the registry holds an effect without an app, or more than one effect.
 2. **`.build()?`**: produces a `CodeGenerator` with the full type
    graph.
 3. **`.boltffi(BoltFfi::new()...)`**: tells type generation where

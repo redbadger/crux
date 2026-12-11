@@ -120,7 +120,7 @@ fn fixture() -> (Registry, Vec<EffectMeta>) {
         .register_type::<ViewModel>()
         .expect("should register the view model");
     registry
-        .register_effect::<EffectFfi>()
+        .register_root_effect::<EffectFfi>()
         .expect("should start recording the effect")
         .variant::<RenderOperation>("Render")
         .expect("Render")
@@ -962,7 +962,7 @@ fn handler_swift_unit_output() {
         .register_type::<HttpResult>()
         .expect("should register the non-unit output");
     registry
-        .register_effect::<UnitEffect>()
+        .register_root_effect::<UnitEffect>()
         .expect("should start recording the effect")
         .variant::<Delay>("Delay")
         .expect("Delay")
@@ -1064,7 +1064,7 @@ fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
         .register_type::<ViewModel>()
         .expect("should register the view model");
     registry
-        .register_effect::<ClashFfi>()
+        .register_root_effect::<ClashFfi>()
         .expect("should start recording the effect")
         .variant::<RenderOperation>("Render")
         .expect("Render")
@@ -1133,7 +1133,7 @@ fn effect_named_in_snake_case() -> (Registry, Vec<EffectMeta>) {
         .register_type::<ViewModel>()
         .expect("should register the view model");
     registry
-        .register_effect::<SnakeFfi>()
+        .register_root_effect::<SnakeFfi>()
         .expect("should start recording the effect")
         .variant::<RenderOperation>("Render")
         .expect("Render")

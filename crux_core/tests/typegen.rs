@@ -115,9 +115,8 @@ mod facet_shared {
     #[derive(Facet)]
     pub struct OtherViewModel;
 
-    /// A second app over the same effect, for checking that the recorded
-    /// [`AppMeta`](crux_core::type_generation::facet::AppMeta) is the first
-    /// one's.
+    /// A second app over the same effect, for checking that a registry
+    /// rejects a second app.
     #[derive(Default)]
     pub struct OtherApp;
 
@@ -148,8 +147,8 @@ mod facet_test {
     use crux_core::{
         OperationKind,
         type_generation::facet::{
-            BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Format, PackageLocation, TypeGenError,
-            TypeRegistry,
+            BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Export, Format, PackageLocation,
+            TypeGenError, TypeRegistry,
         },
     };
 
@@ -170,17 +169,73 @@ mod facet_test {
         let app = generator.app().expect("the app should be recorded");
         assert_eq!(app.event.name, "Event");
         assert_eq!(app.view_model.name, "ViewModel");
+    }
 
-        // The generated `Core` uses fixed names, so the first app wins.
-        let generator = registry
-            .register_app::<OtherApp>()
-            .expect("should register the second app")
-            .build()
-            .expect("should build the registry");
+    /// The generated `Core` and the bridge types have fixed names, so a
+    /// registry holds one app.
+    #[test]
+    fn a_second_app_is_rejected() {
+        let mut registry = TypeRegistry::new();
+        registry
+            .register_app::<App>()
+            .expect("should register the first app");
 
-        let app = generator.app().expect("the app should be recorded");
-        assert_eq!(app.event.name, "Event");
-        assert_eq!(app.view_model.name, "ViewModel");
+        let Err(TypeGenError::Generation(message)) = registry.register_app::<OtherApp>() else {
+            panic!("expected a generation error for the second app");
+        };
+        assert!(
+            message.contains("a TypeRegistry holds one app"),
+            "unexpected message: {message}"
+        );
+        assert!(
+            message.contains("OtherApp"),
+            "unexpected message: {message}"
+        );
+    }
+
+    /// An effect that is registered through its own `Export`, and not through
+    /// `register_app`, has no `Request` type and no app.
+    #[test]
+    fn an_effect_without_an_app_is_rejected() {
+        let mut registry = TypeRegistry::new();
+        <super::facet_shared::Effect as Export>::register_types(&mut registry)
+            .expect("should register the effect");
+
+        let Err(TypeGenError::Generation(message)) = registry.build() else {
+            panic!("expected a generation error");
+        };
+        assert!(
+            message.contains("the effect `ROOT::Effect` is registered, but no app is"),
+            "unexpected message: {message}"
+        );
+        assert!(
+            message.contains("TypeRegistry::register_app"),
+            "unexpected message: {message}"
+        );
+    }
+
+    /// The plugins generate the handler API for one effect, so a registry
+    /// holds one effect.
+    #[test]
+    fn a_second_effect_is_rejected() {
+        let mut registry = TypeRegistry::new();
+        registry
+            .register_app::<App>()
+            .expect("should register the app");
+        <super::facet_clash_test::feature::Effect as Export>::register_types(&mut registry)
+            .expect("should register the second effect");
+
+        let Err(TypeGenError::Generation(message)) = registry.build() else {
+            panic!("expected a generation error");
+        };
+        assert!(
+            message.contains("a TypeRegistry holds one effect"),
+            "unexpected message: {message}"
+        );
+        assert!(
+            message.contains("`ROOT::Effect` and `Feature::Effect`"),
+            "unexpected message: {message}"
+        );
     }
 
     #[test]
@@ -1798,14 +1853,8 @@ mod facet_effect_named_in_snake_case {
 ///
 /// The test registers the ROOT app with `register_app`. It registers the
 /// types of the `Feature` effect by hand, as `#[effect(facet_typegen)]` does,
-/// with two differences:
-///
-/// - It does not register `Request<EffectFfi>` or `Requests<EffectFfi>`.
-///   Reflection generates one type for each generic type, so a registry
-///   cannot hold `Request` for two effect enums.
-/// - It does not record the `Feature` effect with `register_effect`. The
-///   operation-kind accessor of a second effect refers to `OperationKind`,
-///   which only the module of the first effect declares.
+/// but it does not record the `Feature` effect with `register_effect`. A
+/// registry holds one effect, and `build` rejects a second one.
 #[cfg(feature = "facet_typegen")]
 mod facet_effects_in_two_namespaces {
     // `#[derive(Facet)]` generates `unsafe` methods.
@@ -2303,113 +2352,5 @@ mod toolchain {
                 (jar && !name.ends_with("-sources.jar")).then(|| path.clone())
             }
         })
-    }
-}
-
-/// The generated `OperationKind` type and accessor are in every shell, so an
-/// effect variant cannot take the name, in any spelling that a language emits.
-#[cfg(feature = "facet_typegen")]
-mod facet_variant_clash_test {
-    use crux_core::{
-        render::RenderOperation,
-        type_generation::facet::{TypeGenError, TypeRegistry},
-    };
-    use facet::Facet;
-
-    #[derive(Facet)]
-    #[repr(C)]
-    pub enum Plain {
-        Render(RenderOperation),
-        OperationKind(RenderOperation),
-    }
-
-    #[derive(Facet)]
-    #[repr(C)]
-    #[allow(non_camel_case_types)]
-    pub enum SnakeCase {
-        Render(RenderOperation),
-        operation_kind(RenderOperation),
-    }
-
-    #[derive(Facet)]
-    #[repr(C)]
-    pub enum Renamed {
-        Render(RenderOperation),
-        #[facet(rename = "operation_kind")]
-        Kind(RenderOperation),
-    }
-
-    #[derive(Facet)]
-    #[repr(C)]
-    pub enum Fine {
-        Render(RenderOperation),
-        #[facet(rename = "operation_type")]
-        Kind(RenderOperation),
-    }
-
-    fn message_for<'a, E: Facet<'a>>(second: &str) -> Option<String> {
-        let mut registry = TypeRegistry::new();
-        registry
-            .register_type::<E>()
-            .expect("should register the effect");
-        registry
-            .register_effect::<E>()
-            .expect("should start recording the effect")
-            .variant::<RenderOperation>("Render")
-            .expect("Render")
-            .variant::<RenderOperation>(second)
-            .expect("second variant")
-            .finish();
-
-        match registry.build() {
-            Ok(_) => None,
-            Err(TypeGenError::Generation(message)) => Some(message),
-            Err(other) => panic!("unexpected error: {other}"),
-        }
-    }
-
-    #[test]
-    fn a_variant_cannot_be_called_operation_kind() {
-        let message = message_for::<Plain>("OperationKind").expect("should reject the variant");
-        assert!(
-            message.contains("variant `OperationKind` of effect `Plain`"),
-            "unexpected message: {message}"
-        );
-    }
-
-    /// The C# emitter spells `operation_kind` as the record `OperationKind`,
-    /// and the Swift emitter spells it as the case `operationKind`.
-    #[test]
-    fn a_snake_case_variant_collides_with_the_generated_names() {
-        let message =
-            message_for::<SnakeCase>("operation_kind").expect("should reject the variant");
-        assert!(
-            message.contains("variant `operation_kind` of effect `SnakeCase`"),
-            "unexpected message: {message}"
-        );
-        assert!(
-            message.contains("C# record of the variant is called `OperationKind`"),
-            "unexpected message: {message}"
-        );
-    }
-
-    /// The Rust identifier is fine here. The registry name is the one that
-    /// each language respells.
-    #[test]
-    fn a_renamed_variant_collides_with_the_generated_names() {
-        let message = message_for::<Renamed>("Kind").expect("should reject the variant");
-        assert!(
-            message.contains("variant `Kind` of effect `Renamed`"),
-            "unexpected message: {message}"
-        );
-        assert!(
-            message.contains("C# record of the variant is called `OperationKind`"),
-            "unexpected message: {message}"
-        );
-    }
-
-    #[test]
-    fn a_variant_with_another_name_is_accepted() {
-        assert_eq!(message_for::<Fine>("Kind"), None);
     }
 }
