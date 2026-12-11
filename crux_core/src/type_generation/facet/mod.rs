@@ -135,7 +135,10 @@ pub use facet_generate::reflection::format::{Format, QualifiedTypeName};
 use facet_generate::{
     Registry,
     generation::{bincode::BincodePlugin, csharp, kotlin, swift, typescript},
-    reflection::{RegistryBuilder, format::Namespace},
+    reflection::{
+        RegistryBuilder,
+        format::{Doc, Namespace},
+    },
 };
 use log::info;
 use serde_json::json;
@@ -469,7 +472,18 @@ impl TypeRegistry {
             )));
         };
 
-        Ok(EffectBuilder::new(self, name))
+        // SPIKE: nested effects. The doc comment of each variant, for the
+        // nested variants.
+        let variant_docs = match E::SHAPE.ty {
+            facet::Type::User(facet::UserType::Enum(ref enum_type)) => enum_type
+                .variants
+                .iter()
+                .map(|variant| Doc::from(variant.doc).comments().to_vec())
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        Ok(EffectBuilder::new(self, name, variant_docs))
     }
 
     /// Builds the type registry and returns a [`CodeGenerator`] instance.
@@ -522,6 +536,7 @@ impl TypeRegistry {
         );
         if !effects.is_empty() {
             validate_names(&registry, &effects, root_effect.as_ref())?;
+            validate_nested_namespaces(&effects)?;
         }
 
         Ok(CodeGenerator {
@@ -590,6 +605,35 @@ fn root_effect(
         variants: variants.clone(),
         request: request.clone(),
     })
+}
+
+/// SPIKE: nested effects. Rejects two effects in one namespace, if any effect
+/// is nested. The plugins emit the handler API once in each namespace, so the
+/// second effect would get none. `EffectBuilder::nested` already rejects a
+/// child in the namespace of its host. This check also finds a grandchild in
+/// the namespace of the host, and two children in one namespace.
+fn validate_nested_namespaces(effects: &[EffectMeta]) -> Result<(), TypeGenError> {
+    let nested = effects
+        .iter()
+        .flat_map(|effect| &effect.variants)
+        .any(|variant| variant.nested.is_some());
+    if !nested {
+        return Ok(());
+    }
+    for (index, effect) in effects.iter().enumerate() {
+        if let Some(other) = effects[..index]
+            .iter()
+            .find(|other| other.effect.namespace == effect.effect.namespace)
+        {
+            return Err(TypeGenError::Generation(format!(
+                "the effects `{}` and `{}` are both in the namespace `{}`. \
+                 A nested effect needs its own namespace: put its types in one with \
+                 `#[facet(facet_generate_attrs::namespace = \"...\")]`.",
+                other.effect.name, effect.effect.name, effect.effect.namespace
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Rejects registered types and effect variants that would collide with the
@@ -834,7 +878,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn swift(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating Swift types");
-        self.check_boltffi()?;
+        // SPIKE: nested effects. Only the Swift `Core` handles a nested render.
+        self.check_boltffi(true)?;
         let path = config.out_dir.join(&config.package_name);
 
         fs::create_dir_all(&path)?;
@@ -874,7 +919,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn kotlin(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating Kotlin types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("Kotlin")?;
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -923,7 +969,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn csharp(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating C# types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("C#")?;
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -979,7 +1026,8 @@ impl CodeGenerator {
     /// rejects the generated package.
     pub fn typescript(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating TypeScript types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("TypeScript")?;
         fs::create_dir_all(&config.out_dir)?;
         let output_dir = &config.out_dir;
 
@@ -1127,7 +1175,11 @@ impl CodeGenerator {
     /// `Core` to put it in is a mistake worth saying out loud — silently
     /// generating nothing would leave the shell with a missing constructor and
     /// no clue why.
-    fn check_boltffi(&self) -> Result<(), TypeGenError> {
+    ///
+    /// SPIKE: nested effects. `nested_render` tells if the `Core` of the
+    /// language handles a render of a nested effect. It must match what the
+    /// language's `Core` plugin emits: only Swift passes `true`.
+    fn check_boltffi(&self, nested_render: bool) -> Result<(), TypeGenError> {
         if self.boltffi.is_none() {
             return Ok(());
         }
@@ -1138,10 +1190,12 @@ impl CodeGenerator {
             Some("`without_core()` turns the generated `Core` off")
         } else if self.app.is_none() || self.root_effect.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
-        } else if !self.emits_core() {
-            Some(
-                "the effect of the app has no render variant, and no nested effect has one, so no `Core` is generated",
-            )
+        } else if !self.emits_core(nested_render) {
+            Some(if nested_render {
+                "the effect of the app has no render variant, and no nested effect has one, so no `Core` is generated"
+            } else {
+                "the effect of the app has no render variant, so no `Core` is generated"
+            })
         } else {
             None
         };
@@ -1154,12 +1208,31 @@ impl CodeGenerator {
     }
 
     /// Whether the first registered effect has a render variant, or (SPIKE:
-    /// nested effects) a nested effect has one at any depth. The `Core`
-    /// plugin needs one of them to emit anything.
-    fn emits_core(&self) -> bool {
-        self.effects
-            .first()
-            .is_some_and(|effect| !effect.render_paths(&self.effects).is_empty())
+    /// nested effects, with `nested_render`) a nested effect has one at any
+    /// depth. The `Core` plugin needs one of them to emit anything.
+    fn emits_core(&self, nested_render: bool) -> bool {
+        self.effects.first().is_some_and(|effect| {
+            if nested_render {
+                !effect.render_paths(&self.effects).is_empty()
+            } else {
+                effect.variants.iter().any(|variant| variant.render)
+            }
+        })
+    }
+
+    /// SPIKE: nested effects. Only the Swift plugins support a nested effect.
+    /// The plugins of the other languages would treat a nested variant as an
+    /// operation, so `language` rejects it with an error.
+    fn reject_nested_effects(&self, language: &str) -> Result<(), TypeGenError> {
+        for effect in self.effects.iter() {
+            if let Some(variant) = effect.variants.iter().find(|v| v.nested.is_some()) {
+                return Err(TypeGenError::Generation(format!(
+                    "nested effects are not supported in {language} yet: variant `{}` of effect `{}` is marked `#[effect(nested)]`",
+                    variant.ident, effect.effect.name
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The plugin that emits the handler API.
