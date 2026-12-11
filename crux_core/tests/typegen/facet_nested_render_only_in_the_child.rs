@@ -80,3 +80,39 @@ fn core_is_generated_and_compiles() {
     );
     swift_build(&package);
 }
+
+/// The `boltffi` check matches what each language's `Core` plugin emits.
+/// Swift emits a `Core` for a render that only a nested effect has, so
+/// `boltffi` is accepted. The Kotlin `Core` handles only the render of the
+/// root effect, so it emits no `Core` for this host, and `boltffi` is an
+/// error.
+#[test]
+fn the_boltffi_check_matches_each_language() {
+    use crux_core::type_generation::facet::BoltFfi;
+
+    let generator = || {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the host app")
+            .build()
+            .expect("should build the registry")
+    };
+
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator()
+        .boltffi(BoltFfi::new().swift("Shared"))
+        .swift(&Config::builder("App", dir.path()).build())
+        .expect("swift type generation should succeed");
+
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    let error = generator()
+        .boltffi(BoltFfi::new().kotlin())
+        .kotlin(&Config::builder("com.example.app", dir.path()).build())
+        .expect_err("kotlin emits no `Core` for a nested render");
+    assert!(
+        error.to_string().ends_with(
+            "but the effect of the app has no render variant, so no `Core` is generated"
+        ),
+        "unexpected error: {error}"
+    );
+}

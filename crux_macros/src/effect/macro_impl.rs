@@ -304,7 +304,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             // generated `Core` treats it as a render.
             return quote! {
                 #(#cfgs)*
-                impl From<#operation> for #enum_ident {
+                impl ::core::convert::From<#operation> for #enum_ident {
                     fn from(effect: #operation) -> Self {
                         Self::#effect_ident(effect)
                     }
@@ -845,13 +845,13 @@ fn nested_effect_ffi_impl(
             let count = quote! { <#child as ::crux_core::EffectFFI>::VARIANT_COUNT };
             index_arms.push(quote! {
                 #(#cfgs)*
-                #enum_ident::#ident(effect) => (#offset) + u16::from(::crux_core::EffectFFI::variant_index(effect))
+                #enum_ident::#ident(effect) => (#offset) + <u16 as ::core::convert::From<u8>>::from(::crux_core::EffectFFI::variant_index(effect))
             });
             name_checks.push(quote! {
                 #(#cfgs)*
                 if ((#offset)..(#offset) + #count).contains(&index) {
                     return <#child as ::crux_core::EffectFFI>::variant_name(
-                        u8::try_from(index - (#offset)).ok()?,
+                        ::core::convert::TryFrom::try_from(index - (#offset)).ok()?,
                     );
                 }
             });
@@ -876,7 +876,7 @@ fn nested_effect_ffi_impl(
             name_checks.push(quote! {
                 #(#cfgs)*
                 if index == (#offset) {
-                    return Some(#name);
+                    return ::core::option::Option::Some(#name);
                 }
             });
             offset = quote! { #offset + 1u16 };
@@ -888,12 +888,12 @@ fn nested_effect_ffi_impl(
     let max = u16::try_from(MAX_VARIANTS).expect("256 fits in u16");
 
     quote! {
-        const _: () = assert!(
+        const _: () = ::core::assert!(
             <#enum_ident as ::crux_core::EffectFFI>::VARIANT_COUNT <= #max,
             #limit_msg
         );
 
-        impl crux_core::EffectFFI for #enum_ident {
+        impl ::crux_core::EffectFFI for #enum_ident {
             type Ffi = #ffi_enum_ident;
             const VARIANT_COUNT: u16 = #offset;
             #[allow(clippy::cast_possible_truncation)]
@@ -903,10 +903,10 @@ fn nested_effect_ffi_impl(
                     #(#index_arms ,)*
                 }) as u8
             }
-            fn variant_name(index: u8) -> Option<&'static str> {
-                let index = u16::from(index);
+            fn variant_name(index: u8) -> ::core::option::Option<&'static str> {
+                let index = <u16 as ::core::convert::From<u8>>::from(index);
                 #(#name_checks)*
-                None
+                ::core::option::Option::None
             }
             fn serialize<T: ::crux_core::bridge::FfiFormat>(self) -> (Self::Ffi, ::crux_core::bridge::ResolveSerialized<T>) {
                 match self {

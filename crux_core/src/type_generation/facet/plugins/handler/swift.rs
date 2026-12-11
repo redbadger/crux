@@ -260,7 +260,8 @@ fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
 }
 
 /// SPIKE: nested effects. The property of `EffectHandler` for a nested
-/// `variant`: the handler of the `child` effect, from the child's module.
+/// `variant`: the handler of the `child` effect, from the child's module. It
+/// carries the doc comment of the variant, if the variant has one.
 fn nested_handler(
     variant: &Variant<'_>,
     child: &QualifiedTypeName,
@@ -274,9 +275,16 @@ fn nested_handler(
         config,
         render_type,
     ));
+    let doc = if variant.doc.is_empty() {
+        code! {
+            /// The handler for the effects of the nested `«effect»`.
+        }
+    } else {
+        code::doc(variant.doc)
+    };
 
     code! {
-        /// The handler for the effects of the nested `«effect»`.
+        $doc
         var $property: any $handler { get }
     }
 }

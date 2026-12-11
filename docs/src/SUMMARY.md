@@ -71,4 +71,4 @@
 1. [A generated shell-side Core](./rfcs/generated-core.md)
 1. [Capability contracts in the generated EffectHandler](./rfcs/documented-effect-handlers.md)
 1. [App-declared effect groups](./rfcs/effect-groups.md)
-1. [Nested effects for packaged apps](./rfcs/nested-effects.md)
+1. [Nesting a Crux app in a host app](./rfcs/nested-effects.md)

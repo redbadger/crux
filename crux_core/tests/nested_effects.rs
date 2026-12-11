@@ -194,6 +194,22 @@ fn sign_in(bridge: &Bridge<host::App>) -> Request<EffectFfi> {
     request
 }
 
+/// The first effect of `cmd`.
+fn first_effect<Effect: Send + 'static, Event: Send + 'static>(
+    mut cmd: Command<Effect, Event>,
+) -> Effect {
+    cmd.effects().next().expect("the command has an effect")
+}
+
+/// A command that sends `operation` and ignores its output.
+fn request<Effect, Op>(operation: Op) -> Command<Effect, ()>
+where
+    Op: crux_core::capability::Operation,
+    Effect: From<crux_core::Request<Op>> + Send + 'static,
+{
+    Command::request_from_shell(operation).then_send(|_| ())
+}
+
 #[test]
 fn variant_indices_are_flat() {
     // Render, Http, then the three variants of the child.
@@ -204,6 +220,28 @@ fn variant_indices_are_flat() {
     assert_eq!(host::Effect::variant_name(3), Some("GetToken"));
     assert_eq!(host::Effect::variant_name(4), Some("Render"));
     assert_eq!(host::Effect::variant_name(5), None);
+
+    // The index of each effect value is the flat index of its variant.
+    let http = || crux_http::protocol::HttpRequest::get("https://example.com").build();
+    let effects = [
+        first_effect(crux_core::render::render::<host::Effect, ()>()),
+        first_effect(request::<host::Effect, _>(http())),
+        host::Effect::Account(first_effect(request::<account::Effect, _>(http()))),
+        host::Effect::Account(first_effect(request::<account::Effect, _>(
+            account::GetToken,
+        ))),
+        host::Effect::Account(first_effect(
+            crux_core::render::render::<account::Effect, ()>(),
+        )),
+    ];
+    for (index, effect) in effects.iter().enumerate() {
+        assert_eq!(
+            usize::from(effect.variant_index()),
+            index,
+            "unexpected index for `{}`",
+            host::Effect::variant_name(effect.variant_index()).unwrap_or("?")
+        );
+    }
 }
 
 #[test]
@@ -354,4 +392,273 @@ fn from_and_the_variant_constructor_give_the_same_nested_render() {
 
     let mut wrapped = render(&mut model).map_effect(host::Effect::Account);
     wrapped.expect_only_account().expect_render();
+}
+
+/// Two levels of nesting: the host holds `Account`, which holds `Profile`.
+mod two_levels {
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    /// The innermost packaged app.
+    pub mod profile {
+        use crux_core::{
+            Command,
+            macros::{Operation, effect},
+            render::{RenderOperation, render},
+        };
+        use facet::Facet;
+        use serde::{Deserialize, Serialize};
+
+        /// Ask the shell for the URL of the user's avatar.
+        #[derive(Operation, Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[operation(request, output = String)]
+        #[facet(facet_generate_attrs::namespace = "Profile")]
+        pub struct GetAvatar;
+
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace = "Profile")]
+        pub enum Effect {
+            Render(RenderOperation),
+            GetAvatar(GetAvatar),
+        }
+
+        #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[repr(C)]
+        #[facet(facet_generate_attrs::namespace = "Profile")]
+        pub enum Event {
+            Load,
+            AvatarReceived(String),
+        }
+
+        #[derive(Default)]
+        pub struct Model {
+            pub avatar: Option<String>,
+        }
+
+        #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[facet(facet_generate_attrs::namespace = "Profile")]
+        pub struct ViewModel {
+            pub avatar: Option<String>,
+        }
+
+        #[derive(Default)]
+        pub struct App;
+
+        impl crux_core::App for App {
+            type Event = Event;
+            type Model = Model;
+            type ViewModel = ViewModel;
+            type Effect = Effect;
+
+            fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+                match event {
+                    Event::Load => {
+                        Command::request_from_shell(GetAvatar).then_send(Event::AvatarReceived)
+                    }
+                    Event::AvatarReceived(avatar) => {
+                        model.avatar = Some(avatar);
+                        render()
+                    }
+                }
+            }
+
+            fn view(&self, model: &Model) -> ViewModel {
+                ViewModel {
+                    avatar: model.avatar.clone(),
+                }
+            }
+        }
+    }
+
+    /// The middle app. It holds `Profile`.
+    pub mod account {
+        use crux_core::{
+            Command,
+            macros::{Operation, effect},
+        };
+        use facet::Facet;
+        use serde::{Deserialize, Serialize};
+
+        use super::profile;
+
+        /// Ask the shell for an access token.
+        #[derive(Operation, Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[operation(request, output = String)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        pub struct GetToken;
+
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        pub enum Effect {
+            GetToken(GetToken),
+            #[effect(nested)]
+            Profile(profile::Effect),
+        }
+
+        #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[repr(C)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        pub enum Event {
+            Profile(profile::Event),
+        }
+
+        #[derive(Default)]
+        pub struct Model {
+            pub profile: profile::Model,
+        }
+
+        #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        pub struct ViewModel {
+            pub profile: profile::ViewModel,
+        }
+
+        #[derive(Default)]
+        pub struct App {
+            profile: profile::App,
+        }
+
+        impl crux_core::App for App {
+            type Event = Event;
+            type Model = Model;
+            type ViewModel = ViewModel;
+            type Effect = Effect;
+
+            fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+                match event {
+                    Event::Profile(event) => self
+                        .profile
+                        .update(event, &mut model.profile)
+                        .map_event(Event::Profile)
+                        .map_effect(Effect::Profile),
+                }
+            }
+
+            fn view(&self, model: &Model) -> ViewModel {
+                ViewModel {
+                    profile: self.profile.view(&model.profile),
+                }
+            }
+        }
+    }
+
+    /// The host. It holds `Account`.
+    pub mod host {
+        use crux_core::{Command, macros::effect, render::RenderOperation};
+        use crux_http::protocol::HttpRequest;
+        use facet::Facet;
+        use serde::{Deserialize, Serialize};
+
+        use super::account;
+
+        #[effect(facet_typegen)]
+        pub enum Effect {
+            Render(RenderOperation),
+            Http(HttpRequest),
+            #[effect(nested)]
+            Account(account::Effect),
+        }
+
+        #[derive(Facet, Debug, Serialize, Deserialize)]
+        #[repr(C)]
+        pub enum Event {
+            Account(account::Event),
+        }
+
+        #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub struct ViewModel {
+            pub account: account::ViewModel,
+        }
+
+        #[derive(Default)]
+        pub struct Model {
+            pub account: account::Model,
+        }
+
+        #[derive(Default)]
+        pub struct App {
+            account: account::App,
+        }
+
+        impl crux_core::App for App {
+            type Event = Event;
+            type Model = Model;
+            type ViewModel = ViewModel;
+            type Effect = Effect;
+
+            fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+                match event {
+                    Event::Account(event) => self
+                        .account
+                        .update(event, &mut model.account)
+                        .map_event(Event::Account)
+                        .map_effect(Effect::Account),
+                }
+            }
+
+            fn view(&self, model: &Model) -> ViewModel {
+                ViewModel {
+                    account: self.account.view(&model.account),
+                }
+            }
+        }
+    }
+}
+
+/// A request of the innermost app goes over the host's bridge with its flat
+/// index, and its resolve continues the innermost command.
+#[test]
+fn a_request_two_levels_down_round_trips_through_the_bridge() {
+    use two_levels::{account, host, profile};
+
+    // Render, Http, then `Account`: GetToken, then `Profile`: Render,
+    // GetAvatar.
+    assert_eq!(<host::Effect as EffectFFI>::VARIANT_COUNT, 5);
+    assert_eq!(host::Effect::variant_name(2), Some("GetToken"));
+    assert_eq!(host::Effect::variant_name(3), Some("Render"));
+    assert_eq!(host::Effect::variant_name(4), Some("GetAvatar"));
+
+    let bridge = Bridge::<host::App>::new(Core::default());
+    let event = bincode::serialize(&host::Event::Account(account::Event::Profile(
+        profile::Event::Load,
+    )))
+    .unwrap();
+    let mut out = vec![];
+    bridge
+        .update(&event, &mut out)
+        .expect("the event is processed");
+
+    let mut sent = requests::<host::EffectFfi>(&out);
+    assert_eq!(sent.len(), 1);
+    let request = sent.remove(0);
+    assert!(matches!(
+        request.effect,
+        host::EffectFfi::Account(account::EffectFfi::Profile(profile::EffectFfi::GetAvatar(
+            profile::GetAvatar
+        )))
+    ));
+    // The flat index of `GetAvatar` in the host.
+    assert_eq!(wire_value(request.id) >> 24, 4);
+
+    let avatar = bincode::serialize(&"avatar.png".to_string()).unwrap();
+    let mut out = vec![];
+    bridge
+        .resolve(request.id, &avatar, &mut out)
+        .expect("the innermost request resolves");
+
+    // The innermost command continued and rendered. The render reaches the
+    // shell inside both nested variants.
+    let sent = requests::<host::EffectFfi>(&out);
+    assert_eq!(sent.len(), 1);
+    assert!(matches!(
+        sent[0].effect,
+        host::EffectFfi::Account(account::EffectFfi::Profile(profile::EffectFfi::Render(_)))
+    ));
+    // A render is a notification, and every notification carries id 0, so
+    // its id has no variant index to check.
+    assert_eq!(wire_value(sent[0].id), 0);
+
+    let mut view = vec![];
+    bridge.view(&mut view).expect("the view serializes");
+    let view: host::ViewModel = bincode::deserialize(&view).unwrap();
+    assert_eq!(view.account.profile.avatar.as_deref(), Some("avatar.png"));
 }
