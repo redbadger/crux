@@ -57,7 +57,16 @@ runs:
         bin_dir="$RUNNER_TEMP/boltffi/bin"
         mkdir -p "$bin_dir"
         case "$asset" in
-          *.zip) unzip -o -q "$archive_path" -d "$bin_dir" ;;
+          # The Windows runner image of 2026-12-07 has no unzip in Git Bash,
+          # so use PowerShell when unzip is missing.
+          *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -o -q "$archive_path" -d "$bin_dir"
+            else
+              pwsh -NoProfile -NonInteractive -Command \
+                "Expand-Archive -LiteralPath '$archive_path' -DestinationPath '$bin_dir' -Force"
+            fi
+            ;;
           *) tar -xzf "$archive_path" -C "$bin_dir" ;;
         esac
 
