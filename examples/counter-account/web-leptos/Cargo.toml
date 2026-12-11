@@ -1,0 +1,24 @@
+[package]
+name = "web-leptos"
+version = "0.1.0"
+authors.workspace = true
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+account.workspace = true
+app = { path = "../app" }
+console_error_panic_hook = "0.1.7"
+console_log = "1.1.0"
+crux_core.workspace = true
+crux_kv.workspace = true
+log = "0.4.35"
+web-sys = { version = "0.3.107", features = ["Storage", "Window"] }
+
+leptos = { version = "0.8.23", features = ["csr"] }
+
+[lints]
+workspace = true
