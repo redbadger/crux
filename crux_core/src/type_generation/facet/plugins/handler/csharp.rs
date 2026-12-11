@@ -5,16 +5,16 @@ use std::io;
 use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::csharp::write_serialize_value,
-    csharp::{escape_identifier, render_type, write_doc},
+    csharp::{CSharp, escape_identifier, render_type, write_doc},
     indent::{self, IndentWrite},
 };
 
 use super::{
     super::{
-        Variant, csharp_namespace, csharp_newtype_property, csharp_type_name,
+        Variant, beside_effect, csharp_namespace, csharp_newtype_property, csharp_type_name,
         csharp_variant_record, lower_camel,
     },
-    Matched,
+    CSHARP_DISPATCH_EXTENSIONS, Matched,
 };
 
 pub(super) fn emit(
@@ -144,13 +144,22 @@ fn emit_dispatcher(
             writeln!(w, "_resolve = resolve;")
         })?;
         writeln!(w)?;
-        writeln!(w, "public void Dispatch({ns}.Request request)")?;
+        writeln!(w, "/// <summary>")?;
+        writeln!(
+            w,
+            "/// Routes <paramref name=\"effect\"/>, the effect of the request"
+        )?;
+        writeln!(
+            w,
+            "/// <paramref name=\"id\"/>, to the <c>IEffectHandler</c>."
+        )?;
+        writeln!(w, "/// </summary>")?;
+        writeln!(w, "public void Dispatch({ns}.{effect} effect, uint id)")?;
         indent::block(w, |w| {
-            writeln!(w, "var id = request.Id;")?;
-            writeln!(w, "switch (request.Effect)")?;
+            writeln!(w, "switch (effect)")?;
             indent::block(w, |w| {
                 for variant in &m.variants {
-                    let binding = escape_identifier(&lower_camel(variant.name)).into_owned();
+                    let binding = arm_binding(variant.name);
                     let record = csharp_variant_record(&effect, variant.name);
                     let operation = format!("{binding}.{}", csharp_newtype_property(&record));
                     indent::case(w, format_args!("{ns}.{effect}.{record} {binding}"), |w| {
@@ -171,6 +180,57 @@ fn emit_dispatcher(
         }
 
         emit_delegate_sink(w)
+    })
+}
+
+/// The name that a `case` of `Dispatch` binds the record of the variant
+/// `variant` to.
+///
+/// The name is `variant` in `lowerCamelCase`. `Dispatch` has the parameters
+/// `effect` and `id`, so a binding with one of these names gets a trailing
+/// underscore.
+fn arm_binding(variant: &str) -> String {
+    let binding = escape_identifier(&lower_camel(variant)).into_owned();
+    if binding == "effect" || binding == "id" {
+        format!("{binding}_")
+    } else {
+        binding
+    }
+}
+
+/// The `Dispatch(request)` entry point, as an extension method of
+/// `EffectDispatcher` in the namespace of `Request`.
+pub(super) fn emit_dispatch_request(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    let ns = &csharp_namespace(config);
+    let dispatcher = beside_effect::<CSharp>(config, m.effect, "EffectDispatcher", render_type);
+
+    writeln!(w)?;
+    writeln!(w, "/// <summary>")?;
+    writeln!(
+        w,
+        "/// The <c>Dispatch(request)</c> entry point of <c>EffectDispatcher</c>."
+    )?;
+    writeln!(w, "/// </summary>")?;
+    writeln!(w, "public static class {CSHARP_DISPATCH_EXTENSIONS}")?;
+    indent::block(w, |w| {
+        writeln!(w, "/// <summary>")?;
+        writeln!(
+            w,
+            "/// Routes <paramref name=\"request\"/> to the <c>IEffectHandler</c>, and"
+        )?;
+        writeln!(w, "/// resolves it with its <c>Id</c>.")?;
+        writeln!(w, "/// </summary>")?;
+        writeln!(
+            w,
+            "public static void Dispatch(this {dispatcher} dispatcher, {ns}.Request request)"
+        )?;
+        indent::block(w, |w| {
+            writeln!(w, "dispatcher.Dispatch(request.Effect, request.Id);")
+        })
     })
 }
 

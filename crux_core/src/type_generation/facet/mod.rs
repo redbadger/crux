@@ -144,7 +144,10 @@ use thiserror::Error;
 pub use self::app::AppMeta;
 pub use self::boltffi::{BoltFfi, CSharpFfi, KotlinFfi, SwiftFfi, TypeScriptFfi};
 pub use self::effects::{EffectBuilder, EffectMeta, EffectVariantMeta};
-use self::plugins::{CorePlugin, EffectHandlerPlugin, FFI_BRIDGE_FILE, OperationKindPlugin};
+use self::plugins::{
+    CSHARP_DISPATCH_EXTENSIONS, CorePlugin, EffectHandlerPlugin, FFI_BRIDGE_FILE,
+    OperationKindPlugin, RequestSite,
+};
 use crate::{App, EffectFFI};
 
 #[derive(Error, Debug)]
@@ -192,19 +195,27 @@ impl Export for () {
     }
 }
 
-/// Names the generated shell API claims in the primary effect's namespace.
-/// A registered type in that namespace using one of these would be silently
-/// shadowed, so [`TypeRegistry::build`] rejects it instead.
-const RESERVED_TYPE_NAMES: &[&str] = &[
+/// Names the generated handler API claims in the namespace of the root
+/// effect. A registered type in that namespace using one of these would be
+/// silently shadowed, so [`TypeRegistry::build`] rejects it instead.
+const EFFECT_TYPE_NAMES: &[&str] = &[
     "OperationKind",
     "EffectHandler",
     "IEffectHandler",
     "EffectSink",
     "IEffectSink",
     "EffectDispatcher",
+];
+
+/// Names the generated shell API claims in the namespace of `Request`, which
+/// is ROOT. [`TypeRegistry::build`] rejects a registered type in that
+/// namespace that uses one of these.
+const REQUEST_TYPE_NAMES: &[&str] = &[
     "Core",
     "CoreBridge",
     "ICoreBridge",
+    // The C# class of the `Dispatch(request)` extension method.
+    CSHARP_DISPATCH_EXTENSIONS,
     // Only emitted when `boltffi` is configured, but reserved unconditionally:
     // whether a shared type clashes should not depend on how the shell is
     // wired up. The type is named like the file it is written into.
@@ -223,6 +234,9 @@ pub struct TypeRegistry {
     /// The registry name of the FFI enum of the app's effect, which
     /// [`register_app`](TypeRegistry::register_app) records.
     root_effect: Option<QualifiedTypeName>,
+    /// The registry name of the `Request` of the app's effect, which
+    /// [`register_app`](TypeRegistry::register_app) records.
+    request: Option<QualifiedTypeName>,
     /// The namespace in which [`register_type`](TypeRegistry::register_type) adds a type, if
     /// it is not ROOT. See [`TypeRegistry::register_in_namespace_of`].
     namespace: Option<Namespace>,
@@ -232,6 +246,9 @@ pub struct CodeGenerator {
     registry: Registry,
     effects: Arc<[EffectMeta]>,
     app: Option<AppMeta>,
+    /// Where the plugins write what names `Request`, or `None` if no app is
+    /// registered.
+    site: Option<RequestSite>,
     handlers: bool,
     core: bool,
     boltffi: Option<BoltFfi>,
@@ -249,6 +266,7 @@ impl TypeRegistry {
             effects: Vec::new(),
             app: None,
             root_effect: None,
+            request: None,
             namespace: None,
         }
     }
@@ -295,6 +313,9 @@ impl TypeRegistry {
         self.register_type::<crate::bridge::Request<<A::Effect as EffectFFI>::Ffi>>()?
             .register_type::<crate::bridge::Requests<<A::Effect as EffectFFI>::Ffi>>()?;
         self.root_effect = Some(self.named_type::<<A::Effect as EffectFFI>::Ffi>("effect")?);
+        self.request = Some(
+            self.named_type::<crate::bridge::Request<<A::Effect as EffectFFI>::Ffi>>("request")?,
+        );
 
         self.register_type::<A::Event>()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?
@@ -482,14 +503,16 @@ impl TypeRegistry {
             .build()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?;
 
+        let site = request_site(&registry, &effects, self.request.as_ref());
         if !effects.is_empty() {
-            validate_names(&registry, &effects)?;
+            validate_names(&registry, &effects, site.as_ref())?;
         }
 
         Ok(CodeGenerator {
             registry,
             effects,
             app: self.app.clone(),
+            site,
             handlers: true,
             core: true,
             typescript_version: DEFAULT_TYPESCRIPT_VERSION.to_string(),
@@ -498,17 +521,42 @@ impl TypeRegistry {
     }
 }
 
+/// Where the plugins write the declarations that name `Request`, or `None` if
+/// there is no `Request` or no root effect.
+fn request_site(
+    registry: &Registry,
+    effects: &[EffectMeta],
+    request: Option<&QualifiedTypeName>,
+) -> Option<RequestSite> {
+    let request = request?;
+    let effect = effects.first()?;
+    let format = registry.get(&effect.effect)?;
+    Some(RequestSite {
+        request: request.clone(),
+        effect: effect.effect.clone(),
+        format: format.clone(),
+    })
+}
+
 /// Rejects registered types and effect variants that would collide with the
 /// generated effect handler API.
-fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
+fn validate_names(
+    registry: &Registry,
+    effects: &[EffectMeta],
+    site: Option<&RequestSite>,
+) -> Result<(), TypeGenError> {
     let Some(primary) = effects.first() else {
         return Ok(());
     };
 
     for name in registry.keys() {
-        if name.namespace == primary.effect.namespace
-            && RESERVED_TYPE_NAMES.contains(&name.name.as_str())
-        {
+        let claimed = (name.namespace == primary.effect.namespace
+            && EFFECT_TYPE_NAMES.contains(&name.name.as_str()))
+            || site.is_some_and(|site| {
+                name.namespace == site.request.namespace
+                    && REQUEST_TYPE_NAMES.contains(&name.name.as_str())
+            });
+        if claimed {
             return Err(TypeGenError::Generation(format!(
                 "`{}` is generated for the shell API, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`.",
                 name.name
@@ -737,7 +785,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -787,7 +835,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -829,7 +877,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -889,7 +937,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -1030,10 +1078,10 @@ impl CodeGenerator {
             Some("`without_effect_handlers()` turns the generated `Core` off")
         } else if !self.core {
             Some("`without_core()` turns the generated `Core` off")
-        } else if self.app.is_none() {
+        } else if self.app.is_none() || self.site.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
         } else if !self.emits_core() {
-            Some("the first registered effect has no render variant, so no `Core` is generated")
+            Some("the effect of the app has no render variant, so no `Core` is generated")
         } else {
             None
         };
@@ -1053,17 +1101,28 @@ impl CodeGenerator {
             .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
     }
 
+    /// The plugin that emits the handler API.
+    fn handler_plugin(&self) -> EffectHandlerPlugin {
+        EffectHandlerPlugin::new(&self.effects, self.site.clone())
+    }
+
     /// The plugin that emits `CoreBridge` and `Core`, if it should be emitted
     /// at all.
     ///
-    /// `Core` is built on the dispatcher and names the app's `Event` and
-    /// `ViewModel`, so it needs the handler API and a registered app.
+    /// `Core` is built on the dispatcher, names the app's `Event` and
+    /// `ViewModel`, and goes in the module of `Request`. Thus it needs the
+    /// handler API and a registered app.
     fn core_plugin(&self) -> Option<CorePlugin> {
         if !(self.handlers && self.core) {
             return None;
         }
-        self.app
-            .clone()
-            .map(|app| CorePlugin::new(&self.effects, app, self.boltffi.clone()))
+        let app = self.app.clone()?;
+        let site = self.site.clone()?;
+        Some(CorePlugin::new(
+            &self.effects,
+            site,
+            app,
+            self.boltffi.clone(),
+        ))
     }
 }

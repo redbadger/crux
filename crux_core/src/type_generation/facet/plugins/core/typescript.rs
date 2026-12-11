@@ -7,13 +7,16 @@ use facet_generate::{
         CodeGeneratorConfig,
         bincode::typescript::write_serialize_value,
         indent::{self, IndentWrite},
-        typescript::{render_type, write_doc},
+        typescript::{TypeScript, render_type, write_doc},
     },
     reflection::format::{Format, QualifiedTypeName},
 };
 use heck::ToUpperCamelCase;
 
-use super::{super::Matched, AppMeta, BoltFfi};
+use super::{
+    super::{Matched, beside_effect},
+    AppMeta, BoltFfi,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -90,6 +93,8 @@ fn emit_core(
         .expect("the plugin only matches an effect with a render variant");
     let event = render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = render_type(&Format::TypeName(app.view_model.clone()), config);
+    let handler = beside_effect::<TypeScript>(config, m.effect, "EffectHandler", render_type);
+    let dispatcher = beside_effect::<TypeScript>(config, m.effect, "EffectDispatcher", render_type);
 
     writeln!(w)?;
     write_doc(
@@ -111,12 +116,12 @@ fn emit_core(
             &[&format!("The view model as of the last `{}`.", render.name)],
         )?;
         writeln!(w, "public view: {view_model};")?;
-        writeln!(w, "private readonly dispatcher: EffectDispatcher;")?;
+        writeln!(w, "private readonly dispatcher: {dispatcher};")?;
         writeln!(w)?;
         writeln!(w, "constructor(")?;
         indent::indent(w, |w| {
             writeln!(w, "private readonly bridge: CoreBridge,")?;
-            writeln!(w, "handler: EffectHandler,")?;
+            writeln!(w, "handler: {handler},")?;
             writeln!(w, "private readonly onView: (view: {view_model}) => void,")
         })?;
         write!(w, ") ")?;
@@ -124,7 +129,7 @@ fn emit_core(
             writeln!(w, "this.view = this.readView();")?;
             write!(
                 w,
-                "this.dispatcher = new EffectDispatcher(handler, (id, bytes) => "
+                "this.dispatcher = new {dispatcher}(handler, (id, bytes) => "
             )?;
             indent::expr_block(w, |w| {
                 writeln!(w, "this.processBytes(this.bridge.resolve(id, bytes));")
@@ -133,7 +138,7 @@ fn emit_core(
         })?;
 
         if let Some(ffi) = ffi {
-            emit_create(w, ffi.class_name(), &view_model)?;
+            emit_create(w, ffi.class_name(), &handler, &view_model)?;
         }
 
         emit_methods(w, app, config, &event, &view_model, render.name)
@@ -143,7 +148,12 @@ fn emit_core(
 /// The one-argument constructor, as a static factory: the wasm module has to
 /// finish loading before `CoreFfi.new()` can be called, and a constructor
 /// cannot await.
-fn emit_create(w: &mut dyn IndentWrite, class: &str, view_model: &str) -> io::Result<()> {
+fn emit_create(
+    w: &mut dyn IndentWrite,
+    class: &str,
+    handler: &str,
+    view_model: &str,
+) -> io::Result<()> {
     writeln!(w)?;
     write_doc(
         w,
@@ -154,7 +164,7 @@ fn emit_create(w: &mut dyn IndentWrite, class: &str, view_model: &str) -> io::Re
     )?;
     writeln!(w, "public static async create(")?;
     indent::indent(w, |w| {
-        writeln!(w, "handler: EffectHandler,")?;
+        writeln!(w, "handler: {handler},")?;
         writeln!(w, "onView: (view: {view_model}) => void,")
     })?;
     write!(w, "): Promise<Core> ")?;

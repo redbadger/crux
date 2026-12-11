@@ -7,12 +7,15 @@ use facet_generate::{
         CodeGeneratorConfig,
         bincode::swift::write_serialize_value,
         indent::{self, IndentWrite},
-        swift::{case_name, render_type, write_doc},
+        swift::{Swift, case_name, render_type, write_doc},
     },
     reflection::format::Format,
 };
 
-use super::{super::SWIFT_AVAILABILITY as AVAILABILITY, Matched};
+use super::{
+    super::{SWIFT_AVAILABILITY as AVAILABILITY, beside_effect},
+    Matched,
+};
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
@@ -190,12 +193,15 @@ fn emit_dispatcher(
             writeln!(w, "self.resolve = resolve")
         })?;
         writeln!(w)?;
-        write!(w, "public func dispatch(_ request: Request) ")?;
+        write_doc(
+            w,
+            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
+        )?;
+        write!(w, "public func dispatch(_ effect: {}, id: UInt32) ", m.name)?;
         indent::block(w, |w| {
             writeln!(w, "let handler = self.handler")?;
             writeln!(w, "let resolve = self.resolve")?;
-            writeln!(w, "let id = request.id")?;
-            write!(w, "switch request.effect ")?;
+            write!(w, "switch effect ")?;
             indent::switch(w, |w| {
                 for variant in &m.variants {
                     let case = case_name(variant.name);
@@ -205,6 +211,30 @@ fn emit_dispatcher(
                 }
                 Ok(())
             })
+        })
+    })
+}
+
+/// The `dispatch(request)` entry point, as an extension of `EffectDispatcher`
+/// in the module of `Request`.
+pub(super) fn emit_dispatch_request(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    let dispatcher = beside_effect::<Swift>(config, m.effect, "EffectDispatcher", render_type);
+
+    writeln!(w)?;
+    writeln!(w, "{AVAILABILITY}")?;
+    write!(w, "extension {dispatcher} ")?;
+    indent::block(w, |w| {
+        write_doc(
+            w,
+            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
+        )?;
+        write!(w, "public func dispatch(_ request: Request) ")?;
+        indent::block(w, |w| {
+            writeln!(w, "dispatch(request.effect, id: request.id)")
         })
     })
 }

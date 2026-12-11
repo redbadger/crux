@@ -32,7 +32,7 @@ export interface EffectHandler {
     http(operation: HttpRequest): Promise<HttpResult>;
     /** Receive a message each time one arrives. */
     subscribe(operation: Subscribe, sink: EffectSink<Message>): void;
-    legacy(operation: LegacyOperation, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;
+    legacy(operation: LegacyOperation, requestId: number, resolve: (bytes: Uint8Array) => void): void;
 }
 
 /**
@@ -43,12 +43,21 @@ export interface EffectHandler {
 export class EffectDispatcher {
     constructor(
         private readonly handler: EffectHandler,
-        private readonly resolve: (id: uint32, bytes: Uint8Array) => void,
+        private readonly resolve: (id: number, bytes: Uint8Array) => void,
     ) {}
 
-    public dispatch(request: Request): void {
-        const id = request.id;
-        const effect = request.effect;
+    /** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
+    public dispatch(request: { readonly id: number; readonly effect: Effect }): void;
+    /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
+    public dispatch(effect: Effect, id: number): void;
+    public dispatch(target: Effect | { readonly id: number; readonly effect: Effect }, requestId?: number): void {
+        if (requestId === undefined) {
+            const request = target as { readonly id: number; readonly effect: Effect };
+            this.dispatch(request.effect, request.id);
+            return;
+        }
+        const id = requestId;
+        const effect = target as Effect;
         switch (effect.kind) {
             case "Render": {
                 this.handler.render?.(effect.value);

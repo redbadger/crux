@@ -391,6 +391,8 @@ mod facet_test {
                 "func subscribe(_ operation: Subscribe, into sink: EffectSink<Message>)",
                 "func legacy(_ operation: Legacy, requestId: UInt32,",
                 "public struct EffectDispatcher: Sendable {",
+                "public func dispatch(_ effect: Effect, id: UInt32) {",
+                "extension EffectDispatcher {",
                 "public func dispatch(_ request: Request) {",
                 "extension EffectHandler {",
                 "public func render(_ operation: CruxCore.RenderOperation) {}",
@@ -433,7 +435,8 @@ mod facet_test {
                 "fun subscribe(operation: com.example.shared.Subscribe, sink: EffectSink<com.example.shared.Message>)",
                 "fun legacy(operation: com.example.shared.Legacy, requestId: UInt, resolve: (ByteArray) -> Unit)",
                 "class EffectDispatcher(",
-                "suspend fun dispatch(request: Request) {",
+                "suspend fun dispatch(effect: Effect, id: UInt) {",
+                "suspend fun EffectDispatcher.dispatch(request: Request) = dispatch(request.effect, request.id)",
                 "import kotlinx.coroutines.flow.StateFlow",
                 "interface CoreBridge {",
                 "class Core(",
@@ -472,7 +475,9 @@ mod facet_test {
                 "Example.Shared.Kit.PresenceBincode.Serialize(output, serializer);",
                 "void Legacy(Example.Shared.Legacy operation, uint requestId, Action<byte[]> resolve);",
                 "public sealed class EffectDispatcher",
-                "public void Dispatch(Example.Shared.Request request)",
+                "public void Dispatch(Example.Shared.Effect effect, uint id)",
+                "public static class EffectDispatcherExtensions",
+                "public static void Dispatch(this EffectDispatcher dispatcher, Example.Shared.Request request)",
                 "using System.ComponentModel;",
                 "public interface ICoreBridge",
                 "public sealed class Core : INotifyPropertyChanged",
@@ -508,9 +513,10 @@ mod facet_test {
                 "export interface EffectHandler {",
                 "get(operation: Get): Promise<GetResult>;",
                 "subscribe(operation: Subscribe, sink: EffectSink<Message>): void;",
-                "legacy(operation: Legacy, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;",
+                "legacy(operation: Legacy, requestId: number, resolve: (bytes: Uint8Array) => void): void;",
                 "export class EffectDispatcher {",
-                "public dispatch(request: Request): void {",
+                "public dispatch(request: { readonly id: number; readonly effect: Effect }): void;",
+                "public dispatch(effect: Effect, id: number): void;",
                 r#"import { BincodeDeserializer } from "./bincode";"#,
                 "render?(operation: CruxCore.RenderOperation): void;",
                 "export interface CoreBridge {",
@@ -1279,6 +1285,18 @@ mod facet_clash_test {
         pub whoops: String,
     }
 
+    #[allow(clippy::unsafe_derive_deserialize)]
+    #[derive(Facet)]
+    pub struct EffectDispatcherExtensions {
+        pub whoops: String,
+    }
+
+    #[allow(clippy::unsafe_derive_deserialize)]
+    #[derive(Facet)]
+    pub struct EffectHandler {
+        pub ok: String,
+    }
+
     /// Two modules, each with a type whose name generates the same way.
     pub mod first {
         use facet::Facet;
@@ -1482,6 +1500,13 @@ mod facet_clash_test {
         #[derive(Facet)]
         #[facet(facet_generate_attrs::namespace = "Feature")]
         pub struct Core {
+            pub ok: String,
+        }
+
+        #[allow(clippy::unsafe_derive_deserialize)]
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub struct EffectHandler {
             pub whoops: String,
         }
     }
@@ -1497,12 +1522,36 @@ mod facet_clash_test {
         }
     }
 
+    /// The handler API is in the namespace of the effect, so its names are
+    /// reserved there.
     #[test]
-    fn a_reserved_name_clashes_in_the_effect_namespace() {
+    fn a_handler_name_clashes_in_the_effect_namespace() {
         let error = TypeRegistry::new()
             .register_app::<feature::App>()
             .expect("should register the app")
-            .register_type::<feature::Core>()
+            .register_type::<feature::EffectHandler>()
+            .expect("should register the clashing type")
+            .build()
+            .err()
+            .expect("should reject the clashing type");
+
+        let TypeGenError::Generation(message) = error else {
+            panic!("expected a generation error");
+        };
+        assert!(
+            message.contains("`EffectHandler` is generated for the shell API"),
+            "unexpected message: {message}"
+        );
+    }
+
+    /// `Core` is in the namespace of `Request`, which is ROOT, so its name is
+    /// reserved there also when the effect is in a namespace.
+    #[test]
+    fn core_clashes_in_root_when_the_effect_is_in_a_namespace() {
+        let error = TypeRegistry::new()
+            .register_app::<feature::App>()
+            .expect("should register the app")
+            .register_type::<Core>()
             .expect("should register the clashing type")
             .build()
             .err()
@@ -1517,17 +1566,40 @@ mod facet_clash_test {
         );
     }
 
+    /// The C# class of the `Dispatch(request)` extension method is in ROOT.
     #[test]
-    fn a_reserved_name_is_allowed_outside_the_effect_namespace() {
+    fn a_type_cannot_be_called_like_the_csharp_dispatch_extensions() {
+        let error = TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .register_type::<EffectDispatcherExtensions>()
+            .expect("should register the clashing type")
+            .build()
+            .err()
+            .expect("should reject the clashing type");
+
+        let TypeGenError::Generation(message) = error else {
+            panic!("expected a generation error");
+        };
+        assert!(
+            message.contains("`EffectDispatcherExtensions` is generated for the shell API"),
+            "unexpected message: {message}"
+        );
+    }
+
+    #[test]
+    fn a_reserved_name_is_allowed_outside_its_namespace() {
         TypeRegistry::new()
             .register_app::<feature::App>()
             .expect("should register the app")
-            .register_type::<Core>()
+            .register_type::<feature::Core>()
+            .expect("should register the effect-namespace type")
+            .register_type::<EffectHandler>()
             .expect("should register the root type")
             .register_type::<other::Core>()
             .expect("should register the other-namespace type")
             .build()
-            .expect("should allow reserved names outside the effect namespace");
+            .expect("should allow reserved names outside their namespace");
     }
 }
 
@@ -2012,6 +2084,273 @@ mod facet_effects_in_two_namespaces {
         generator()
             .typescript(&Config::builder("shared_types", dir.path()).build())
             .expect("tsc should type-check the generated package");
+    }
+}
+
+/// An app whose types are all in the namespace `Feature`, as the types of a
+/// package are. Its `Event`, `ViewModel`, effect and operation are in
+/// `Feature`, but `Request` and `Requests` are in ROOT. The handler API goes in
+/// `Feature`, and `Core`, `CoreBridge` and `dispatch(request)` go in ROOT, so
+/// the generated code must build in every shell language.
+#[cfg(feature = "facet_typegen")]
+mod facet_namespaced_root_effect {
+    // `#[derive(Facet)]` generates `unsafe` methods.
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    use std::{fs, path::Path};
+
+    use crux_core::{
+        Command,
+        macros::{Operation, effect},
+        render::RenderOperation,
+        type_generation::facet::{Config, TypeRegistry},
+    };
+    use crux_http::protocol::HttpRequest;
+    use facet::Facet;
+    use serde::{Deserialize, Serialize};
+
+    use super::toolchain::{build, kotlinc_build, swift_build};
+
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub enum Event {
+        SignIn,
+    }
+
+    #[derive(Facet)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub struct ViewModel {
+        pub signed_in: bool,
+    }
+
+    /// Ask the shell for the token of the user.
+    #[derive(Operation, Facet, Debug, Clone, Serialize, Deserialize)]
+    #[operation(request, output = Token)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub struct GetToken;
+
+    #[derive(Facet, Debug, Clone, Serialize, Deserialize)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub struct Token {
+        pub value: String,
+    }
+
+    #[effect(facet_typegen)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub enum Effect {
+        Render(RenderOperation),
+        Http(HttpRequest),
+        GetToken(GetToken),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel { signed_in: false }
+        }
+    }
+
+    fn generator() -> crux_core::type_generation::facet::CodeGenerator {
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the app")
+            .build()
+            .expect("should build the registry")
+    }
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("should read {}: {e}", path.display()))
+    }
+
+    /// A shell that uses the generated API. It implements the handler from
+    /// `Feature`, makes a `Core` from ROOT, and calls both entry points of the
+    /// dispatcher.
+    const SWIFT_SHELL: &str = r#"import App
+import CruxCore
+import CruxHttp
+import Feature
+
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+struct Handler: Feature.EffectHandler {
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult {
+        fatalError("not used")
+    }
+
+    func getToken(_ operation: Feature.GetToken) async -> Feature.Token {
+        Feature.Token(value: "token")
+    }
+}
+
+/// A bridge for the function below, which is only compiled, not run.
+struct NeverBridge: App.CoreBridge {
+    func update(_ event: [UInt8]) -> [UInt8] { [] }
+    func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] { [] }
+    func view() -> [UInt8] { [] }
+}
+
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+@MainActor
+func run() {
+    let core = App.Core(bridge: NeverBridge(), handler: Handler())
+    core.update(Feature.Event.signIn)
+    let request = App.Request(id: 0, effect: .getToken(Feature.GetToken()))
+    core.process([request])
+
+    let dispatcher = Feature.EffectDispatcher(handler: Handler()) { _, _ in }
+    dispatcher.dispatch(request)
+    dispatcher.dispatch(request.effect, id: request.id)
+}
+"#;
+
+    /// Adds a `Shell` target with `source` to the generated Swift package.
+    fn add_swift_shell(package: &Path, source: &str) {
+        let path = package.join("Package.swift");
+        let manifest = read(&path);
+        let target = r#"        .target(
+            name: "Shell",
+            dependencies: ["App", "Feature", "CruxCore", "CruxHttp"]
+        ),
+"#;
+        let with_shell =
+            manifest.replacen("    targets: [\n", &format!("    targets: [\n{target}"), 1);
+        assert_ne!(with_shell, manifest, "expected a targets list:\n{manifest}");
+        fs::write(&path, with_shell).expect("should write the package manifest");
+
+        let sources = package.join("Sources/Shell");
+        fs::create_dir_all(&sources).expect("should create the shell target");
+        fs::write(sources.join("Shell.swift"), source).expect("should write the shell");
+    }
+
+    #[test]
+    fn the_generated_swift_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        let package = dir.path().join("App");
+        let root = read(&package.join("Sources/App/App.swift"));
+        let feature = read(&package.join("Sources/Feature/Feature.swift"));
+        assert!(root.contains("public final class Core {"), "{root}");
+        assert!(root.contains("public protocol CoreBridge"), "{root}");
+        assert!(
+            root.contains("extension Feature.EffectDispatcher {"),
+            "{root}"
+        );
+        assert!(
+            feature.contains("public func dispatch(_ effect: Effect, id: UInt32) {"),
+            "{feature}"
+        );
+        assert!(!feature.contains("class Core"), "{feature}");
+
+        add_swift_shell(&package, SWIFT_SHELL);
+        swift_build(&package);
+    }
+
+    #[test]
+    fn the_generated_kotlin_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .kotlin(&Config::builder("com.example.shared", dir.path()).build())
+            .expect("kotlin type generation should succeed");
+
+        kotlinc_build(dir.path());
+    }
+
+    #[test]
+    fn the_generated_csharp_compiles() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .csharp(&Config::builder("Example.Shared", dir.path()).build())
+            .expect("c# type generation should succeed");
+
+        build(
+            "dotnet",
+            &["build", "--nologo"].map(std::ffi::OsStr::new),
+            dir.path(),
+        );
+    }
+
+    /// `typescript()` fails unless `tsc` accepts the package.
+    #[test]
+    fn the_generated_typescript_type_checks() {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path()).build())
+            .expect("tsc should type-check the generated package");
+    }
+
+    /// Types named like `Feature`, the Swift module of the effect. In
+    /// Swift, ROOT refers to the effect as `Feature.Effect`, and the plugins
+    /// write `Feature.EffectHandler` and `Feature.EffectDispatcher` there. A
+    /// type `Feature` would capture these names.
+    mod clash {
+        use facet::Facet;
+
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Feature")]
+        pub struct Feature {
+            pub name: String,
+        }
+
+        pub mod root {
+            use facet::Facet;
+
+            #[derive(Facet)]
+            pub struct Feature {
+                pub name: String,
+            }
+        }
+    }
+
+    /// facet-generate rejects a type named like the Swift module of the
+    /// effect, in the namespace of the effect and in ROOT. Thus the qualified
+    /// names that the plugins write in ROOT cannot be captured.
+    #[test]
+    fn a_type_named_like_the_swift_module_of_the_effect_is_rejected() {
+        let mut in_feature = TypeRegistry::new();
+        in_feature
+            .register_app::<App>()
+            .expect("should register the app")
+            .register_type::<clash::Feature>()
+            .expect("should register the type");
+        let mut in_root = TypeRegistry::new();
+        in_root
+            .register_app::<App>()
+            .expect("should register the app")
+            .register_type::<clash::root::Feature>()
+            .expect("should register the type");
+
+        for (mut registry, namespace) in [
+            (in_feature, r#"in namespace "Feature""#),
+            (in_root, "in the root namespace"),
+        ] {
+            let dir = tempfile::tempdir().expect("should create a temp dir");
+            let Err(error) = registry
+                .build()
+                .expect("should build the registry")
+                .swift(&Config::builder("App", dir.path()).build())
+            else {
+                panic!("expected Swift to reject the type `Feature` {namespace}");
+            };
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("the same as type `Feature` {namespace}")),
+                "unexpected error: {message}"
+            );
+        }
     }
 }
 

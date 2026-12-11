@@ -64,7 +64,7 @@ fn emit_handler(
             if variant.is_legacy() {
                 writeln!(
                     w,
-                    "{method}(operation: {operation}, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;"
+                    "{method}(operation: {operation}, requestId: number, resolve: (bytes: Uint8Array) => void): void;"
                 )?;
             } else if variant.is_stream() {
                 let output = render_output(variant, config);
@@ -116,15 +116,38 @@ fn emit_dispatcher(
             writeln!(w, "private readonly handler: EffectHandler,")?;
             writeln!(
                 w,
-                "private readonly resolve: (id: uint32, bytes: Uint8Array) => void,"
+                "private readonly resolve: (id: number, bytes: Uint8Array) => void,"
             )
         })?;
         writeln!(w, ") {{}}")?;
         writeln!(w)?;
-        write!(w, "public dispatch(request: Request): void ")?;
+        // The module of the effect cannot import `Request`, which is in ROOT, so
+        // the overload takes the shape of a request. A `Request` has that shape.
+        let effect = m.name;
+        let request = format!("{{ readonly id: number; readonly effect: {effect} }}");
+        write_doc(
+            w,
+            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
+        )?;
+        writeln!(w, "public dispatch(request: {request}): void;")?;
+        write_doc(
+            w,
+            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
+        )?;
+        writeln!(w, "public dispatch(effect: {effect}, id: number): void;")?;
+        write!(
+            w,
+            "public dispatch(target: {effect} | {request}, requestId?: number): void "
+        )?;
         indent::block(w, |w| {
-            writeln!(w, "const id = request.id;")?;
-            writeln!(w, "const effect = request.effect;")?;
+            write!(w, "if (requestId === undefined) ")?;
+            indent::block(w, |w| {
+                writeln!(w, "const request = target as {request};")?;
+                writeln!(w, "this.dispatch(request.effect, request.id);")?;
+                writeln!(w, "return;")
+            })?;
+            writeln!(w, "const id = requestId;")?;
+            writeln!(w, "const effect = target as {effect};")?;
             write!(w, "switch (effect.kind) ")?;
             indent::block(w, |w| {
                 for variant in &m.variants {

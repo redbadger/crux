@@ -9,18 +9,32 @@
 //! * [`CorePlugin`] emits `CoreBridge` and `Core` — the loop that carries
 //!   events into the core, requests out of it, and the view back to the shell.
 //!
-//! They act only when the container being emitted is a registered effect enum
-//! (see [`Matched`]), and they write everything through the `after_type` hook,
-//! so the generated declarations land beside the effect they belong to. The
-//! one exception is C#, where the operation-kind accessor is a property *inside*
-//! the `Effect` record and so goes through `type_body` — the emitter does not
-//! declare the record `partial`, so it cannot be re-opened from outside.
+//! They write everything through the `after_type` hook of two containers.
+//!
+//! * After the root effect enum (see [`Matched`]), in the module of the
+//!   effect, they write the declarations that name only the effect and its
+//!   operations: `OperationKind`, `EffectSink`, `EffectHandler` and
+//!   `EffectDispatcher` with its `dispatch(effect, id)` entry point.
+//! * After `Request` (see [`RequestSite`]), in the module of `Request`, they
+//!   write the declarations that name `Request` or `Requests`: the
+//!   `dispatch(request)` entry point, `CoreBridge` and `Core`.
+//!
+//! The two modules are one module when the effect is in ROOT. A package keeps
+//! its effect in a namespace, but `Request` is always in ROOT, and the module of
+//! the effect cannot refer to ROOT.
+//!
+//! The one exception is C#, where the operation-kind accessor is a property
+//! *inside* the `Effect` record and so goes through `type_body`. The emitter
+//! does not declare the record `partial`, so it cannot be re-opened from
+//! outside.
 
 mod core;
 mod handler;
 mod operation_kind;
 #[cfg(test)]
 mod tests;
+
+use std::io;
 
 use facet_generate::{
     generation::{
@@ -34,7 +48,7 @@ use facet_generate::{
 use heck::{ToLowerCamelCase, ToUpperCamelCase};
 
 pub(super) use core::{CorePlugin, FFI_BRIDGE_FILE};
-pub(super) use handler::EffectHandlerPlugin;
+pub(super) use handler::{CSHARP_DISPATCH_EXTENSIONS, EffectHandlerPlugin};
 pub(super) use operation_kind::OperationKindPlugin;
 
 use super::{EffectMeta, EffectVariantMeta};
@@ -81,6 +95,10 @@ pub struct Variant<'a> {
 pub struct Matched<'a> {
     /// The effect enum's emitted name.
     pub name: &'a str,
+    /// The registry name of the effect enum. A module other than the module
+    /// of the effect uses it to spell the names of the handler API (see
+    /// [`beside_effect`]).
+    pub effect: &'a QualifiedTypeName,
     /// Whether this is the first registered effect. The `OperationKind` type and
     /// the handler API use fixed names, so they are emitted only once per
     /// generated package.
@@ -101,10 +119,25 @@ pub fn matched<'a, Language: Requalify>(
     effects: &'a [EffectMeta],
     ctx: &EmitContext<'a>,
 ) -> Option<Matched<'a>> {
-    let index = effects
-        .iter()
-        .position(|e| &e.effect == ctx.container.name)?;
-    let ContainerFormat::Enum(registry_variants, _, _) = ctx.container.format else {
+    match_effect::<Language>(
+        effects,
+        ctx.container.name,
+        ctx.container.format,
+        ctx.config,
+    )
+}
+
+/// [`matched`] for the effect enum with the registry name `name` and the
+/// format `format`, with each output respelled for the module that `config`
+/// describes.
+fn match_effect<'a, Language: Requalify>(
+    effects: &'a [EffectMeta],
+    name: &'a QualifiedTypeName,
+    format: &'a ContainerFormat,
+    config: &CodeGeneratorConfig,
+) -> Option<Matched<'a>> {
+    let index = effects.iter().position(|e| &e.effect == name)?;
+    let ContainerFormat::Enum(registry_variants, _, _) = format else {
         return None;
     };
 
@@ -124,7 +157,7 @@ pub fn matched<'a, Language: Requalify>(
             kind: meta.kind,
             output: output_of(meta).map(|format| {
                 let mut format = format.clone();
-                Language::requalify_format(ctx.config, &mut format);
+                Language::requalify_format(config, &mut format);
                 format
             }),
             operation: operation.as_ref(),
@@ -134,10 +167,86 @@ pub fn matched<'a, Language: Requalify>(
     }
 
     Some(Matched {
-        name: ctx.container.name.name.as_str(),
+        name: name.name.as_str(),
+        effect: &effects[index].effect,
         primary: index == 0,
         variants,
     })
+}
+
+/// Where the plugins write the declarations that name `Request`: after the
+/// `Request` struct, in its module.
+///
+/// `Request` is in ROOT. The root effect can be in a namespace, and the module
+/// of a namespace cannot refer to ROOT. Thus `Core`, `CoreBridge` and the
+/// `dispatch(request)` entry point go in the module of `Request`, and the
+/// module of the effect has only the declarations that do not name `Request`.
+#[derive(Debug, Clone)]
+pub struct RequestSite {
+    /// The registry name of `Request`.
+    pub request: QualifiedTypeName,
+    /// The registry name of the root effect enum.
+    pub effect: QualifiedTypeName,
+    /// The format of the root effect enum, in registry spelling.
+    pub format: ContainerFormat,
+}
+
+impl RequestSite {
+    /// Whether the module that `config` describes is the module of `Request`.
+    pub fn is_module(&self, config: &CodeGeneratorConfig) -> bool {
+        config.generates(&self.request)
+    }
+
+    /// Calls `emit` with the root effect if the container of `ctx` is
+    /// `Request`, and does nothing for any other container.
+    ///
+    /// The formats of the effect are respelled for the module of `Request`, as
+    /// the generator respells the formats of the containers of the module.
+    pub fn emit<Language: Requalify>(
+        &self,
+        effects: &[EffectMeta],
+        ctx: &EmitContext,
+        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if ctx.container.name != &self.request {
+            return Ok(());
+        }
+        let mut format = self.format.clone();
+        format.visit_mut(&mut |format| {
+            if let Format::TypeName(name) = format {
+                *name = Language::requalify(ctx.config, name);
+            }
+        });
+        match_effect::<Language>(effects, &self.effect, &format, ctx.config)
+            .filter(|m| m.primary)
+            .map_or(Ok(()), |m| emit(&m))
+    }
+}
+
+/// The spelling of `name`, a declaration of the handler API in the module of
+/// the effect enum `effect`, from the module that `config` describes.
+///
+/// In the module of the effect, the name is bare. In another module, the
+/// name is qualified as `Language` qualifies a type of the namespace of the
+/// effect, for example `Feature.EffectHandler` in Swift. `render` is the
+/// `render_type` function of `Language`.
+pub fn beside_effect<Language: Requalify>(
+    config: &CodeGeneratorConfig,
+    effect: &QualifiedTypeName,
+    name: &str,
+    render: impl FnOnce(&Format, &CodeGeneratorConfig) -> String,
+) -> String {
+    if config.generates(effect) {
+        return name.to_string();
+    }
+    let name = QualifiedTypeName {
+        namespace: effect.namespace.clone(),
+        name: name.to_string(),
+    };
+    render(
+        &Format::TypeName(Language::requalify(config, &name)),
+        config,
+    )
 }
 
 /// The output format to generate a signature from.

@@ -7,10 +7,13 @@ use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::kotlin::write_serialize_value,
     indent::{self, IndentWrite},
-    kotlin::{render_type, variant_class_name, write_doc},
+    kotlin::{Kotlin, render_type, variant_class_name, write_doc},
 };
 
-use super::{super::Variant, super::lower_camel, Matched};
+use super::{
+    super::{Variant, beside_effect, lower_camel},
+    Matched,
+};
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
@@ -132,10 +135,13 @@ fn emit_dispatcher(
     })?;
     write!(w, ") ")?;
     indent::block(w, |w| {
-        write!(w, "suspend fun dispatch(request: Request) ")?;
+        write_doc(
+            w,
+            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
+        )?;
+        write!(w, "suspend fun dispatch(effect: {effect}, id: UInt) ")?;
         indent::block(w, |w| {
-            writeln!(w, "val id = request.id")?;
-            write!(w, "when (val effect = request.effect) ")?;
+            write!(w, "when (effect) ")?;
             indent::block(w, |w| {
                 for variant in &m.variants {
                     let class = variant_class_name(variant.name);
@@ -146,6 +152,28 @@ fn emit_dispatcher(
             })
         })
     })
+}
+
+/// The `dispatch(request)` entry point, as an extension function of
+/// `EffectDispatcher` in the package of `Request`.
+pub(super) fn emit_dispatch_request(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    let dispatcher = beside_effect::<Kotlin>(config, m.effect, "EffectDispatcher", render_type);
+
+    writeln!(w)?;
+    write_doc(
+        w,
+        &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
+    )?;
+    writeln!(
+        w,
+        "suspend fun {dispatcher}.dispatch(request: Request) = dispatch(request.effect, request.id)"
+    )?;
+
+    Ok(())
 }
 
 fn emit_arm(
