@@ -7,6 +7,10 @@
 //! with what comes back, and go round again — so it is generated rather than
 //! written out once per app.
 //!
+//! `Core` and `CoreBridge` name `Request` and `Requests`, so they go in the
+//! module of `Request` (see [`RequestSite`]). The module of a namespaced effect
+//! cannot refer to ROOT, where `Request` is.
+//!
 //! `Core` owns the render variant: it intercepts it before dispatching,
 //! re-reads the view from the bridge and notifies. That is why it is emitted
 //! only for an effect that has one, and why the handler's `render` method has a
@@ -39,7 +43,7 @@ use facet_generate::{
 };
 
 use super::{
-    Matched, Requalify, bincode_import_path, csharp_namespace, matched, serializes_output,
+    Matched, Requalify, RequestSite, bincode_import_path, csharp_namespace, serializes_output,
 };
 use crate::type_generation::facet::{AppMeta, BoltFfi, EffectMeta};
 
@@ -52,24 +56,24 @@ pub const FFI_BRIDGE_FILE: &str = "FfiBridge";
 #[derive(Debug, Clone)]
 pub struct CorePlugin {
     effects: Arc<[EffectMeta]>,
+    site: RequestSite,
     app: AppMeta,
     ffi: Option<BoltFfi>,
 }
 
 impl CorePlugin {
-    pub fn new(effects: &Arc<[EffectMeta]>, app: AppMeta, ffi: Option<BoltFfi>) -> Self {
+    pub fn new(
+        effects: &Arc<[EffectMeta]>,
+        site: RequestSite,
+        app: AppMeta,
+        ffi: Option<BoltFfi>,
+    ) -> Self {
         Self {
             effects: Arc::clone(effects),
+            site,
             app,
             ffi,
         }
-    }
-
-    /// `Core` uses fixed names and owns the view loop, so it is emitted for the
-    /// first registered effect, and only if that effect has a render variant.
-    fn matched<'a, Language: Requalify>(&'a self, ctx: &EmitContext<'a>) -> Option<Matched<'a>> {
-        matched::<Language>(&self.effects, ctx)
-            .filter(|m| m.primary && m.render_variant().is_some())
     }
 
     /// The app's event and view model in `Language`'s spelling. [`AppMeta`] records
@@ -82,20 +86,38 @@ impl CorePlugin {
         }
     }
 
-    /// The same question as [`matched`](Self::matched), for the hooks that are
-    /// called once per module and get no container to match against.
+    /// `Core` uses fixed names and owns the view loop, so it is emitted for the
+    /// first registered effect, and only if that effect has a render variant.
+    ///
+    /// This is the question for the hooks that are called once for each
+    /// module, and get no container to match against.
     fn emits_core(&self) -> bool {
         self.effects
             .first()
             .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
     }
 
-    /// Whether `Core` is emitted into the module `config` describes: the one
-    /// that generates the first effect, since `Core` is written after that
-    /// enum.
+    /// Calls `emit` for `Core`, if the container of `ctx` is `Request` and the
+    /// root effect has a render variant.
+    fn at_request<Language: Requalify>(
+        &self,
+        ctx: &EmitContext,
+        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.site.emit::<Language>(&self.effects, ctx, |m| {
+            if m.render_variant().is_some() {
+                emit(m)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// Whether `Core` is emitted into the module `config` describes: the
+    /// module of `Request`, because `Core` is written after that struct.
     ///
     /// `Core` itself lands in the right place without asking, because
-    /// `after_type` only fires for the effect enum. The module-level hooks are
+    /// `after_type` only writes it for `Request`. The module-level hooks are
     /// called for every module, though, and only this one declares
     /// `CoreBridge`. An `FfiBridge` or an import anywhere else is not merely
     /// untidy: the companion file names `CoreBridge`, so it does not compile.
@@ -105,23 +127,31 @@ impl CorePlugin {
     /// write one for each package, and the hook gets no module config to
     /// scope by.
     fn emits_core_in(&self, config: &CodeGeneratorConfig) -> bool {
-        self.emits_core()
-            && self
-                .effects
-                .first()
-                .is_some_and(|effect| config.generates(&effect.effect))
+        self.emits_core() && self.site.is_module(config)
     }
 
-    /// The app's event and view model, in registry spelling, for the module
-    /// `Core` is emitted into.
+    /// The app's event and view model, and the effect enum, in registry
+    /// spelling, for the module `Core` is emitted into.
     ///
-    /// Nothing else in the module need name them, so without this a namespace
-    /// of theirs would not be imported.
+    /// `Core` names the event and the view model, and the handler API of the
+    /// effect. Nothing else in the module need name them, so without this a
+    /// namespace of theirs would not be imported.
     fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
         if !self.emits_core_in(config) {
             return vec![];
         }
-        vec![self.app.event.clone(), self.app.view_model.clone()]
+        vec![
+            self.app.event.clone(),
+            self.app.view_model.clone(),
+            self.site.effect.clone(),
+        ]
+    }
+
+    /// Whether the handler plugin imports the TypeScript serializer into the
+    /// module that `config` describes. It does so in the module of the effect,
+    /// if the dispatcher serializes an output.
+    fn handler_imports_serializer(&self, config: &CodeGeneratorConfig) -> bool {
+        serializes_output(&self.effects) && config.generates(&self.site.effect)
     }
 
     /// The bridge configuration, if there is a `Core` for a bridge to belong
@@ -163,14 +193,8 @@ impl EmitterPlugin<Swift> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<Swift>(ctx).map_or(Ok(()), |m| {
-            swift::emit(
-                w,
-                &m,
-                &self.app::<Swift>(ctx.config),
-                ctx.config,
-                self.ffi(),
-            )
+        self.at_request::<Swift>(ctx, |m| {
+            swift::emit(w, m, &self.app::<Swift>(ctx.config), ctx.config, self.ffi())
         })
     }
 
@@ -247,10 +271,10 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<Kotlin>(ctx).map_or(Ok(()), |m| {
+        self.at_request::<Kotlin>(ctx, |m| {
             kotlin::emit(
                 w,
-                &m,
+                m,
                 &self.app::<Kotlin>(ctx.config),
                 ctx.config,
                 self.ffi(),
@@ -306,7 +330,7 @@ impl EmitterPlugin<TypeScript> for CorePlugin {
         let mut imports = vec![format!(
             r#"import {{ BincodeDeserializer }} from "{path}";"#
         )];
-        if !serializes_output(&self.effects) {
+        if !self.handler_imports_serializer(config) {
             imports.push(format!(r#"import {{ BincodeSerializer }} from "{path}";"#));
         }
         // The whole namespace, because the module's `initialized` promise is
@@ -323,10 +347,10 @@ impl EmitterPlugin<TypeScript> for CorePlugin {
     /// TypeScript generates one file per module, so `FfiBridge` goes in beside
     /// `Core` rather than into a companion file.
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<TypeScript>(ctx).map_or(Ok(()), |m| {
+        self.at_request::<TypeScript>(ctx, |m| {
             typescript::emit(
                 w,
-                &m,
+                m,
                 &self.app::<TypeScript>(ctx.config),
                 ctx.config,
                 self.ffi(),
@@ -357,10 +381,10 @@ impl EmitterPlugin<CSharp> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<CSharp>(ctx).map_or(Ok(()), |m| {
+        self.at_request::<CSharp>(ctx, |m| {
             csharp::emit(
                 w,
-                &m,
+                m,
                 &self.app::<CSharp>(ctx.config),
                 ctx.config,
                 self.ffi(),

@@ -6,13 +6,13 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         indent::{self, IndentWrite},
-        swift::{case_name, render_type, write_doc},
+        swift::{Swift, case_name, render_type, write_doc},
     },
     reflection::format::Format,
 };
 
 use super::{
-    super::{Matched, SWIFT_OBSERVABLE_AVAILABILITY as AVAILABILITY},
+    super::{Matched, SWIFT_OBSERVABLE_AVAILABILITY as AVAILABILITY, beside_effect},
     AppMeta, BoltFfi, render,
 };
 use crate::type_generation::facet::SwiftFfi;
@@ -125,6 +125,8 @@ fn emit_core(
     let render_case = case_name(render.name);
     let event = render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = render_type(&Format::TypeName(app.view_model.clone()), config);
+    let handler = beside_effect::<Swift>(config, m.effect, "EffectHandler", render_type);
+    let dispatcher = beside_effect::<Swift>(config, m.effect, "EffectDispatcher", render_type);
 
     writeln!(w)?;
     write_doc(
@@ -158,12 +160,12 @@ fn emit_core(
         // optional.
         writeln!(
             w,
-            "@ObservationIgnored private var dispatcher: EffectDispatcher!"
+            "@ObservationIgnored private var dispatcher: {dispatcher}!"
         )?;
         writeln!(w)?;
         write!(
             w,
-            "public init(bridge: any CoreBridge, handler: any EffectHandler) "
+            "public init(bridge: any CoreBridge, handler: any {handler}) "
         )?;
         indent::block(w, |w| {
             writeln!(w, "self.bridge = bridge")?;
@@ -171,7 +173,7 @@ fn emit_core(
                 w,
                 "self.view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
             )?;
-            write!(w, "self.dispatcher = EffectDispatcher(handler: handler) ")?;
+            write!(w, "self.dispatcher = {dispatcher}(handler: handler) ")?;
             indent::lambda(w, "[weak self] id, bytes in", |w| {
                 write!(w, "Task ")?;
                 indent::lambda(w, "@MainActor in", |w| {
@@ -195,7 +197,7 @@ fn emit_core(
                     "writes the handler and never sees the bridge.",
                 ],
             )?;
-            write!(w, "public convenience init(handler: any EffectHandler) ")?;
+            write!(w, "public convenience init(handler: any {handler}) ")?;
             indent::block(w, |w| {
                 writeln!(w, "self.init(bridge: FfiBridge(), handler: handler)")
             })?;

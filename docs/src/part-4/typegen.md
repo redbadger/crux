@@ -368,6 +368,39 @@ namespaces. Use one of these fixes:
 The types of `crux_core`, `crux_http`, `crux_kv` and `crux_time` have their
 own namespaces, so they do not cause this error.
 
+### An effect in a namespace
+
+An app can put its `Effect`, `Event`, `ViewModel` and operations in a
+namespace, for example to keep them together in one module:
+
+```rust,ignore
+// Rust
+#[effect(facet_typegen)]
+#[facet(fg::namespace = "Feature")]
+pub enum Effect {
+    Render(RenderOperation),
+    Http(HttpRequest),
+}
+```
+
+`Request` and `Requests` are always in the root module, and the module of a
+namespace cannot refer to the root module. Thus type generation puts the
+generated API in two modules:
+
+| Module          | Generated API                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `Feature`       | `OperationKind`, `EffectSink`, `EffectHandler` and `EffectDispatcher` with `dispatch(effect, id)`  |
+| the root module | `Request`, `Requests`, `dispatch(request)`, `CoreBridge`, `Core` and `FfiBridge`                   |
+
+A shell implements `Feature.EffectHandler` (in Swift) and constructs the
+`Core` of the root module. For an effect in the root namespace, the two
+modules are one module.
+
+In Swift, a type cannot have the name of the module of the effect. The root
+module refers to the effect as `Feature.Effect`, and a type `Feature` would
+capture that name. Type generation rejects such a type with an error that
+names it.
+
 ## Operation kinds and the effect handler API
 
 A shell holding a `Request { id, effect }` has to know two things that
@@ -392,6 +425,16 @@ Next to the generated `Effect`, you get:
 
 The `resolve` you hand the dispatcher is your own
 `(requestId, bytes) -> ()` callback around the core's `resolve` FFI.
+
+The dispatcher has two entry points. `dispatch(effect, id)` takes the
+effect and the id of a request. `dispatch(request)` takes a whole
+`Request` and calls `dispatch(effect, id)`. `Request` is always in the
+root module, but the effect can be in a namespace (see
+[An effect in a namespace](#an-effect-in-a-namespace)). Thus
+`dispatch(request)` is in the module of `Request`: an extension in Swift,
+an extension function in Kotlin and an extension method in C#.
+TypeScript has no extension methods, so `dispatch` has an overload that
+takes any value with the `id` and the `effect` of a request.
 
 Each `EffectHandler` method carries the doc comment of its operation type. A
 capability states its contract with the shell in that doc (for example, what
@@ -434,6 +477,12 @@ extension EffectHandler {
 public struct EffectDispatcher: Sendable {
     public init(handler: any EffectHandler,
                 resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void)
+    public func dispatch(_ effect: Effect, id: UInt32)
+}
+
+// In the module of `Request`
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+extension EffectDispatcher {
     public func dispatch(_ request: Request)
 }
 ```
@@ -456,9 +505,15 @@ interface EffectHandler {
 }
 
 class EffectDispatcher(handler: EffectHandler, resolve: (UInt, ByteArray) -> Unit) {
-    suspend fun dispatch(request: Request)
+    suspend fun dispatch(effect: Effect, id: UInt)
 }
+
+// In the package of `Request`
+suspend fun EffectDispatcher.dispatch(request: Request)
 ```
+
+A file in another package that calls `dispatch(request)` imports the
+extension function as `<package>.dispatch`.
 
 `dispatch` is `suspend`, because a request's handler method may be. Give
 each request its own coroutine if one of them can take a while (a timer,
@@ -477,14 +532,15 @@ export interface EffectHandler {
     render?(operation: CruxCore.RenderOperation): void;
     http(operation: CruxHttp.HttpRequest): Promise<CruxHttp.HttpResult>;
     subscribe(operation: Subscribe, sink: EffectSink<Message>): void;
-    legacy(operation: LegacyOperation, requestId: uint32,
+    legacy(operation: LegacyOperation, requestId: number,
            resolve: (bytes: Uint8Array) => void): void;
 }
 
 export class EffectDispatcher {
     constructor(handler: EffectHandler,
-                resolve: (id: uint32, bytes: Uint8Array) => void);
-    public dispatch(request: Request): void;
+                resolve: (id: number, bytes: Uint8Array) => void);
+    public dispatch(request: { readonly id: number; readonly effect: Effect }): void;
+    public dispatch(effect: Effect, id: number): void;
 }
 ```
 
@@ -514,7 +570,13 @@ public interface IEffectHandler
 public sealed class EffectDispatcher
 {
     public EffectDispatcher(IEffectHandler handler, Action<uint, byte[]> resolve);
-    public void Dispatch(Request request);
+    public void Dispatch(Effect effect, uint id);
+}
+
+// In the namespace of `Request`
+public static class EffectDispatcherExtensions
+{
+    public static void Dispatch(this EffectDispatcher dispatcher, Request request);
 }
 ```
 
@@ -531,7 +593,8 @@ around it. That loop is the same in every Crux app:
    and process the new requests that it returns.
 
 Type generation knows every type in this loop, so it generates the
-loop as a `Core` class, next to the handler API.
+loop as a `Core` class. `Core` names `Request` and `Requests`, so it is in
+the root module, with `Request`.
 
 ![The layers of a shell that uses the generated Core. The UI reads the view from Core and sends events to it. Core sends the serialized event through FfiBridge and the CoreFfi bindings from BoltFFI to the Rust core, and gets the requests back. Core handles Render itself and gives the other requests to the generated EffectDispatcher. The dispatcher calls the shell's own EffectHandler, and resolves each request through the bridge. A legend shows which boxes are generated.](./generated_core.svg)
 
@@ -855,9 +918,10 @@ larger one.
   which is sound because the Rust bridge guards its state with mutexes.
   The generated `FfiBridge` carries that declaration; write it yourself
   only on an adapter of your own.
-- `OperationKind`, `EffectSink`, `EffectHandler`, `EffectDispatcher`,
-  `Core`, `CoreBridge` and `FfiBridge` (and their C# `I`-prefixed forms)
-  are reserved names.
+- `OperationKind`, `EffectSink`, `EffectHandler` and `EffectDispatcher`
+  (and their C# `I`-prefixed forms) are reserved names in the namespace of
+  the effect. `Core`, `CoreBridge`, `ICoreBridge`, `FfiBridge` and the C#
+  `EffectDispatcherExtensions` are reserved names in the root namespace.
   `TypeRegistry::build` fails if one of your shared types or effect
   variants claims one.
 - `CodeGenerator::without_core()` turns off `Core` and `CoreBridge`, and

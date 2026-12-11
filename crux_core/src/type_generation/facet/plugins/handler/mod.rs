@@ -13,6 +13,14 @@
 //! Each handler method carries the doc comment of its operation type. Thus the
 //! contract that a capability writes on its operation in Rust reaches the
 //! shell author in each language.
+//!
+//! The dispatcher has two entry points. `dispatch(effect, id)` is a member of
+//! `EffectDispatcher`, in the module of the effect. `dispatch(request)` calls
+//! it, and goes in the module of `Request` (see [`RequestSite`]): an extension
+//! in Swift, an extension function in Kotlin and an extension method in C#.
+//! TypeScript has no extension methods, so there `dispatch` is overloaded in
+//! the class. The overload takes any value with the `id` and the `effect` of a
+//! request, so the module of the effect does not refer to `Request`.
 
 mod csharp;
 mod kotlin;
@@ -34,41 +42,75 @@ use facet_generate::{
     reflection::format::QualifiedTypeName,
 };
 
-use super::{Matched, Requalify, bincode_import_path, matched, output_types, serializes_output};
+use super::{
+    Matched, Requalify, RequestSite, bincode_import_path, matched, output_types, serializes_output,
+};
 use crate::type_generation::facet::EffectMeta;
 
-/// Emits `EffectSink`, `EffectHandler` and `EffectDispatcher`.
+/// The name of the C# static class that holds the `Dispatch(request)`
+/// extension method, in the namespace of `Request`.
+pub const CSHARP_DISPATCH_EXTENSIONS: &str = "EffectDispatcherExtensions";
+
+/// Emits `EffectSink`, `EffectHandler` and `EffectDispatcher`, and the
+/// `dispatch(request)` entry point of the dispatcher.
 #[derive(Debug, Clone)]
 pub struct EffectHandlerPlugin {
     effects: Arc<[EffectMeta]>,
+    site: Option<RequestSite>,
 }
 
 impl EffectHandlerPlugin {
-    pub fn new(effects: &Arc<[EffectMeta]>) -> Self {
+    /// `site` is `None` if no app is registered. Then there is no `Request`,
+    /// and the plugin emits no `dispatch(request)` entry point.
+    pub fn new(effects: &Arc<[EffectMeta]>, site: Option<RequestSite>) -> Self {
         Self {
             effects: Arc::clone(effects),
+            site,
         }
     }
 
-    /// The outputs the handler API names, for the module it is emitted into —
-    /// the first effect's, since it is written after that enum.
+    /// The types that the handler API names, for the module that `config`
+    /// describes.
     ///
-    /// The effect enum names the operations itself, so the generator already
-    /// imports their namespaces; an output is named only by the handler API,
-    /// so without this a namespace nothing else in the module refers to would
-    /// not be imported.
+    /// In the module of the effect, these are the outputs. The effect enum
+    /// names the operations itself, so the generator already imports their
+    /// namespaces. An output is named only by the handler API, so without this
+    /// a namespace that nothing else in the module refers to would not be
+    /// imported.
+    ///
+    /// In the module of `Request`, this is the effect enum, which the
+    /// `dispatch(request)` entry point names with its dispatcher.
     fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
-        self.effects
+        let mut names: Vec<QualifiedTypeName> = self
+            .effects
             .first()
             .filter(|effect| config.generates(&effect.effect))
             .map(output_types)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(site) = self.site.as_ref().filter(|site| site.is_module(config))
+            && !names.contains(&site.effect)
+        {
+            names.push(site.effect.clone());
+        }
+        names
     }
 
     /// The handler API uses fixed names, so it is emitted for the first
     /// registered effect only.
     fn matched<'a, Language: Requalify>(&'a self, ctx: &EmitContext<'a>) -> Option<Matched<'a>> {
         matched::<Language>(&self.effects, ctx).filter(|m| m.primary)
+    }
+
+    /// Calls `emit` for the `dispatch(request)` entry point, if the container
+    /// of `ctx` is `Request`.
+    fn at_request<Language: Requalify>(
+        &self,
+        ctx: &EmitContext,
+        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.site.as_ref().map_or(Ok(()), |site| {
+            site.emit::<Language>(&self.effects, ctx, emit)
+        })
     }
 
     /// Whether the handler has an asynchronous method, which is what needs
@@ -90,7 +132,8 @@ impl EmitterPlugin<Swift> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Swift>(ctx)
-            .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))?;
+        self.at_request::<Swift>(ctx, |m| swift::emit_dispatch_request(w, m, ctx.config))
     }
 }
 
@@ -101,7 +144,8 @@ impl EmitterPlugin<Kotlin> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Kotlin>(ctx)
-            .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx.config))?;
+        self.at_request::<Kotlin>(ctx, |m| kotlin::emit_dispatch_request(w, m, ctx.config))
     }
 }
 
@@ -110,14 +154,23 @@ impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
         self.referenced(config)
     }
 
+    /// The dispatcher serializes the outputs, so the module of the effect
+    /// imports the serializer.
     fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !serializes_output(&self.effects) {
+        let in_module = self
+            .effects
+            .first()
+            .is_some_and(|effect| config.generates(&effect.effect));
+        if !in_module || !serializes_output(&self.effects) {
             return vec![];
         }
         let path = bincode_import_path(config);
         vec![format!(r#"import {{ BincodeSerializer }} from "{path}";"#)]
     }
 
+    /// The `dispatch` overload of the class serves as the
+    /// `dispatch(request)` entry point, so nothing goes in the module of
+    /// `Request`.
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<TypeScript>(ctx)
             .map_or(Ok(()), |m| typescript::emit(w, &m, ctx.config))
@@ -142,6 +195,7 @@ impl EmitterPlugin<CSharp> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<CSharp>(ctx)
-            .map_or(Ok(()), |m| csharp::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| csharp::emit(w, &m, ctx.config))?;
+        self.at_request::<CSharp>(ctx, |m| csharp::emit_dispatch_request(w, m, ctx.config))
     }
 }

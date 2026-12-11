@@ -50,9 +50,9 @@ class EffectDispatcher(
     private val handler: EffectHandler,
     private val resolve: (UInt, ByteArray) -> Unit,
 ) {
-    suspend fun dispatch(request: Request) {
-        val id = request.id
-        when (val effect = request.effect) {
+    /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
+    suspend fun dispatch(effect: Effect, id: UInt) {
+        when (effect) {
             is Effect.Render -> handler.render(effect.value)
             is Effect.Http -> {
                 val output = handler.http(effect.value)
@@ -69,3 +69,6 @@ class EffectDispatcher(
         }
     }
 }
+
+/** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
+suspend fun EffectDispatcher.dispatch(request: Request) = dispatch(request.effect, request.id)

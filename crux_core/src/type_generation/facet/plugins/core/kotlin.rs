@@ -6,12 +6,15 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         indent::{self, IndentWrite},
-        kotlin::{render_type, variant_class_name, write_doc},
+        kotlin::{Kotlin, render_type, variant_class_name, write_doc},
     },
     reflection::format::Format,
 };
 
-use super::{super::Matched, AppMeta, BoltFfi, render};
+use super::{
+    super::{Matched, beside_effect},
+    AppMeta, BoltFfi, render,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -27,6 +30,11 @@ pub(super) fn emit(
     // beside the module, which is what naming the Kotlin bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.kotlin_ffi().is_some());
     emit_core(w, m, app, config, bridged)
+}
+
+/// The name `name` of the handler API, as the package of `Core` spells it.
+fn handler_api(m: &Matched<'_>, config: &CodeGeneratorConfig, name: &str) -> String {
+    beside_effect::<Kotlin>(config, m.effect, name, render_type)
 }
 
 /// `FfiBridge`, the `CoreBridge` over `BoltFFI`'s class, for its own file in the
@@ -86,7 +94,7 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
 
 /// The secondary constructor that builds the generated `FfiBridge`, so a shell
 /// that uses the `BoltFFI` bindings never names a bridge at all.
-fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str) -> io::Result<()> {
+fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str, handler: &str) -> io::Result<()> {
     writeln!(w)?;
     write_doc(
         w,
@@ -97,7 +105,7 @@ fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str) -> io::Result<()> 
     )?;
     writeln!(
         w,
-        "constructor(handler: EffectHandler, scope: CoroutineScope) : this(FfiBridge(), handler, scope)"
+        "constructor(handler: {handler}, scope: CoroutineScope) : this(FfiBridge(), handler, scope)"
     )
 }
 
@@ -112,7 +120,9 @@ fn emit_core(
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
     let render_class = variant_class_name(render.name);
-    let effect = m.name;
+    let effect = handler_api(m, config, m.name);
+    let handler = handler_api(m, config, "EffectHandler");
+    let dispatcher = handler_api(m, config, "EffectDispatcher");
     let event = render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = render_type(&Format::TypeName(app.view_model.clone()), config);
 
@@ -133,7 +143,7 @@ fn emit_core(
     writeln!(w, "class Core(")?;
     indent::indent(w, |w| {
         writeln!(w, "private val bridge: CoreBridge,")?;
-        writeln!(w, "handler: EffectHandler,")?;
+        writeln!(w, "handler: {handler},")?;
         writeln!(w, "private val scope: CoroutineScope,")
     })?;
     write!(w, ") ")?;
@@ -147,14 +157,14 @@ fn emit_core(
             &[&format!("The view model as of the last `{}`.", render.name)],
         )?;
         writeln!(w, "val view: StateFlow<{view_model}> = _view.asStateFlow()")?;
-        write!(w, "private val dispatcher = EffectDispatcher(handler) ")?;
+        write!(w, "private val dispatcher = {dispatcher}(handler) ")?;
         indent::lambda(w, "id, bytes ->", |w| {
             writeln!(w, "scope.launch {{ process(bridge.resolve(id, bytes)) }}")
         })?;
         writeln!(w)?;
 
         if let Some(ffi) = ffi {
-            emit_ffi_constructor(w, ffi.class_name())?;
+            emit_ffi_constructor(w, ffi.class_name(), &handler)?;
         }
 
         writeln!(w)?;
