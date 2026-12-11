@@ -1,0 +1,26 @@
+[package]
+name = "account"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords.workspace = true
+
+[features]
+facet_typegen = ["crux_core/facet_typegen"]
+
+[dependencies]
+crux_core.workspace = true
+crux_kv.workspace = true
+facet.workspace = true
+facet-generate-attrs.workspace = true
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+bincode.workspace = true
+crux_core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
