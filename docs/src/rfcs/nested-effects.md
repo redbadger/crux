@@ -1,4 +1,4 @@
-# RFC: Nested effects for packaged apps
+# RFC: Nesting a Crux app in a host app
 
 ```admonish
 This RFC is **proposed**. It builds on the
@@ -9,13 +9,17 @@ namespaces for capability types
 ([#710](https://github.com/redbadger/crux/issues/710)).
 ```
 
-This RFC proposes that a variant of an `#[effect]` enum can hold the effect
-enum of another Crux app. With this change, a team can package an app (for
-example, an account manager) and put it inside the core of each app in a
-suite. The package is a full `App`, with its own events, model, view model,
-`Effect`, operations and tests. The same `App` runs standalone with its own
-`Core`, or inside a host. The host adds one variant to its `Effect`, and type
-generation gives the shell one handler for the host and one for the package.
+This RFC proposes a way to nest a standalone Crux app inside the core of a
+host app. A team can then write an app once (for example, an account
+manager), test it as an ordinary app, and put it inside each app of a suite.
+The nested app is a "package": a full `App`, with its own events, model,
+view model, `Effect`, operations and tests. The same `App` runs standalone
+with its own `Core`, or inside a host, with no change.
+
+The mechanism is a new marker, `#[effect(nested)]`. With it, a variant of an
+`#[effect]` enum holds the effect enum of the package. The host adds one
+variant to its `Effect`, and type generation gives the shell one handler for
+the host and one for the package.
 
 ## Summary
 
@@ -47,10 +51,11 @@ namespace that has an effect declares its own `OperationKind`. Nested effects
 need both changes.
 
 A spike on this branch shows that the Rust side and the Swift side of the
-design work for one host and one child. For the render in a nested effect, it
-also shows two levels of nesting. It runs the same child `App` standalone, and
-finds a plugin problem for a root effect in a namespace. The sections below say
-what the spike covers and what it does not.
+design work for one host and one child. It also shows two levels of nesting,
+over the bridge and for the render in Swift. It runs the same child `App`
+standalone, and finds a plugin problem for a root effect in a namespace. The
+spike rejects a nested effect in Kotlin, TypeScript and C#. The sections below
+say what the spike covers and what it does not.
 
 ## Why?
 
@@ -223,7 +228,9 @@ the example above. `Effect::Account` and `Effect::from` give the same result und
 proposal. The Rust render lift under
 [Alternatives considered](#lift-the-render-in-rust) makes them different.
 
-An enum with no nested variant expands as it does today.
+An enum with no nested variant expands as it does today, with one exception:
+the macro no longer registers `Request` and `Requests` (see
+[Type generation](#type-generation)).
 
 ### The FFI enum and the wire format
 
@@ -337,9 +344,11 @@ the child handler's default `render`, which does nothing.
 
 In the spike, a path holds the Rust identifiers of the variants, not their
 registry names, so a renamed variant on the path is not supported. The Kotlin,
-TypeScript and C# `Core` handle only the render variant of the root effect. In
-these languages, a nested render goes to the dispatcher, and a host with no
-render variant of its own gets no `Core`.
+TypeScript and C# `Core` handle only the render variant of the root effect,
+and the spike rejects a nested effect in these languages (see
+[The shell API](#the-shell-api)). The `boltffi` check of each language follows
+the same rule as its `Core` plugin. Thus, in Kotlin, a host with no render
+variant of its own gets no `Core`, and `boltffi` gives an error.
 
 ### Type generation
 
@@ -348,9 +357,15 @@ child registers its operations, its FFI enum and its effect metadata in its
 own namespace. An operation with no namespace of its own goes into the
 child's namespace, as an operation of a namespaced effect does today.
 
-**A nested effect needs its own namespace.** Two enums called `Effect` in
-ROOT give the error `two types generate as "Effect" in namespace "ROOT"`. A
-package puts its types in a namespace (for example `Account`) with
+**A nested effect needs its own namespace.** The plugins emit the handler API
+once in each namespace, so a child in the namespace of its host gets no
+handler API. Two enums called `Effect` in ROOT give the error `two types
+generate as "Effect" in namespace "ROOT"`. A child with a different name in
+the namespace of its host (for example `AccountEffect` beside `Effect`) gets
+the error "a nested effect needs its own namespace" from the spike. The spike
+gives the same error for any two effects in one namespace, for example a
+grandchild in the namespace of the host. A package
+puts its types in a namespace (for example `Account`) with
 `#[facet(facet_generate_attrs::namespace = "Account")]`.
 
 **`Request` and `Requests` belong to the root effect (#712).** Today the
@@ -401,10 +416,17 @@ public protocol EffectHandler: Sendable {
     var account: any Account.EffectHandler { get }
 }
 
-// In `EffectDispatcher.dispatch(_ effect: Effect, id: UInt32)`:
+// In the proposed `EffectDispatcher.dispatch(_ effect: Effect, id: UInt32)`:
 case .account(let effect):
     Account.EffectDispatcher(handler: handler.account, resolve: resolve).dispatch(effect, id: id)
 ```
+
+Under this proposal, the host's dispatcher also gets the entry point
+`dispatch(_ effect: Effect, id: UInt32)` (see
+[A package that runs standalone](#a-package-that-runs-standalone)). In the
+spike, only the dispatcher of a nested effect has this entry point. The
+host's dispatcher has only `dispatch(_ request: Request)`, which holds the
+`case .account` arm.
 
 The `Account` module gets its own `OperationKind`, `EffectHandler` and
 `EffectDispatcher`, and the dispatcher has the entry point
@@ -412,23 +434,34 @@ The `Account` module gets its own `OperationKind`, `EffectHandler` and
 package has when it runs standalone (see
 [A package that runs standalone](#a-package-that-runs-standalone)). The child's `EffectHandler` gets
 the default `render` that does nothing, as the host's does. Swift permits the
-same type names in two modules. A shell implements both protocols:
+same type names in two modules. A shell module that imports both modules must
+qualify the names that both declare: `EffectHandler`, `EffectDispatcher`,
+`EffectSink`, `OperationKind` and `Effect`. A shell implements both
+protocols:
 
 ```swift
+import App
+import Account
+
 struct AccountHandler: Account.EffectHandler {
     func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult { ... }
     func getToken(_ operation: Account.GetToken) async -> String { ... }
 }
 
-struct HostHandler: EffectHandler {
+struct HostHandler: App.EffectHandler {
     let account: any Account.EffectHandler = AccountHandler()
     func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult { ... }
 }
 ```
 
 `Core` stays in the module of `Request`, which is the host module for a host
-in ROOT. It does not change, except for the nested render. Kotlin, TypeScript and C# get the same structure, with each
-language's spelling of modules.
+in ROOT. It does not change, except for the nested render.
+
+The proposal is that Kotlin, TypeScript and C# get the same structure, with
+each language's spelling of modules. The spike does not build this. Their
+handler plugins would treat a nested variant as an operation, so type
+generation for these languages rejects a nested effect with the error "nested
+effects are not supported in Kotlin yet" (or TypeScript, or C#).
 
 ### A package that runs standalone
 
@@ -475,9 +508,15 @@ The spike on this branch covers Rust and Swift. It shows these results:
 
 - The macro expansion of a nested variant, with flat indices and the constant
   assertion.
+- The flat index of each variant, from `variant_index` and from
+  `variant_name`.
 - A round trip over the bincode bridge. A child `GetToken` gets flat index 3,
   the resolve continues the child's command, and the model and the view
   change.
+- A round trip over the bridge with two levels of nesting. The host holds
+  `Account`, which holds `Profile`. A `Profile` request gets flat index 4, and
+  its resolve continues the `Profile` command, which renders as
+  `Account(Profile(Render))`.
 - The errors `WrongEffect` and `NoSuchEffect` with flat indices.
 - The test helpers that give the child effect.
 - The same child `App` runs standalone through its own bridge. Its
@@ -488,7 +527,14 @@ The spike on this branch covers Rust and Swift. It shows these results:
 - `Request` and `Requests` registered by `register_app`, with no change to the
   generated output of the existing typegen tests.
 - Swift output that compiles, with a shell type that implements both
-  `EffectHandler` protocols.
+  `EffectHandler` protocols. The shell code is in a module of its own that
+  imports the host module and `Account`, and it qualifies the names that both
+  modules declare.
+- The doc comment of a nested variant on the matching member of the host's
+  `EffectHandler`.
+- The errors for two effects in one namespace (a child or a grandchild in the
+  namespace of the host), and for a nested effect in Kotlin, TypeScript and
+  C#.
 - `Effect::Account` and `Effect::from` give the same `Account(Render)`, and a
   render of the child crosses the bridge as `Account(Render)`.
 - The shell render lift in the Swift `Core`. A source check shows that
@@ -504,12 +550,10 @@ The spike on this branch covers Rust and Swift. It shows these results:
 - An enum with no nested variant expands as it does before the spike, except
   that the macro no longer registers `Request` and `Requests`.
 
-The spike does not cover Kotlin, TypeScript or C#. Kotlin and C# generate
-without an error for a nested effect, but the spike does not compile their
-output. The TypeScript output does not type-check, because only the module of
-the first effect declares `OperationKind` in TypeScript (#713). A TypeScript
-version of the spike was built and then set aside, because it showed no
-change to the design. [Next steps](#next-steps) gives what it found. The
+The spike does not cover Kotlin, TypeScript or C#. Type generation for these
+languages rejects a nested effect with an error. A TypeScript version of the
+spike was built and then set aside, because it showed no change to the
+design. [Next steps](#next-steps) gives what it found. The
 spike does not run the generated Swift `Core`, so it shows the nested render only in the
 source and at compile time. It also does not test a nested variant that is not
 the last variant, the same child nested twice, a renamed variant on a render
@@ -540,8 +584,17 @@ instead, and they see the `Account(...)` variants.
 **Some names can collide.** A type called `Account` inside the module
 `Account` breaks references such as `Account.EffectHandler` in Swift. Two
 effects in one namespace get only one handler API, because the fixed names
-are emitted once in each namespace. The same child nested twice in one host
-gives two `From` implementations for one type, which do not compile.
+are emitted once in each namespace. Thus the spike rejects two effects in
+one namespace with an error, if one of them is nested. The same child nested twice in one
+host gives two `From` implementations for one type, which do not compile.
+
+**The host and the package must use the same versions of `crux_core` and of
+the capability crates.** The macro expansion of the host refers to the
+`EffectFFI` trait of the host's `crux_core`. With two versions of
+`crux_core`, the package's effect does not implement that trait. With two
+versions of `crux_http`, the registry gets two Rust types that generate as
+`HttpRequest` in the `crux_http` namespace. The registry rejects them with
+the error `two types generate as "HttpRequest" in namespace "crux_http"`.
 
 **Every nested effect needs a namespace.** A package must choose a namespace,
 and it must not collide with the host's namespaces or with the platform's
@@ -549,8 +602,10 @@ modules.
 
 ## Migration
 
-Apps that do not nest an effect do not change, except that their dispatcher
-gets the entry point `dispatch(_ effect: Effect, id: UInt32)`. The
+Apps that do not nest an effect do not change, except that, under this
+proposal, their dispatcher gets the entry point
+`dispatch(_ effect: Effect, id: UInt32)`. The spike does not add this entry
+point to a root effect. The
 `OperationKind` change
 affects only apps with effects in several namespaces, and their code does not
 compile today (#713). The `Request` registration moves from the macro to

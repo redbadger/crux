@@ -435,7 +435,10 @@ impl Variant<'_> {
 
     /// Whether the operation leaves the kind to the call site, so the shell
     /// gets the raw request id and resolves it by hand.
+    ///
+    /// SPIKE: nested effects. A nested variant has no kind either, but it is
+    /// not a legacy operation: it holds a child effect.
     pub const fn is_legacy(&self) -> bool {
-        self.kind.is_none()
+        self.kind.is_none() && self.nested.is_none()
     }
 }

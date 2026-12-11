@@ -98,14 +98,19 @@ fn emit_handler(
             let operation = render_type(variant.operation, config);
             if let Some(child) = variant.nested {
                 // SPIKE: nested effects. The handler of the child, from the
-                // child's module.
+                // child's module. It carries the doc comment of the variant, if
+                // the variant has one.
                 let handler = beside_effect::<Swift>(config, child, "EffectHandler", render_type);
-                write_doc(
-                    w,
-                    &[&format!(
-                        "The handler for the effects of the nested `{operation}`."
-                    )],
-                )?;
+                if variant.doc.is_empty() {
+                    write_doc(
+                        w,
+                        &[&format!(
+                            "The handler for the effects of the nested `{operation}`."
+                        )],
+                    )?;
+                } else {
+                    write_doc(w, variant.doc)?;
+                }
                 writeln!(w, "var {method}: any {handler} {{ get }}")?;
                 continue;
             }

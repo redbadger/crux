@@ -2358,8 +2358,8 @@ func run() {
 /// packaged `Account` app in a variant marked `#[effect(nested)]`. The host and
 /// the child both carry `Http` and `Render`.
 ///
-/// Only Swift is compiled. The other languages do not support a nested effect
-/// yet, but their generation must not fail.
+/// Only Swift supports a nested effect. The other languages reject it with an
+/// error.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_effect {
     // `#[derive(Facet)]` generates `unsafe` methods.
@@ -2375,6 +2375,30 @@ mod facet_nested_effect {
     use facet::Facet;
 
     use super::toolchain::swift_build;
+
+    /// Adds a `Shell` target to the generated Swift package at `package`, with
+    /// `source` as its only file. The target depends on the host module
+    /// (`App`) and on the `Account` module, as a real shell does. Names that
+    /// both modules declare (for example `EffectHandler`) are then ambiguous
+    /// in `source`, unless it qualifies them.
+    fn add_shell_target(package: &std::path::Path, source: &str) {
+        let path = package.join("Package.swift");
+        let manifest = std::fs::read_to_string(&path).expect("should write a package manifest");
+        let target = r#"        .target(
+            name: "Shell",
+            dependencies: ["App", "Account", "CruxCore", "CruxHttp"]
+        ),
+"#;
+        let with_shell =
+            manifest.replacen("    targets: [\n", &format!("    targets: [\n{target}"), 1);
+        assert_ne!(with_shell, manifest, "expected a targets list:\n{manifest}");
+        std::fs::write(&path, with_shell).expect("should write the package manifest");
+
+        let sources = package.join("Sources/Shell");
+        std::fs::create_dir_all(&sources).expect("should create the shell target");
+        std::fs::write(sources.join("ShellUsage.swift"), source)
+            .expect("should write the shell usage");
+    }
 
     /// Reads the Swift module of the host.
     fn swift_source() -> String {
@@ -2465,6 +2489,7 @@ mod facet_nested_effect {
     pub enum Effect {
         Render(RenderOperation),
         Http(HttpRequest),
+        /// Sign the user in, and manage the account.
         #[effect(nested)]
         Account(account::Effect),
     }
@@ -2585,12 +2610,68 @@ mod facet_nested_effect {
             .expect("swift type generation should succeed");
 
         let package = dir.path().join("App");
-        // A shell's handlers, to check that a Swift type can conform to both
-        // protocols called `EffectHandler`, and that the host dispatcher takes
-        // a request of the child. `Core.process` takes a nested render.
-        std::fs::write(package.join("Sources/App/ShellUsage.swift"), SHELL_USAGE)
-            .expect("should write the shell usage");
+        // A shell's handlers, in a module of their own that imports both the
+        // host module and `Account`. This checks that a Swift type can
+        // conform to both protocols called `EffectHandler`, and that the host
+        // dispatcher takes a request of the child. `Core.process` takes a
+        // nested render.
+        add_shell_target(&package, SHELL_USAGE);
         swift_build(&package);
+    }
+
+    /// The nested variant's doc comment goes on the `account` member of the
+    /// host's `EffectHandler`.
+    #[test]
+    fn the_handler_member_carries_the_variant_doc() {
+        let source = swift_source();
+        assert!(
+            source.contains(
+                "    /// Sign the user in, and manage the account.\n    var account: any Account.EffectHandler { get }"
+            ),
+            "expected the variant's doc on the handler member:\n{source}"
+        );
+    }
+
+    /// The child's namespace does not claim `Core`, `CoreBridge` or
+    /// `FfiBridge`, because only the namespace of the root effect gets them.
+    #[test]
+    fn core_names_are_free_in_the_child_namespace() {
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        struct Core;
+
+        TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the host app")
+            .register_type::<Core>()
+            .expect("should register the type")
+            .build()
+            .expect("`Core` should be free in the child namespace");
+    }
+
+    /// The child's namespace still claims the handler API, because Swift
+    /// emits one for each effect.
+    #[test]
+    fn handler_names_are_reserved_in_the_child_namespace() {
+        #[derive(Facet)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        struct EffectHandler;
+
+        let Err(error) = TypeRegistry::new()
+            .register_app::<App>()
+            .expect("should register the host app")
+            .register_type::<EffectHandler>()
+            .expect("should register the type")
+            .build()
+        else {
+            panic!("expected `EffectHandler` to be reserved in the child namespace");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("`EffectHandler` is generated for the shell API"),
+            "unexpected error: {error}"
+        );
     }
 
     /// The child app registered as the root app, as a shell that runs it
@@ -2644,46 +2725,51 @@ mod facet_nested_effect {
     fn the_standalone_swift_compiles() {
         let dir = tempfile::tempdir().expect("should create a temp dir");
         let package = standalone_swift(dir.path());
-        std::fs::write(
-            package.join("Sources/App/ShellUsage.swift"),
-            STANDALONE_SHELL_USAGE,
-        )
-        .expect("should write the shell usage");
+        add_shell_target(&package, STANDALONE_SHELL_USAGE);
         swift_build(&package);
     }
 
-    /// Kotlin, TypeScript and C# do not support a nested effect yet, but the
-    /// plugins do not panic. Kotlin and C# generate without an error, and
-    /// their output is not compiled. TypeScript generates, but `tsc` rejects
-    /// the child's module, because only the module of the first effect
-    /// declares `OperationKind` in TypeScript (#713). `tsc` writes that
-    /// error to its own output, not to the returned error.
+    /// Kotlin, TypeScript and C# do not support a nested effect yet. Their
+    /// plugins would treat the nested variant as an operation and generate a
+    /// wrong API, so the generator rejects it with an error.
     #[test]
-    fn other_languages_generate_without_a_panic() {
+    fn other_languages_reject_a_nested_effect() {
         let generator = generator();
 
-        let dir = tempfile::tempdir().expect("should create a temp dir");
-        let config = Config::builder("app", dir.path()).build();
-        generator
-            .kotlin(&config)
-            .expect("kotlin type generation should succeed");
-        generator
-            .csharp(&config)
-            .expect("c# type generation should succeed");
-
-        let dir = tempfile::tempdir().expect("should create a temp dir");
-        let error = generator
-            .typescript(&Config::builder("app", dir.path()).build())
-            .expect_err("tsc should reject the child's module");
-        assert!(
-            error.to_string().contains("tsc --build"),
-            "unexpected error: {error}"
-        );
+        for (language, result) in [
+            (
+                "Kotlin",
+                generator
+                    .kotlin(&Config::builder("app", tempfile::tempdir().unwrap().path()).build()),
+            ),
+            (
+                "C#",
+                generator
+                    .csharp(&Config::builder("app", tempfile::tempdir().unwrap().path()).build()),
+            ),
+            (
+                "TypeScript",
+                generator.typescript(
+                    &Config::builder("app", tempfile::tempdir().unwrap().path()).build(),
+                ),
+            ),
+        ] {
+            let Err(error) = result else {
+                panic!("expected {language} to reject the nested effect");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "type generation failed: nested effects are not supported in {language} yet: variant `Account` of effect `Effect` is marked `#[effect(nested)]`"
+                ),
+            );
+        }
     }
 
     /// A shell that runs the child app standalone, with the handler that a
     /// host shell also uses.
     const STANDALONE_SHELL_USAGE: &str = r#"import Account
+import App
 import CruxCore
 import CruxHttp
 
@@ -2699,7 +2785,7 @@ struct AccountHandler: Account.EffectHandler {
 }
 
 /// A bridge for the function below, which is only compiled, not run.
-struct NeverBridge: CoreBridge {
+struct NeverBridge: App.CoreBridge {
     func update(_ event: [UInt8]) -> [UInt8] { [] }
     func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] { [] }
     func view() -> [UInt8] { [] }
@@ -2708,13 +2794,17 @@ struct NeverBridge: CoreBridge {
 @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
 @MainActor
 func runTheChildStandalone() {
-    let core = Core(bridge: NeverBridge(), handler: AccountHandler())
+    let core = App.Core(bridge: NeverBridge(), handler: AccountHandler())
     core.update(Account.Event.signIn)
-    core.process([Request(id: 0, effect: .getToken(Account.GetToken()))])
+    core.process([App.Request(id: 0, effect: .getToken(Account.GetToken()))])
 }
 "#;
 
+    /// A host shell. It imports both modules, so it qualifies the names that
+    /// both declare: `EffectHandler`, `EffectDispatcher`, `EffectSink`,
+    /// `OperationKind` and `Effect`.
     const SHELL_USAGE: &str = r#"import Account
+import App
 import CruxCore
 import CruxHttp
 
@@ -2730,7 +2820,7 @@ struct AccountHandler: Account.EffectHandler {
 }
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
-struct HostHandler: EffectHandler {
+struct HostHandler: App.EffectHandler {
     let account: any Account.EffectHandler = AccountHandler()
 
     func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult {
@@ -2740,14 +2830,14 @@ struct HostHandler: EffectHandler {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 func dispatchAChildRequest() {
-    let dispatcher = EffectDispatcher(handler: HostHandler()) { _, _ in }
-    dispatcher.dispatch(Request(id: 1, effect: .account(.getToken(Account.GetToken()))))
-    let kind: OperationKind? = Effect.account(.getToken(Account.GetToken())).operationKind
+    let dispatcher = App.EffectDispatcher(handler: HostHandler()) { _, _ in }
+    dispatcher.dispatch(App.Request(id: 1, effect: .account(.getToken(Account.GetToken()))))
+    let kind: App.OperationKind? = App.Effect.account(.getToken(Account.GetToken())).operationKind
     _ = kind
 }
 
 /// A bridge for the function below, which is only compiled, not run.
-struct NeverBridge: CoreBridge {
+struct NeverBridge: App.CoreBridge {
     func update(_ event: [UInt8]) -> [UInt8] { [] }
     func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] { [] }
     func view() -> [UInt8] { [] }
@@ -2756,8 +2846,8 @@ struct NeverBridge: CoreBridge {
 @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
 @MainActor
 func processANestedRender() {
-    let core = Core(bridge: NeverBridge(), handler: HostHandler())
-    core.process([Request(id: 0, effect: .account(.render(CruxCore.RenderOperation())))])
+    let core = App.Core(bridge: NeverBridge(), handler: HostHandler())
+    core.process([App.Request(id: 0, effect: .account(.render(CruxCore.RenderOperation())))])
 }
 "#;
 }
@@ -2848,6 +2938,203 @@ mod facet_nested_render_only_in_the_child {
             "expected Core to handle the nested render:\n{source}"
         );
         swift_build(&package);
+    }
+
+    /// The `boltffi` check matches what each language's `Core` plugin emits.
+    /// Swift emits a `Core` for a render that only a nested effect has, so
+    /// `boltffi` is accepted. The Kotlin `Core` handles only the render of the
+    /// root effect, so it emits no `Core` for this host, and `boltffi` is an
+    /// error.
+    #[test]
+    fn the_boltffi_check_matches_each_language() {
+        use crux_core::type_generation::facet::BoltFfi;
+
+        let generator = || {
+            TypeRegistry::new()
+                .register_app::<App>()
+                .expect("should register the host app")
+                .build()
+                .expect("should build the registry")
+        };
+
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        generator()
+            .boltffi(BoltFfi::new().swift("Shared"))
+            .swift(&Config::builder("App", dir.path()).build())
+            .expect("swift type generation should succeed");
+
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        let error = generator()
+            .boltffi(BoltFfi::new().kotlin())
+            .kotlin(&Config::builder("com.example.app", dir.path()).build())
+            .expect_err("kotlin emits no `Core` for a nested render");
+        assert!(
+            error.to_string().ends_with(
+                "but the effect of the app has no render variant, so no `Core` is generated"
+            ),
+            "unexpected error: {error}"
+        );
+    }
+}
+
+/// SPIKE: nested effects. A child effect in the namespace of its host, with a
+/// different name (`AccountEffect` beside `Effect` in ROOT). The plugins emit
+/// the handler API once in each namespace, so the child would get none.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_in_the_host_namespace {
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    use crux_core::{
+        Command, macros::effect, render::RenderOperation, type_generation::facet::TypeRegistry,
+    };
+    use facet::Facet;
+
+    mod child {
+        use crux_core::macros::effect;
+        use crux_http::protocol::HttpRequest;
+
+        #[effect(facet_typegen)]
+        pub enum AccountEffect {
+            Http(HttpRequest),
+        }
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        Start,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel;
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[effect(nested)]
+        Account(child::AccountEffect),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel
+        }
+    }
+
+    #[test]
+    fn is_rejected() {
+        let mut registry = TypeRegistry::new();
+        let Err(error) = registry.register_app::<App>() else {
+            panic!("expected the registry to reject a nested effect in the host's namespace");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("A nested effect needs its own namespace"),
+            "unexpected error: {error}"
+        );
+    }
+}
+
+/// SPIKE: nested effects. A grandchild in the namespace of the host: the host
+/// in ROOT holds `Account`, which holds `ProfileEffect` in ROOT. Each child is
+/// in a namespace other than its direct host's, but two effects share ROOT.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_grandchild_in_the_host_namespace {
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    use crux_core::{
+        Command, macros::effect, render::RenderOperation, type_generation::facet::TypeRegistry,
+    };
+    use facet::Facet;
+
+    mod profile {
+        use crux_core::macros::effect;
+        use crux_http::protocol::HttpRequest;
+
+        /// In ROOT, which the attribute must say: with no namespace, the
+        /// type would take the namespace of `Account`, which holds it.
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace)]
+        pub enum ProfileEffect {
+            Http(HttpRequest),
+        }
+    }
+
+    mod account {
+        use crux_core::macros::effect;
+
+        use super::profile;
+
+        #[effect(facet_typegen)]
+        #[facet(facet_generate_attrs::namespace = "Account")]
+        pub enum Effect {
+            #[effect(nested)]
+            Profile(profile::ProfileEffect),
+        }
+    }
+
+    #[derive(Facet)]
+    #[repr(C)]
+    pub enum Event {
+        Start,
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel;
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[effect(nested)]
+        Account(account::Effect),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel
+        }
+    }
+
+    #[test]
+    fn is_rejected() {
+        let Err(error) = TypeRegistry::new()
+            .register_app::<App>()
+            .expect("each child is in a namespace other than its host's")
+            .build()
+        else {
+            panic!("expected the registry to reject two effects in ROOT");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("A nested effect needs its own namespace"),
+            "unexpected error: {error}"
+        );
     }
 }
 

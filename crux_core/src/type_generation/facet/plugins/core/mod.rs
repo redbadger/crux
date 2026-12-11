@@ -21,7 +21,7 @@
 //! `Core` treats it as a render too, and the Swift `Core` is also emitted when
 //! only a nested effect has a render variant. Kotlin, TypeScript and C# do not
 //! do this yet: their `Core` handles only the render variant of the first
-//! effect, and a nested render goes to the dispatcher.
+//! effect. `CodeGenerator` rejects a nested effect in these languages.
 //!
 //! When the shell tells type generation where `BoltFFI` put its bindings (see
 //! [`BoltFfi`]), the adapter between the two is generated as well: an
@@ -117,6 +117,7 @@ impl CorePlugin {
     /// effect, at any depth, also counts. Only Swift passes `true`. The other
     /// languages do not handle a nested render in `Core` yet, so for them a
     /// host with no render variant of its own gets no `Core`.
+    /// `CodeGenerator::check_boltffi` uses the same rule for each language.
     ///
     /// This is the question for the hooks that are called once for each
     /// module, and get no container to match against.

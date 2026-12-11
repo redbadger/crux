@@ -1120,11 +1120,11 @@ fn nested_with_facet_typegen() {
         Account(<account::Effect as ::crux_core::EffectFFI>::Ffi),
     }
     impl crux_core::Effect for Effect {}
-    const _: () = assert!(
+    const _: () = ::core::assert!(
         < Effect as ::crux_core::EffectFFI > ::VARIANT_COUNT <= 256u16,
         "an effect enum can have at most 256 variants, counting the variants of its nested effects, because the bridge packs the variant index into 8 bits of the request id"
     );
-    impl crux_core::EffectFFI for Effect {
+    impl ::crux_core::EffectFFI for Effect {
         type Ffi = EffectFfi;
         const VARIANT_COUNT: u16 = 0u16 + 1u16
             + <account::Effect as ::crux_core::EffectFFI>::VARIANT_COUNT;
@@ -1133,14 +1133,17 @@ fn nested_with_facet_typegen() {
             (match self {
                 Effect::Render(_) => 0u16,
                 Effect::Account(effect) => {
-                    (0u16 + 1u16) + u16::from(::crux_core::EffectFFI::variant_index(effect))
+                    (0u16 + 1u16)
+                        + <u16 as ::core::convert::From<
+                            u8,
+                        >>::from(::crux_core::EffectFFI::variant_index(effect))
                 }
             }) as u8
         }
-        fn variant_name(index: u8) -> Option<&'static str> {
-            let index = u16::from(index);
+        fn variant_name(index: u8) -> ::core::option::Option<&'static str> {
+            let index = <u16 as ::core::convert::From<u8>>::from(index);
             if index == (0u16) {
-                return Some("Render");
+                return ::core::option::Option::Some("Render");
             }
             if ((0u16
                 + 1u16)..(0u16 + 1u16)
@@ -1148,10 +1151,10 @@ fn nested_with_facet_typegen() {
                 .contains(&index)
             {
                 return <account::Effect as ::crux_core::EffectFFI>::variant_name(
-                    u8::try_from(index - (0u16 + 1u16)).ok()?,
+                    ::core::convert::TryFrom::try_from(index - (0u16 + 1u16)).ok()?,
                 );
             }
-            None
+            ::core::option::Option::None
         }
         fn serialize<T: ::crux_core::bridge::FfiFormat>(
             self,
@@ -1176,7 +1179,7 @@ fn nested_with_facet_typegen() {
             if let Effect::Render(value) = value { Ok(value) } else { Err(value) }
         }
     }
-    impl From<account::Effect> for Effect {
+    impl ::core::convert::From<account::Effect> for Effect {
         fn from(effect: account::Effect) -> Self {
             Self::Account(effect)
         }
