@@ -4,7 +4,7 @@ mod lib '../lib.just'
 
 default: dev
 
-examples := "counter counter-tutorial counter-http counter-middleware counter-routing notes weather"
+examples := "counter counter-tutorial counter-http counter-account counter-middleware counter-routing notes weather"
 
 # checks required tools across all examples
 [unix]

@@ -1,0 +1,56 @@
+# Counter (account) example
+
+This example shows a host app that nests a packaged app. The host is a
+counter, and the package signs a user in and out. The counter keeps one count
+for each user.
+
+The example belongs to the spike for the
+[nested effects RFC](../../docs/src/rfcs/nested-effects.md). It uses the
+`#[effect(nested)]` attribute and the type generation of the spike, which are
+not in a release of Crux.
+
+## Architecture
+
+The example has two crates:
+
+- `account` is the package. It is a full `App` with its own `Event`, `Model`,
+  `ViewModel` and `Effect`. It stores the name of the signed-in user in the
+  key-value store. Type generation puts its types in the `Account` namespace.
+- `app` is the host. Its `Effect` has an `Account(account::Effect)` variant
+  with the `#[effect(nested)]` attribute. The host gives each `Account` event
+  to the package. The host then reads the model of the package to learn when
+  a user signs in or out, and loads the count of that user.
+
+The host and the package both use the key-value store. The host stores the
+count under `count/<user>`, and the package stores the user under
+`account/user`. The shell keeps the two stores apart:
+
+- The Swift shell has two handlers. `CounterHandler` implements
+  `App.EffectHandler`, and `AccountHandler` implements
+  `Account.EffectHandler`. Each handler uses `UserDefaults` with its own key
+  prefix.
+- The Leptos shell matches the `Effect::Account(..)` variants in its effect
+  loop. It uses `localStorage` with a different key prefix for each store.
+
+The package renders its own view model. The view model of the host holds that
+view model, so each shell treats a render of the package as a render of the
+whole view. The generated Swift `Core` does this for you. The Leptos shell
+matches `Effect::Account(account::Effect::Render(_))` itself.
+
+## Shells
+
+- SwiftUI (iOS and macOS): `apple/`
+- Leptos: `web-leptos/`
+
+The example has no Android shell and no Next.js shell. The spike supports
+nested effects only in Swift shells and Rust shells.
+
+## Running
+
+1. Go to the directory of a shell, `apple` or `web-leptos`.
+2. Run `just doctor` to make sure that you have the necessary tools.
+3. Run `just dev` to generate the code and build the shell.
+4. Run `just run`. This recipe builds the shell and opens it in the iOS
+   Simulator or in a browser. To use Xcode, run `just open`.
+
+To run the tests of the two crates, run `just app/test` in this directory.
