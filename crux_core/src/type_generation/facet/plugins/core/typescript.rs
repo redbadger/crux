@@ -6,7 +6,7 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         bincode::typescript::write_serialize_value,
-        indent::IndentWrite,
+        indent::{self, IndentWrite},
         typescript::{render_type, write_doc},
     },
     reflection::format::{Format, QualifiedTypeName},
@@ -46,29 +46,19 @@ fn emit_ffi_bridge(w: &mut dyn IndentWrite, class: &str) -> io::Result<()> {
             "waits for that.",
         ],
     )?;
-    writeln!(w, "export class FfiBridge implements CoreBridge {{")?;
-    w.indent();
-    writeln!(w, "private readonly ffi = boltffi.{class}.new();")?;
-    writeln!(w)?;
-    writeln!(w, "update(event: Uint8Array): Uint8Array {{")?;
-    w.indent();
-    writeln!(w, "return this.ffi.update(event);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    writeln!(w, "resolve(id: uint32, output: Uint8Array): Uint8Array {{")?;
-    w.indent();
-    writeln!(w, "return this.ffi.resolve(id, output);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    writeln!(w, "view(): Uint8Array {{")?;
-    w.indent();
-    writeln!(w, "return this.ffi.view();")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")
+    write!(w, "export class FfiBridge implements CoreBridge ")?;
+    indent::block(w, |w| {
+        writeln!(w, "private readonly ffi = boltffi.{class}.new();")?;
+        writeln!(w)?;
+        write!(w, "update(event: Uint8Array): Uint8Array ")?;
+        indent::block(w, |w| writeln!(w, "return this.ffi.update(event);"))?;
+        writeln!(w)?;
+        write!(w, "resolve(id: uint32, output: Uint8Array): Uint8Array ")?;
+        indent::block(w, |w| writeln!(w, "return this.ffi.resolve(id, output);"))?;
+        writeln!(w)?;
+        write!(w, "view(): Uint8Array ")?;
+        indent::block(w, |w| writeln!(w, "return this.ffi.view();"))
+    })
 }
 
 fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
@@ -80,15 +70,12 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
             "Rust crate exports, or with a fake for tests.",
         ],
     )?;
-    writeln!(w, "export interface CoreBridge {{")?;
-    w.indent();
-    writeln!(w, "update(event: Uint8Array): Uint8Array;")?;
-    writeln!(w, "resolve(id: uint32, output: Uint8Array): Uint8Array;")?;
-    writeln!(w, "view(): Uint8Array;")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "export interface CoreBridge ")?;
+    indent::block(w, |w| {
+        writeln!(w, "update(event: Uint8Array): Uint8Array;")?;
+        writeln!(w, "resolve(id: uint32, output: Uint8Array): Uint8Array;")?;
+        writeln!(w, "view(): Uint8Array;")
+    })
 }
 
 fn emit_core(
@@ -117,44 +104,40 @@ fn emit_core(
             ),
         ],
     )?;
-    writeln!(w, "export class Core {{")?;
-    w.indent();
-    write_doc(
-        w,
-        &[&format!("The view model as of the last `{}`.", render.name)],
-    )?;
-    writeln!(w, "public view: {view_model};")?;
-    writeln!(w, "private readonly dispatcher: EffectDispatcher;")?;
-    writeln!(w)?;
-    writeln!(w, "constructor(")?;
-    w.indent();
-    writeln!(w, "private readonly bridge: CoreBridge,")?;
-    writeln!(w, "handler: EffectHandler,")?;
-    writeln!(w, "private readonly onView: (view: {view_model}) => void,")?;
-    w.unindent();
-    writeln!(w, ") {{")?;
-    w.indent();
-    writeln!(w, "this.view = this.readView();")?;
-    writeln!(
-        w,
-        "this.dispatcher = new EffectDispatcher(handler, (id, bytes) => {{"
-    )?;
-    w.indent();
-    writeln!(w, "this.processBytes(this.bridge.resolve(id, bytes));")?;
-    w.unindent();
-    writeln!(w, "}});")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "export class Core ")?;
+    indent::block(w, |w| {
+        write_doc(
+            w,
+            &[&format!("The view model as of the last `{}`.", render.name)],
+        )?;
+        writeln!(w, "public view: {view_model};")?;
+        writeln!(w, "private readonly dispatcher: EffectDispatcher;")?;
+        writeln!(w)?;
+        writeln!(w, "constructor(")?;
+        indent::indent(w, |w| {
+            writeln!(w, "private readonly bridge: CoreBridge,")?;
+            writeln!(w, "handler: EffectHandler,")?;
+            writeln!(w, "private readonly onView: (view: {view_model}) => void,")
+        })?;
+        write!(w, ") ")?;
+        indent::block(w, |w| {
+            writeln!(w, "this.view = this.readView();")?;
+            write!(
+                w,
+                "this.dispatcher = new EffectDispatcher(handler, (id, bytes) => "
+            )?;
+            indent::expr_block(w, |w| {
+                writeln!(w, "this.processBytes(this.bridge.resolve(id, bytes));")
+            })?;
+            writeln!(w, ");")
+        })?;
 
-    if let Some(ffi) = ffi {
-        emit_create(w, ffi.class_name(), &view_model)?;
-    }
+        if let Some(ffi) = ffi {
+            emit_create(w, ffi.class_name(), &view_model)?;
+        }
 
-    emit_methods(w, app, config, &event, &view_model, render.name)?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+        emit_methods(w, app, config, &event, &view_model, render.name)
+    })
 }
 
 /// The one-argument constructor, as a static factory: the wasm module has to
@@ -170,21 +153,20 @@ fn emit_create(w: &mut dyn IndentWrite, class: &str, view_model: &str) -> io::Re
         ],
     )?;
     writeln!(w, "public static async create(")?;
-    w.indent();
-    writeln!(w, "handler: EffectHandler,")?;
-    writeln!(w, "onView: (view: {view_model}) => void,")?;
-    w.unindent();
-    writeln!(w, "): Promise<Core> {{")?;
-    w.indent();
-    // `initialized` is not in the package's type declarations, so it has to be
-    // reached for explicitly.
-    writeln!(
-        w,
-        "await (boltffi as unknown as {{ initialized: Promise<void> }}).initialized;"
-    )?;
-    writeln!(w, "return new Core(new FfiBridge(), handler, onView);")?;
-    w.unindent();
-    writeln!(w, "}}")
+    indent::indent(w, |w| {
+        writeln!(w, "handler: EffectHandler,")?;
+        writeln!(w, "onView: (view: {view_model}) => void,")
+    })?;
+    write!(w, "): Promise<Core> ")?;
+    indent::block(w, |w| {
+        // `initialized` is not in the package's type declarations, so it has to be
+        // reached for explicitly.
+        writeln!(
+            w,
+            "await (boltffi as unknown as {{ initialized: Promise<void> }}).initialized;"
+        )?;
+        writeln!(w, "return new Core(new FfiBridge(), handler, onView);")
+    })
 }
 
 fn emit_methods(
@@ -200,57 +182,49 @@ fn emit_methods(
         w,
         &["Send an event to the core and run the loop it starts."],
     )?;
-    writeln!(w, "public update(event: {event}): void {{")?;
-    w.indent();
-    writeln!(w, "const serializer = new BincodeSerializer();")?;
-    write_serialize_value(w, "event", &Format::TypeName(app.event.clone()), config)?;
-    writeln!(
-        w,
-        "this.processBytes(this.bridge.update(serializer.getBytes()));"
-    )?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "public update(event: {event}): void ")?;
+    indent::block(w, |w| {
+        writeln!(w, "const serializer = new BincodeSerializer();")?;
+        write_serialize_value(w, "event", &Format::TypeName(app.event.clone()), config)?;
+        writeln!(
+            w,
+            "this.processBytes(this.bridge.update(serializer.getBytes()));"
+        )
+    })?;
     writeln!(w)?;
     write_doc(
         w,
         &["Serialized requests, as returned by the bridge or pushed by middleware."],
     )?;
-    writeln!(w, "public processBytes(bytes: Uint8Array): void {{")?;
-    w.indent();
-    writeln!(w, "if (bytes.length === 0) {{ return; }}")?;
-    writeln!(w, "const deserializer = new BincodeDeserializer(bytes);")?;
-    writeln!(w, "this.process(Requests.deserialize(deserializer).value);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "public processBytes(bytes: Uint8Array): void ")?;
+    indent::block(w, |w| {
+        writeln!(w, "if (bytes.length === 0) {{ return; }}")?;
+        writeln!(w, "const deserializer = new BincodeDeserializer(bytes);")?;
+        writeln!(w, "this.process(Requests.deserialize(deserializer).value);")
+    })?;
     writeln!(w)?;
-    writeln!(w, "public process(requests: Request[]): void {{")?;
-    w.indent();
-    writeln!(w, "for (const request of requests) {{")?;
-    w.indent();
-    writeln!(w, r#"if (request.effect.kind === "{render}") {{"#)?;
-    w.indent();
-    writeln!(w, "this.view = this.readView();")?;
-    writeln!(w, "this.onView(this.view);")?;
-    writeln!(w, "continue;")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w, "this.dispatcher.dispatch(request);")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    write!(w, "public process(requests: Request[]): void ")?;
+    indent::block(w, |w| {
+        write!(w, "for (const request of requests) ")?;
+        indent::block(w, |w| {
+            write!(w, r#"if (request.effect.kind === "{render}") "#)?;
+            indent::block(w, |w| {
+                writeln!(w, "this.view = this.readView();")?;
+                writeln!(w, "this.onView(this.view);")?;
+                writeln!(w, "continue;")
+            })?;
+            writeln!(w, "this.dispatcher.dispatch(request);")
+        })
+    })?;
     writeln!(w)?;
-    writeln!(w, "private readView(): {view_model} {{")?;
-    w.indent();
-    writeln!(
-        w,
-        "const deserializer = new BincodeDeserializer(this.bridge.view());"
-    )?;
-    writeln!(w, "return {};", deserialize_expr(&app.view_model, config))?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "private readView(): {view_model} ")?;
+    indent::block(w, |w| {
+        writeln!(
+            w,
+            "const deserializer = new BincodeDeserializer(this.bridge.view());"
+        )?;
+        writeln!(w, "return {};", deserialize_expr(&app.view_model, config))
+    })
 }
 
 /// How the bincode emitter spells "read one of these from `deserializer`": an
