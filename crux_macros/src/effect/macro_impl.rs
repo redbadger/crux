@@ -378,11 +378,9 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                         })?;
                         generator
                             .register_type::<#ffi_enum_ident>()
-                            .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?
-                            .register_type::<::crux_core::bridge::Request<#ffi_enum_ident>>()
-                            .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?
-                            .register_type::<::crux_core::bridge::Requests<#ffi_enum_ident>>()
                             .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?;
+                        // `TypeRegistry::register_app` registers `Request` and `Requests`,
+                        // because a registry can hold them for only one effect.
 
                         generator
                             .register_effect::<#ffi_enum_ident>()?
