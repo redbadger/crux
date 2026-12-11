@@ -1026,6 +1026,7 @@ fn output_types_are_every_type_inside_each_output() {
         output: Some(output),
         render: false,
         doc: Vec::new(),
+        nested: None,
     };
     let effect = EffectMeta {
         effect: QualifiedTypeName::root("Effect".to_string()),

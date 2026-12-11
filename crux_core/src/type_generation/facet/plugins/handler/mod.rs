@@ -80,13 +80,22 @@ impl EffectHandlerPlugin {
     ///
     /// In the module of `Request`, this is the effect enum, which the
     /// `dispatch(request)` entry point names with its dispatcher.
+    ///
+    /// SPIKE: nested effects. Every effect in the module counts, because the
+    /// Swift plugin emits a handler API for each of them.
     fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
-        let mut names: Vec<QualifiedTypeName> = self
+        let mut names: Vec<QualifiedTypeName> = Vec::new();
+        for effect in self
             .effects
-            .first()
+            .iter()
             .filter(|effect| config.generates(&effect.effect))
-            .map(output_types)
-            .unwrap_or_default();
+        {
+            for name in output_types(effect) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
         if let Some(site) = self.site.as_ref().filter(|site| site.is_module(config))
             && !names.contains(&site.effect)
         {
@@ -130,8 +139,12 @@ impl EmitterPlugin<Swift> for EffectHandlerPlugin {
         self.referenced(config)
     }
 
+    /// SPIKE: nested effects. Swift emits a handler API for every effect, once
+    /// in each namespace, so that a nested effect has its own handler and
+    /// dispatcher in its own module.
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<Swift>(ctx)
+        matched::<Swift>(&self.effects, ctx)
+            .filter(|m| m.first_in_namespace)
             .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))?;
         self.at_request::<Swift>(ctx, |m| swift::emit_dispatch_request(w, m, ctx.config))
     }

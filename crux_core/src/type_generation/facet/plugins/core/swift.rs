@@ -19,9 +19,14 @@ use crate::type_generation::facet::SwiftFfi;
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
+///
+/// SPIKE: nested effects. `nested_renders` holds the paths of Rust variant
+/// identifiers to the render variants of the nested effects, for example
+/// `["Account", "Render"]`. `Core` treats each one as a render.
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
+    nested_renders: &[Vec<&str>],
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -30,7 +35,22 @@ pub(super) fn emit(
     // The convenience initializer is only correct when `FfiBridge` is written
     // beside the module, which is what naming the Swift bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.swift_ffi().is_some());
-    emit_core(w, m, app, config, bridged)
+    emit_core(w, m, nested_renders, app, config, bridged)
+}
+
+/// SPIKE: nested effects. The Swift pattern for a path to a nested render
+/// variant: `["Account", "Render"]` gives `.account(.render)`.
+///
+/// The path holds Rust identifiers, not the registry names of the variants,
+/// so the spike does not support a renamed variant on the path.
+fn nested_render_pattern(path: &[&str]) -> String {
+    path.iter().rev().fold(String::new(), |inner, name| {
+        if inner.is_empty() {
+            format!(".{}", case_name(name))
+        } else {
+            format!(".{}({inner})", case_name(name))
+        }
+    })
 }
 
 /// The SPM package name a `.product(..)` has to name: SPM takes it from the
@@ -115,44 +135,44 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
 fn emit_core(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
+    nested_renders: &[Vec<&str>],
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> io::Result<()> {
-    let render = m
-        .render_variant()
-        .expect("the plugin only matches an effect with a render variant");
-    let render_case = case_name(render.name);
+    let render = m.render_variant();
+    // The patterns that `Core` handles as a render: the render variant of the
+    // root effect, then (SPIKE: nested effects) the nested render variants.
+    let render_patterns = render
+        .map(|render| format!(".{}", case_name(render.name)))
+        .into_iter()
+        .chain(
+            nested_renders
+                .iter()
+                .map(|path| nested_render_pattern(path)),
+        )
+        .collect::<Vec<_>>();
     let event = render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = render_type(&Format::TypeName(app.view_model.clone()), config);
     let handler = beside_effect::<Swift>(config, m.effect, "EffectHandler", render_type);
     let dispatcher = beside_effect::<Swift>(config, m.effect, "EffectDispatcher", render_type);
 
     writeln!(w)?;
-    write_doc(
+    write_core_doc(
         w,
-        &[
-            "The shell's side of the core: it serializes events, dispatches the",
-            "requests that come back, and resolves them through the bridge.",
-            "",
-            &format!(
-                "`{}` is handled here, so an `EffectHandler` need not implement it.",
-                render.name
-            ),
-            "",
-            "`view` is observable, so a SwiftUI view that reads it is invalidated",
-            "whenever the core renders.",
-        ],
+        render.map(|render| render.name),
+        !nested_renders.is_empty(),
     )?;
     writeln!(w, "{AVAILABILITY}")?;
     writeln!(w, "@Observable")?;
     writeln!(w, "@MainActor")?;
     write!(w, "public final class Core ")?;
     indent::block(w, |w| {
-        write_doc(
-            w,
-            &[&format!("The view model as of the last `{}`.", render.name)],
-        )?;
+        let last = render.map_or_else(
+            || "The view model as of the last render.".to_string(),
+            |render| format!("The view model as of the last `{}`.", render.name),
+        );
+        write_doc(w, &[&last])?;
         writeln!(w, "public private(set) var view: {view_model}")?;
         writeln!(w, "@ObservationIgnored private let bridge: any CoreBridge")?;
         // The resolve callback captures `self`, which Swift will not allow until
@@ -203,15 +223,49 @@ fn emit_core(
             })?;
         }
 
-        emit_methods(w, &event, &view_model, &render_case)
+        emit_methods(w, &event, &view_model, &render_patterns)
     })
+}
+
+/// The doc comment of `Core`. `render` is the name of the root render variant,
+/// if the root effect has one.
+fn write_core_doc(
+    w: &mut dyn IndentWrite,
+    render: Option<&str>,
+    nested_renders: bool,
+) -> io::Result<()> {
+    let handled = render.map(|render| {
+        format!("`{render}` is handled here, so an `EffectHandler` need not implement it.")
+    });
+    let mut doc = vec![
+        "The shell's side of the core: it serializes events, dispatches the",
+        "requests that come back, and resolves them through the bridge.",
+        "",
+    ];
+    if let Some(handled) = &handled {
+        doc.push(handled);
+    }
+    // SPIKE: nested effects.
+    if nested_renders {
+        doc.push(if handled.is_some() {
+            "The render of each nested effect is handled here too."
+        } else {
+            "The render of each nested effect is handled here."
+        });
+    }
+    doc.extend([
+        "",
+        "`view` is observable, so a SwiftUI view that reads it is invalidated",
+        "whenever the core renders.",
+    ]);
+    write_doc(w, &doc)
 }
 
 fn emit_methods(
     w: &mut dyn IndentWrite,
     event: &str,
     view_model: &str,
-    render_case: &str,
+    render_patterns: &[String],
 ) -> io::Result<()> {
     writeln!(w)?;
     write_doc(
@@ -243,15 +297,32 @@ fn emit_methods(
     indent::block(w, |w| {
         write!(w, "for request in requests ")?;
         indent::block(w, |w| {
-            write!(w, "if case .{render_case} = request.effect ")?;
-            indent::block(w, |w| {
-                writeln!(
-                    w,
-                    "view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
-                )?;
-                writeln!(w, "continue")
-            })?;
+            if let [pattern] = render_patterns {
+                write!(w, "if case {pattern} = request.effect ")?;
+                indent::block(w, |w| emit_update_view(w, view_model))?;
+            } else {
+                // SPIKE: nested effects. `if case` takes one pattern, so several
+                // render patterns need a `switch`. `continue` goes to the next
+                // request, as it does in the `if case`.
+                write!(w, "switch request.effect ")?;
+                indent::switch(w, |w| {
+                    indent::case(w, render_patterns.join(", "), |w| {
+                        emit_update_view(w, view_model)
+                    })?;
+                    indent::default_case(w, |w| writeln!(w, "break"))
+                })?;
+            }
             writeln!(w, "dispatcher.dispatch(request)")
         })
     })
+}
+
+/// The body of a render arm of `Core.process`: re-read the view and go to the
+/// next request.
+fn emit_update_view(w: &mut dyn IndentWrite, view_model: &str) -> io::Result<()> {
+    writeln!(
+        w,
+        "view = try! {view_model}.bincodeDeserialize(input: bridge.view())"
+    )?;
+    writeln!(w, "continue")
 }

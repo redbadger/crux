@@ -11,7 +11,9 @@ use facet_generate::generation::{
 use super::Matched;
 
 pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    if m.primary {
+    // SPIKE: nested effects. Each namespace with an effect declares its own
+    // `OperationKind` (#713), because the accessor of each effect refers to it.
+    if m.first_in_namespace {
         emit_kind(w)?;
     }
     emit_accessor(w, m)
@@ -51,6 +53,20 @@ fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
             indent::switch(w, |w| {
                 for variant in &m.variants {
                     let case = case_name(variant.name);
+                    if variant.nested.is_some() {
+                        // The child's `OperationKind` is a different type, declared in the
+                        // child's module, so it is converted case by case.
+                        indent::case(w, format_args!(".{case}(let effect)"), |w| {
+                            write!(w, "switch effect.operationKind ")?;
+                            indent::switch(w, |w| {
+                                writeln!(w, "case .notify?: return .notify")?;
+                                writeln!(w, "case .request?: return .request")?;
+                                writeln!(w, "case .stream?: return .stream")?;
+                                writeln!(w, "case nil: return nil")
+                            })
+                        })?;
+                        continue;
+                    }
                     let kind = match variant.kind {
                         Some(crate::OperationKind::Notify) => ".notify",
                         Some(crate::OperationKind::Request) => ".request",

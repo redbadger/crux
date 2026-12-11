@@ -1,0 +1,800 @@
+# RFC: Nesting a Crux app in a host app
+
+```admonish
+This RFC is **proposed**. It builds on the
+[per-operation types RFC](./per-operation-types.md), the
+[generated `Core` RFC](./generated-core.md), the
+[capability contracts RFC](./documented-effect-handlers.md), and the crate
+namespaces for capability types
+([#710](https://github.com/redbadger/crux/issues/710)).
+```
+
+This RFC proposes a way to nest a standalone Crux app inside the core of a
+host app. A team can then write an app once (for example, an account
+manager), test it as an ordinary app, and put it inside each app of a suite.
+The nested app is a "package": a full `App`, with its own events, model,
+view model, `Effect`, operations and tests. The same `App` runs standalone
+with its own `Core`, or inside a host, with no change.
+
+The mechanism is a new marker, `#[effect(nested)]`. With it, a variant of an
+`#[effect]` enum holds the effect enum of the package. The host adds one
+variant to its `Effect`, and type generation gives the shell one handler for
+the host and one for the package.
+
+## Summary
+
+A host marks the variant with `#[effect(nested)]`:
+
+```rust
+#[effect(facet_typegen)]
+pub enum Effect {
+    Render(RenderOperation),
+    Http(HttpRequest),
+    #[effect(nested)]
+    Account(crux_account::Effect),
+}
+```
+
+The macro gives the host a `From<crux_account::Effect>`, an FFI variant that
+holds the child's FFI enum, and request ids that count the child's variants
+after the host's own. Type generation registers the child's types in the
+child's namespace, and generates a handler API for each effect in its own
+module. The host's `EffectHandler` gets an `account` member of the child's
+handler type, and the host's dispatcher passes each child effect to the
+child's dispatcher.
+
+The RFC also gives a direction for two open typegen issues. For
+[#712](https://github.com/redbadger/crux/issues/712), one `TypeRegistry`
+holds one app: `register_app` registers `Request` and `Requests` for the root
+effect only. [#719](https://github.com/redbadger/crux/pull/719) proposes this change on its own. For
+[#713](https://github.com/redbadger/crux/issues/713), each namespace that has
+an effect declares its own `OperationKind`. Nested effects need both changes.
+
+A spike on this branch shows that the Rust side and the Swift side of the
+design work for one host and one child. It also shows two levels of nesting,
+over the bridge and for the render in Swift. It runs the same child `App`
+standalone. The spike builds on [#719](https://github.com/redbadger/crux/pull/719), which keeps one app in a
+registry, and on [#720](https://github.com/redbadger/crux/pull/720), which puts `Core` beside `Request`. With #720,
+a root effect in a namespace works. The spike rejects a nested effect in Kotlin, TypeScript and C#. The sections below
+say what the spike covers and what it does not.
+
+## Why?
+
+### Most apps need modules, not packages
+
+Most apps that grow past one screen split into modules: the nested state
+machines of the weather example, or several features over one model. One
+`App` and one `Effect` already serve these apps well, and the feature types
+can go in namespaces of their own. This RFC does not change modules, and
+modules are not its target.
+
+### A packaged app has no good home today
+
+Some teams want to write a feature once and include it in each app of a
+suite. An account manager is a typical example. It has its own events, model,
+view, operations and tests, and it runs inside the host core. Thus it has all
+the parts of an app, but today it has no concrete `Effect` of its own.
+
+Today the package exports a free `update` function, which must be generic
+over the host's `Effect`, with a bound for
+each operation that it uses:
+
+```rust
+pub trait AccountEffect:
+    From<Request<HttpRequest>> + From<Request<GetToken>> + Send + 'static
+{
+}
+
+pub fn update<Eff: AccountEffect>(event: Event, model: &mut Model) -> Command<Eff, Event> {
+    // ...
+}
+```
+
+This works, but it has costs:
+
+- The host lists each operation of the package as a flat variant of its own
+  `Effect`. When the package adds an operation, every host must add a
+  variant.
+- The host and the package share one variant for each operation type. If the
+  package wants its own `Http` handling (for example, with a different base
+  URL or credentials), the shell cannot tell the two apart.
+- The package has no concrete `Effect` of its own. To test itself or to run
+  standalone, it needs an effect of its own that copies the bound. The shell
+  handler for that effect is not the handler that a host uses. Thus the shell
+  handles the package's operations once for the standalone app and again for
+  each host.
+- Type generation sees one flat effect, so the shell handler of the package
+  is mixed into the handler of each host.
+
+### Two cores side by side are a different design
+
+Issues #712 and #713 came from a test with two apps in one `TypeRegistry`, as
+if a shell ran two `Core` values. That design gives the package its own
+bridge, its own requests and its own generated `Core`. The users who ask for
+packages want the package to run inside the host core, so that the host can
+send it events and read its model. Thus this RFC treats side-by-side cores as
+a non-goal and uses the two issues as input for nested effects. A package
+that runs standalone (see
+[A package that runs standalone](#a-package-that-runs-standalone)) is not a
+side-by-side core, because it is the only app in its shell and in its
+registry.
+
+## Goals
+
+- Let a package be a full `App` that runs standalone with its own `Core`, or
+  inside a host, with no change to the package.
+- Let a host include the `Effect` of a packaged app as one variant, with no
+  list of the package's operations.
+- Let the host and the package each have a variant for the same operation
+  type (for example, both have `Http`), and keep them apart over the bridge
+  and in the shell.
+- Keep the request id format and the bridge as they are.
+- Let the package test itself as an ordinary app, and let the host test the
+  package's effects through the host.
+- Generate a handler API for the package in its own module, so that a shell
+  implements the package's handler once and gives it to each host. The same
+  module serves the package when it runs standalone.
+- Leave the generated code of existing apps unchanged. The dispatcher entry
+  point `dispatch(_ effect: Effect, id: UInt32)` that each app gets is in
+  [#720](https://github.com/redbadger/crux/pull/720) (see
+  [A package that runs standalone](#a-package-that-runs-standalone)).
+
+## Non-goals
+
+- Modules in one app. They already work with one `Effect`.
+- Side-by-side cores: two `Core` values, with two bridges, in one shell.
+- Shipping the shell side of a package's handler with the package. This RFC
+  makes it possible later (see [Next steps](#next-steps)).
+- Sharing one copy of the generated capability types between packages that
+  are built separately. That is a separate point of #710.
+
+## Design
+
+### A packaged app is a full `App`
+
+The proposal is that a package is a full `impl App`. The same `App` type runs
+standalone with its own `Core`, or inside a host. All four associated types
+nest in the host:
+
+- `Event`: the host has a variant `Account(account::Event)`, and lifts the
+  package's commands with `map_event(Event::Account)`.
+- `Model`: the host model has a field of type `account::Model`.
+- `ViewModel`: the host view model has a field of type `account::ViewModel`,
+  which the package's `view` fills.
+- `Effect`: the host has a variant `Account(account::Effect)` with
+  `#[effect(nested)]`, and lifts the package's commands with
+  `map_effect(Effect::Account)`.
+
+The host keeps the package's `App` value as a field, and gives it its events
+and its model:
+
+```rust
+#[derive(Default)]
+pub struct App {
+    account: account::App,
+}
+
+impl crux_core::App for App {
+    // `Event`, `Model`, `ViewModel` and `Effect` hold the package's types.
+
+    fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+        match event {
+            Event::Account(event) => self
+                .account
+                .update(event, &mut model.account)
+                .map_event(Event::Account)
+                .map_effect(Effect::Account),
+        }
+    }
+
+    fn view(&self, model: &Model) -> ViewModel {
+        ViewModel {
+            account: self.account.view(&model.account),
+        }
+    }
+}
+```
+
+The `&self` of `App` gives the package a place for its configuration. A full
+`App` is optional. A package that exports only an `update` function also
+works, with the same lift.
+
+Events need no new machinery. An event goes one way, from the shell to the
+core, as one serialized value. It has no request id, no handler and no
+dispatch. The events that the package's commands send are wrapped in Rust by
+`map_event`, and do not cross the FFI. From the shell, a package event is a
+nested value of the host event, for example `.account(.signIn)` in Swift.
+
+If a standalone shell sends startup events to the package, the host must
+forward them when the package is nested.
+
+### The Rust surface
+
+A host marks a variant that holds a child effect with `#[effect(nested)]`.
+The macro needs the marker, because it reads only the tokens of the enum. A
+path such as `account::Effect` looks the same as a path to an operation type,
+and the type can come from another crate, so the macro cannot find out which
+one it is.
+
+For a nested variant, the macro generates these items:
+
+- The variant holds the child effect, not a `Request<Op>`.
+- `From<account::Effect>` for the host `Effect`. The macro does not generate
+  `From<Request<Op>>` for the child's operations. Thus the host and the child
+  can both have a variant for `HttpRequest`.
+- `is_account()`, `into_account()` and `expect_account()`, which give the
+  child effect.
+
+The host lifts the child's commands with the existing `Command` API, as in
+the example above. `Effect::Account` and `Effect::from` give the same result under this
+proposal. The Rust render lift under
+[Alternatives considered](#lift-the-render-in-rust) makes them different.
+
+An enum with no nested variant expands as it does with [#719](https://github.com/redbadger/crux/pull/719), which
+moves the registration of `Request` and `Requests` from the macro to
+`register_app` (see [Type generation](#type-generation)).
+
+### The FFI enum and the wire format
+
+The FFI variant holds the FFI enum of the child:
+`Account(<account::Effect as EffectFFI>::Ffi)`. The host's `serialize`
+calls the child's `serialize` and wraps the result in the host variant.
+Thus a child request goes over the bridge as a nested enum in the existing
+`Request { id, effect }`, for example
+`EffectFfi::Account(account::EffectFfi::GetToken(GetToken))`. The bridge does
+not change.
+
+### Request ids
+
+The bridge puts the variant index of an effect in the top 8 bits of the
+request id, and uses the index only to name the effect in an error. With
+nested effects, the index is flat. Each variant of the host takes one index,
+and each nested effect takes as many indices as its `VARIANT_COUNT`, in
+declaration order. For the host above, the indices are:
+
+| Index | Variant |
+| --- | --- |
+| 0 | `Render` |
+| 1 | `Http` |
+| 2 | `Account` → `Http` |
+| 3 | `Account` → `GetToken` |
+| 4 | `Account` → `Render` |
+
+`VARIANT_COUNT` is the sum of the host's own variants and the counts of its
+children. The macro cannot know a child's count, so it writes the count as a
+constant expression and adds a constant assertion that the total is 256 or
+less. The same rule works for a child that has children of its own.
+
+A resolve that comes back still finds its request by id, so the bridge needs
+no change to continue the child's command. An error such as `WrongEffect` or
+`NoSuchEffect` gives the flat index and the variant name. `variant_name`
+gives only the name of the innermost variant, so a host `Http` and a child
+`Http` have the same name in an error. The index tells them apart.
+
+### Testing
+
+A package tests itself as an ordinary app, with its own `EffectTestExt` and
+its own `Core`. A host test that lifts the package's command gets the child effect from
+`expect_account()` or `expect_only_account()`, and then uses the child's
+helpers on it:
+
+```rust
+let mut request = cmd.expect_only_account().expect_get_token();
+request.resolve("secret".to_string()).unwrap();
+```
+
+There is no `resolve_account`, because the child effect is not a request.
+
+A host test cannot make a package model in a given state, because the fields
+of the model are private. In the example in [#718](https://github.com/redbadger/crux/pull/718), the host
+tests send events to the package through a helper.
+
+### Render in a nested effect
+
+A packaged app has its own view state, so it uses `render()`. The child's
+`Render` must reach the generated `Core`, which re-reads the host's view.
+
+The proposal is to lift the render in the shell, not in Rust. The child's
+render crosses the FFI as `Account(Render)`. Type generation records which
+nested variants carry a render, at every level of nesting. The generated
+`Core` treats `.account(.render)` the same as the host's `.render`: it
+re-reads the view and does not call the dispatcher. Today the `Core` plugin
+emits a `Core` only for a root effect that has a render variant. With this
+proposal, it also emits one when only a nested effect has a render variant.
+
+This design has these properties:
+
+- It works with any `map_effect`. A host cannot lose a render by the choice of
+  `Effect::Account` or `Effect::from`.
+- It needs no new trait, no type check at run time, and no change to the
+  expansion of existing effect enums.
+- A Rust shell (Leptos, Yew or Dioxus) matches the nested render itself, for
+  example `Effect::Account(account::Effect::Render(_))`.
+
+The owner chose the shell lift over the Rust lift (see
+[Alternatives considered](#lift-the-render-in-rust)). Thus render lifting is
+not an open question.
+
+The spike on this branch builds the shell lift for Swift. The effect metadata
+already records the registry name of the child effect for each nested variant.
+`EffectMeta::render_paths` follows these names through the nested effects at
+any depth, and gives each path to a render variant as a list of variant names
+(for example `["Account", "Render"]`). The Swift `Core` plugin emits a `Core`
+if the root effect or a nested effect has a render variant. In
+`Core.process`, each path becomes a Swift pattern, and a request that matches
+one re-reads the view and does not go to the dispatcher, as the root render
+does today. For a host with a `Render` variant and a nested `Account` effect
+that has one, the generated code is:
+
+```swift
+public func process(_ requests: [Request]) {
+    for request in requests {
+        switch request.effect {
+        case .render, .account(.render):
+            view = try! ViewModel.bincodeDeserialize(input: bridge.view())
+            continue
+        default:
+            break
+        }
+        dispatcher.dispatch(request)
+    }
+}
+```
+
+With only one render pattern, `Core` keeps the `if case .render =
+request.effect` form, so the output of an app with no nested effect does not
+change. A host with no render variant of its own gets
+`if case .account(.render) = request.effect`. A render that reaches the
+dispatcher (for example, if a shell calls `EffectDispatcher` directly) goes to
+the child handler's default `render`, which does nothing.
+
+In the spike, a path holds the Rust identifiers of the variants, not their
+registry names, so a renamed variant on the path is not supported. The Kotlin,
+TypeScript and C# `Core` handle only the render variant of the root effect,
+and the spike rejects a nested effect in these languages (see
+[The shell API](#the-shell-api)). The `boltffi` check of each language follows
+the same rule as its `Core` plugin. Thus, in Kotlin, a host with no render
+variant of its own gets no `Core`, and `boltffi` gives an error.
+
+### Type generation
+
+**The child's types.** The host's `Export` calls the child's `Export`. The
+child registers its operations, its FFI enum and its effect metadata in its
+own namespace. An operation with no namespace of its own goes into the
+child's namespace, as an operation of a namespaced effect does today.
+
+**A nested effect needs its own namespace.** The plugins emit the handler API
+once in each namespace, so a child in the namespace of its host gets no
+handler API. Two enums called `Effect` in ROOT give the error `two types
+generate as "Effect" in namespace "ROOT"`. A child with a different name in
+the namespace of its host (for example `AccountEffect` beside `Effect`) gets
+the error "a nested effect needs its own namespace" from the spike. The spike
+gives the same error for any two effects in one namespace, for example a
+grandchild in the namespace of the host. A package
+puts its types in a namespace (for example `Account`) with
+`#[facet(facet_generate_attrs::namespace = "Account")]`.
+
+**`Request` and `Requests` belong to the root effect (#712).** Today the
+macro registers `Request<EffectFfi>` and `Requests<EffectFfi>` for each
+effect. facet_generate makes one generated type for each generic type, so a
+registry can hold only one `Request<_>`. A nested effect has no requests of
+its own, because its requests go over the bridge inside the host's requests.
+Thus the macro stops the registration, and `register_app` registers
+`Request` and `Requests` for the effect of the app. This gives the answer to
+#712: one registry holds one app. [#719](https://github.com/redbadger/crux/pull/719) proposes this change, and
+`build()` there rejects a second effect. The spike relaxes that check: a
+registry can also hold the effects that the root effect nests, at any depth,
+but not a second effect that is not nested.
+
+**The root effect comes first.** The plugins treat the first effect in the
+registry as the primary one. The child records its metadata before the host
+does, so `build()` moves the root effect to the front.
+
+**`OperationKind` in each namespace (#713).** The `operationKind` accessor
+of each effect refers to `OperationKind`. Today only the module of the
+primary effect declares it. The proposal is to declare `OperationKind` once
+in each namespace that has an effect. The host's accessor converts the
+child's `OperationKind` to its own, case by case:
+
+```swift
+case .account(let effect):
+    switch effect.operationKind {
+    case .notify?: return .notify
+    case .request?: return .request
+    case .stream?: return .stream
+    case nil: return nil
+    }
+```
+
+The output of an app with effects in one namespace does not change.
+
+### The shell API
+
+The handler plugin generates `EffectHandler` and `EffectDispatcher` for each
+effect, in the module of that effect. The host's handler has a member of the
+child's handler type, and the host's dispatcher passes each child effect to
+the child's dispatcher, with the same `resolve`. Request ids are global, so
+`resolve` needs no change.
+
+In Swift, the host module gets this code:
+
+```swift
+public protocol EffectHandler: Sendable {
+    func render(_ operation: CruxCore.RenderOperation)
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult
+    var account: any Account.EffectHandler { get }
+}
+
+// In the proposed `EffectDispatcher.dispatch(_ effect: Effect, id: UInt32)`:
+case .account(let effect):
+    Account.EffectDispatcher(handler: handler.account, resolve: resolve).dispatch(effect, id: id)
+```
+
+In [#720](https://github.com/redbadger/crux/pull/720), the dispatcher of each effect gets the entry point
+`dispatch(_ effect: Effect, id: UInt32)`, and `dispatch(_ request: Request)`
+goes in an extension that calls it (see
+[A package that runs standalone](#a-package-that-runs-standalone)). The
+spike adds the `case .account` arm to the host's entry point.
+
+The `Account` module gets its own `OperationKind`, `EffectHandler` and
+`EffectDispatcher`, and the dispatcher has the entry point
+`dispatch(_ effect: Effect, id: UInt32)`. This is the same API that the
+package has when it runs standalone (see
+[A package that runs standalone](#a-package-that-runs-standalone)). The child's `EffectHandler` gets
+the default `render` that does nothing, as the host's does. Swift permits the
+same type names in two modules. A shell module that imports both modules must
+qualify the names that both declare: `EffectHandler`, `EffectDispatcher`,
+`EffectSink`, `OperationKind` and `Effect`. In the example, the shell also
+qualifies `Event` and `ViewModel`, because both modules declare them too. A
+shell implements both protocols:
+
+```swift
+import App
+import Account
+
+struct AccountHandler: Account.EffectHandler {
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult { ... }
+    func getToken(_ operation: Account.GetToken) async -> String { ... }
+}
+
+struct HostHandler: App.EffectHandler {
+    let account: any Account.EffectHandler = AccountHandler()
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult { ... }
+}
+```
+
+The example composes its handlers with the same one line,
+`let account: any Account.EffectHandler = AccountHandler()`. The generated
+Swift package exports only the `App` product. The shell imports `Account` and
+`CruxKv` through transitive module visibility, as the existing examples do for
+`CruxHttp`.
+
+`Core` stays in the module of `Request`, which is the host module for a host
+in ROOT. It does not change, except for the nested render.
+
+The proposal is that Kotlin, TypeScript and C# get the same structure, with
+each language's spelling of modules. The spike does not build this. Their
+handler plugins would treat a nested variant as an operation, so type
+generation for these languages rejects a nested effect with the error "nested
+effects are not supported in Kotlin yet" (or TypeScript, or C#).
+
+### A package that runs standalone
+
+Facet namespaces are static attributes. Thus the package's types stay in
+`Account` when the package runs standalone, and its root effect is in a
+namespace. The spike registers the package as the root app, and finds these
+results:
+
+- There is no SwiftPM cycle. `Request` and `Requests` go in ROOT with
+  `effect: Account.Effect`, and the `Account` target does not depend on ROOT.
+- The standalone Swift build compiles. Without [#720](https://github.com/redbadger/crux/pull/720), the handler plugin
+  and the `Core` plugin emit `dispatch(_ request: Request)`, `CoreBridge` and
+  `Core` in the module of the root effect (`Account`). That module cannot see
+  `Request` in ROOT, and `swift build` gives "cannot find type 'Request' in
+  scope".
+
+This problem is not specific to nested effects. Any root effect in a
+namespace has it. [#720](https://github.com/redbadger/crux/pull/720) proposes the fix, with a test for a root effect in a
+namespace in all four languages. It changes where the plugins emit these
+items:
+
+- The handler plugin always emits `dispatch(_ effect: Effect, id: UInt32)` in
+  the module of the effect.
+- The plugins emit `dispatch(_ request: Request)` as an extension of the
+  dispatcher, and also `CoreBridge` and `Core`, in the module of `Request`
+  (ROOT).
+
+The spike's compile test of the standalone build passes with this layout.
+With this layout, the `Account` module is the same in the standalone
+build and in the nested build. Thus a shell can share one `Account` module,
+and one handler, for both uses. The standalone build adds only `Request`,
+`Requests`, `Core`, `CoreBridge` and the `dispatch(_ request:)` extension in
+ROOT.
+
+For a root effect in ROOT, the two modules are one module. The output of such
+an app still changes, because its dispatcher gets the new entry point
+`dispatch(_ effect: Effect, id: UInt32)`, and `dispatch(_ request: Request)`
+moves into an extension. A shell that calls `dispatch(_ request:)` does not
+change.
+
+### What the spike shows
+
+The spike on this branch covers Rust and Swift. It shows these results:
+
+- The macro expansion of a nested variant, with flat indices and the constant
+  assertion.
+- The flat index of each variant, from `variant_index` and from
+  `variant_name`.
+- A round trip over the bincode bridge. A child `GetToken` gets flat index 3,
+  the resolve continues the child's command, and the model and the view
+  change.
+- A round trip over the bridge with two levels of nesting. The host holds
+  `Account`, which holds `Profile`. A `Profile` request gets flat index 4, and
+  its resolve continues the `Profile` command, which renders as
+  `Account(Profile(Render))`.
+- The errors `WrongEffect` and `NoSuchEffect` with flat indices.
+- The test helpers that give the child effect.
+- The same child `App` runs standalone through its own bridge. Its
+  `GetToken` gets variant index 1 standalone, and flat index 3 in the host.
+- The standalone Swift build has no SwiftPM cycle, and it compiles with the
+  layout of [#720](https://github.com/redbadger/crux/pull/720) (see
+  [A package that runs standalone](#a-package-that-runs-standalone)).
+- Swift output that compiles, with a shell type that implements both
+  `EffectHandler` protocols. The shell code is in a module of its own that
+  imports the host module and `Account`, and it qualifies the names that both
+  modules declare.
+- The doc comment of a nested variant on the matching member of the host's
+  `EffectHandler`.
+- The errors for two effects in one namespace (a child or a grandchild in the
+  namespace of the host), and for a nested effect in Kotlin, TypeScript and
+  C#.
+- `Effect::Account` and `Effect::from` give the same `Account(Render)`, and a
+  render of the child crosses the bridge as `Account(Render)`.
+- The shell render lift in the Swift `Core`. A source check shows that
+  `Core.process` handles `.render` and `.account(.render)` as renders, and
+  the shell code in the compile test calls `Core.process` with a nested
+  render.
+- A host with no render variant of its own, and a child that has one. Swift
+  still gets a `Core`, which handles `.account(.render)`, and the output
+  compiles.
+- Two levels of nesting for the render path. The host holds `Account`, which
+  holds `Profile`, and `Core` handles `.render`, `.account(.render)` and
+  `.account(.profile(.render))`. The Swift output compiles.
+- An enum with no nested variant expands as it does before the spike.
+
+The example `examples/counter-account` in [#718](https://github.com/redbadger/crux/pull/718) is a preview of
+[Next steps](#next-steps) item 6. A counter host nests an account package,
+with a Swift shell and a Leptos shell. The example shows these results:
+
+- The example needs no change to the spike. The macro helpers, the `crux_kv`
+  operations and the Swift plugins work unchanged. The Swift output compiles,
+  and `just apple/build` and the CI path succeed.
+- The host `Effect` has `Render`, `KvGet`, `KvSet` and a nested `Account`
+  effect, which has `Render`, `KvGet`, `KvSet` and `KvDelete`.
+  `VARIANT_COUNT` is 7. The host `KvGet` gets flat index 1, and the `Account`
+  `KvGet` gets flat index 4.
+- The same `account::App` runs standalone through its own `Core` and bridge.
+  There, its `KvGet` gets variant index 1, and its render is a plain `Render`.
+- The host and the package both use the `crux_kv` operations. The shell gets
+  a `kvGet` on `App.EffectHandler` and one on `Account.EffectHandler`, and it
+  keeps two stores apart (with the key prefixes `counter.` and `account.`).
+- The Leptos shell passed a full click-through in Chrome. Typing renders only
+  through `Account(Render)`. Sign in, increment and sign out work, and the two
+  stores stay apart.
+- The Swift shell passed the same click-through on macOS and in the iOS
+  simulator. Typing renders only through `Account(Render)`, so the generated
+  `Core` handles the nested render at run time. The user and the count come
+  back after a relaunch.
+- On sign out, the package renders, and the host renders its own change. Thus
+  one event gives two renders, which is harmless.
+
+The spike does not cover Kotlin, TypeScript or C#. Type generation for these
+languages rejects a nested effect with an error. A TypeScript version of the
+spike was built and then set aside, because it showed no change to the
+design. [Next steps](#next-steps) gives what it found. The
+spike tests do not run the generated Swift `Core`, so they show the nested render only in the
+source and at compile time. The example in #718 runs it on macOS and iOS.
+The spike also does not test a nested variant that is not
+the last variant, the same child nested twice, a renamed variant on a render
+path, or the constant assertion when it fails.
+
+## Drawbacks
+
+**The host and the child can have the same variant names.** An error names
+only the innermost variant, so an error about a child `Http` and a host
+`Http` differs only in the index. To give the path (`Account.Http`),
+`variant_name` must change, because it returns a `&'static str` and the
+macro does not know the names of the child's variants.
+
+**The 256 limit counts the children.** A host with a large child has fewer
+indices for its own variants. The constant assertion reports the problem at
+compile time, but the message is about the host, not the child that made it
+too large.
+
+**A Rust shell must match the nested render.** With the shell lift, Rust
+shells and Rust tests see `Account(Render)`. A host test uses
+`expect_account().expect_render()`, not `expect_render()`. A Rust shell also
+writes each nested arm by hand. In the Leptos shell of the example, the render
+arm is `Effect::Render(_) | Effect::Account(account::Effect::Render(_))`.
+
+**Middleware on the package's `Core` does not run in a host.** If the
+package's standalone `Core` has middleware or an effect router, they do not
+run when the package is nested. The host's middleware and effect router run
+instead, and they see the `Account(...)` variants.
+
+**Some names can collide.** A type called `Account` inside the module
+`Account` breaks references such as `Account.EffectHandler` in Swift. Two
+effects in one namespace get only one handler API, because the fixed names
+are emitted once in each namespace. Thus the spike rejects two effects in
+one namespace with an error, if one of them is nested. The same child nested twice in one
+host gives two `From` implementations for one type, which do not compile. A
+host module called `App` has the same name as the `SwiftUI.App` protocol. In a
+file that imports SwiftUI, `App.X` resolves to the protocol, and the app
+struct of the example must declare `SwiftUI.App`.
+
+**The host and the package must use the same versions of `crux_core` and of
+the capability crates.** The macro expansion of the host refers to the
+`EffectFFI` trait of the host's `crux_core`. With two versions of
+`crux_core`, the package's effect does not implement that trait. With two
+versions of `crux_http`, the registry gets two Rust types that generate as
+`HttpRequest` in the `crux_http` namespace. The registry rejects them with
+the error `two types generate as "HttpRequest" in namespace "crux_http"`.
+
+**Every nested effect needs a namespace.** A package must choose a namespace,
+and it must not collide with the host's namespaces or with the platform's
+modules.
+
+## Migration
+
+Apps that do not nest an effect do not change because of this RFC. The
+dispatcher entry point `dispatch(_ effect: Effect, id: UInt32)` that each app
+gets is in [#720](https://github.com/redbadger/crux/pull/720), and the move of the `Request` registration from the
+macro to `register_app` is in [#719](https://github.com/redbadger/crux/pull/719). The `OperationKind` change affects
+only effects in several namespaces, which only nested effects make possible
+after [#719](https://github.com/redbadger/crux/pull/719) (#713).
+
+A package that uses the generic pattern changes in these steps:
+
+1. The package declares its own `#[effect(facet_typegen)]` enum in a
+   namespace. It becomes an `App`, or keeps an `update` function that returns
+   `Command<Effect, Event>`.
+2. The host replaces the package's flat variants with one `#[effect(nested)]`
+   variant.
+3. The host keeps the package's `App` as a field, and lifts the package's
+   commands with `.map_effect(Effect::Account)`.
+4. The shell moves the package's handler methods into a type that implements
+   the package's `EffectHandler`, and gives it to the host's handler as the
+   `account` member.
+
+## Alternatives considered
+
+### The status quo
+
+The package is generic over the host's `Effect`, with a trait-alias bound,
+and the host lists the operations flat. This works today. The host must
+change when the package adds an operation, the host and the package share
+each operation type, and the package cannot own its shell handler.
+
+### Side-by-side cores
+
+The shell runs a `Core` for each app. This is what the test behind #712 and
+#713 assumed. Each app needs its own `Request` types, handler and `Core`, and
+the host cannot send events to the package or read its model. The users who
+asked for packages want the package to run inside the host core.
+
+### Independent packages with shared capability modules
+
+Each app has its own registry, and the apps share the generated capability
+modules through facet_generate's `external_packages` (the later point of
+#710). This removes copies of the capability types between apps that are
+built separately. It does not put a package inside a host core, so it can
+complement nested effects, but it does not replace them.
+
+### Flatten the child at macro time
+
+The macro copies the child's variants into the host enum. The macro sees only
+the tokens of the host enum, and the child enum is often in another crate, so
+the macro cannot read the child's variants.
+
+### Lift the render in Rust
+
+Every `#[effect]` enum implements a `LiftRender` trait with `into_render` and
+`from_render`. The generated `From<account::Effect>` takes a render request
+out of the child and puts it into the host's `Render`. The trait finds the
+render variant at run time, with a `cast_request` function that downcasts
+through `Box<dyn Any>`, because the macro cannot see the operation type of a
+variant and stable Rust has no specialization. If the host has no `Render`,
+the request stays in `Account(Render)`.
+
+An earlier version of the spike on this branch built this design. It works
+and has no coherence problems, but it has a trap. `.map_effect(Effect::Account)` uses the tuple
+constructor, which does not call `From`, so the render is not lifted and the
+shell gets `Account(Render)`. Only `.map_effect(Effect::from)` lifts the
+render, and the compiler accepts both. In a host with no render variant, the
+render reaches the child handler's default `render`, which does nothing.
+Also, every `#[effect]` expansion gets an extra implementation, so every
+existing macro snapshot changes. The owner chose the shell lift instead, and
+the spike now builds that design.
+
+A variant of this design wraps the nested payload in a newtype, for example
+`Account(Nested<account::Effect>)`. Then `Effect::Account` does not accept an
+`account::Effect`, and the host must use `Effect::from`. This removes the
+trap, but the variant type is less clear in a `match`, and the run-time cast
+stays.
+
+### `OperationKind` in the `crux_core` module
+
+All effects refer to one `OperationKind` in the generated `crux_core` module,
+so the host accessor needs no conversion. This changes the generated output
+of every app in all four languages. It also needs a `CruxCore` module, which
+an app that does not use `RenderOperation` does not have.
+
+## Open questions
+
+- **Where `OperationKind` lives.** The proposal is once in each namespace,
+  with a conversion in the host accessor. The alternative is the `crux_core`
+  module.
+- **#712 and #713.** The proposal is that one registry holds one app
+  ([#719](https://github.com/redbadger/crux/pull/719)), and that nested effects require the #713 change. Confirm both as
+  the answer to the issues.
+- **The name of the marker.** The proposal is `#[effect(nested)]`. Other
+  options are `#[effect(child)]` and `#[effect(include)]`.
+- **Names in errors.** Whether an error gives the path of a nested variant
+  (`Account.Http`) or only its name.
+- **Shell UI that a package ships.** The UI code of a package has an
+  `account.Event`, but it must send a host event. Today each host gives the
+  package UI a closure, for example `{ core.update(.account($0)) }`. The
+  example has this closure in two shells: the Swift closure above, and
+  `Callback::new(|e| set_event.set(Event::Account(e)))` in Leptos. A generated event lift in the shell would be the counterpart of
+  handler composition. The proposal is to leave it out of this RFC.
+- **How the host learns what the package did.** In the example, all package
+  events go through one host wrapper, also `Start` and the answers to the
+  package's own KV requests. The wrapper compares `model.account.user()`
+  before and after each event. Thus the package needs a public accessor for
+  each fact that the host needs, and the host cannot tell why a value
+  changed. An explicit outcome channel from the package to the host is a
+  possible improvement.
+
+## Next steps
+
+The proposed order of PRs:
+
+1. `OperationKind` in each namespace that has an effect, in all four
+   languages (#713).
+2. `Request` and `Requests` registered by `register_app` for the root effect
+   (#712). [#719](https://github.com/redbadger/crux/pull/719) proposes this change.
+3. `Core`, `CoreBridge` and the `dispatch(_ request: Request)` entry point
+   emitted in the module of `Request`, with a test for a root effect in a
+   namespace in all four languages. [#720](https://github.com/redbadger/crux/pull/720) proposes this change.
+4. Support for `#[effect(nested)]` in the macro, with flat ids and test
+   helpers.
+5. Handler composition and the nested render in the type generation plugins,
+   in all four languages.
+6. An example with a small packaged app that also runs standalone, and a
+   chapter in the book. A preview of the example is in
+   [#718](https://github.com/redbadger/crux/pull/718) (`examples/counter-account`), with Swift and Leptos shells only.
+
+The TypeScript version of the spike found these points for PR 1 and PR 5:
+
+- TypeScript needs no conversion for `OperationKind`. The type is a union of
+  strings, so the child's value is also a value of the host's type, and the
+  host's accessor returns it unchanged.
+- The import that facet_generate writes for the child's `Effect` also gives
+  the host the child's `EffectHandler` and `EffectDispatcher`. No new import
+  is necessary.
+- A child module has no `Request`, so it does not get the type aliases (for
+  example `str` and `uint32`) that its handler and dispatcher use.
+  facet_generate declares an alias in a module only if a type of that module
+  uses it. The spike added the aliases with a copy of a private table of
+  facet_generate. A fix in facet_generate is better than a copy, because a
+  copy does not follow facet_generate's rules for `uuid` and for a type name
+  that shadows an alias.
+- `serializes_output`, which decides if a module imports the serializer,
+  checks only the root effect. In a host with two levels of nesting, only the
+  innermost effect can serialize an output, so the function must check every
+  effect. Only the TypeScript, Kotlin and C# plugins use this function.
+
+After these steps, a package has a handler API of its own in the shell. Thus
+a package could later ship the shell side of its handler. Earlier work on
+shipped shell handlers was set aside, and this RFC does not bring it back. It
+only makes that work possible later.
