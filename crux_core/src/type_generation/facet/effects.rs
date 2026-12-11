@@ -1,7 +1,7 @@
 //! What type generation knows about an effect enum.
 //!
 //! `#[effect(facet_typegen)]` records one [`EffectMeta`] per effect enum, via
-//! [`TypeRegistry::register_effect`](super::TypeRegistry::register_effect) and
+//! `TypeRegistry::register_effect` (hidden from the API docs) and
 //! the [`EffectBuilder`] it returns. The registry itself only knows the shape
 //! of the types, so the two facts the plugins need — the
 //! [`OperationKind`](crate::OperationKind) each variant declares and the type its
@@ -54,7 +54,7 @@ pub struct EffectVariantMeta {
 
 /// Records the variants of one effect enum.
 ///
-/// Returned by [`TypeRegistry::register_effect`]; call
+/// `TypeRegistry::register_effect` returns it. `#[effect(facet_typegen)]` calls
 /// [`variant`](Self::variant) once per variant, in declaration order, then
 /// [`finish`](Self::finish).
 pub struct EffectBuilder<'a> {

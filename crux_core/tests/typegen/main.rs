@@ -63,14 +63,8 @@ mod facet_effect_named_in_snake_case;
 ///
 /// The test registers the ROOT app with `register_app`. It registers the
 /// types of the `Feature` effect by hand, as `#[effect(facet_typegen)]` does,
-/// with two differences:
-///
-/// - It does not register `Request<EffectFfi>` or `Requests<EffectFfi>`.
-///   Reflection generates one type for each generic type, so a registry
-///   cannot hold `Request` for two effect enums.
-/// - It does not record the `Feature` effect with `register_effect`. The
-///   operation-kind accessor of a second effect refers to `OperationKind`,
-///   which only the module of the first effect declares.
+/// but it does not record the `Feature` effect with `register_effect`. A
+/// registry holds one effect, and `build` rejects a second one.
 #[cfg(feature = "facet_typegen")]
 mod facet_effects_in_two_namespaces;
 
@@ -86,8 +80,3 @@ mod facet_capability_crates;
 /// `CRUX_REQUIRE_SHELL_TOOLCHAINS` is set.
 #[cfg(feature = "facet_typegen")]
 mod toolchain;
-
-/// The generated `OperationKind` type and accessor are in every shell, so an
-/// effect variant cannot take the name, in any spelling that a language emits.
-#[cfg(feature = "facet_typegen")]
-mod facet_variant_clash_test;
