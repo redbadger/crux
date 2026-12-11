@@ -54,10 +54,13 @@ public sealed class EffectDispatcher
         _resolve = resolve;
     }
 
-    public void Dispatch(Shared.Request request)
+    /// <summary>
+    /// Routes <paramref name="effect"/>, the effect of the request
+    /// <paramref name="id"/>, to the <c>IEffectHandler</c>.
+    /// </summary>
+    public void Dispatch(Shared.Effect effect, uint id)
     {
-        var id = request.Id;
-        switch (request.Effect)
+        switch (effect)
         {
             case Shared.Effect.Render render:
                 _handler.Render(render.Value);
@@ -100,5 +103,20 @@ public sealed class EffectDispatcher
         {
             _send(item);
         }
+    }
+}
+
+/// <summary>
+/// The <c>Dispatch(request)</c> entry point of <c>EffectDispatcher</c>.
+/// </summary>
+public static class EffectDispatcherExtensions
+{
+    /// <summary>
+    /// Routes <paramref name="request"/> to the <c>IEffectHandler</c>, and
+    /// resolves it with its <c>Id</c>.
+    /// </summary>
+    public static void Dispatch(this EffectDispatcher dispatcher, Shared.Request request)
+    {
+        dispatcher.Dispatch(request.Effect, request.Id);
     }
 }

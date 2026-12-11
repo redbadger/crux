@@ -33,6 +33,18 @@ pub struct FfiBridge {
     pub whoops: String,
 }
 
+#[allow(clippy::unsafe_derive_deserialize)]
+#[derive(Facet)]
+pub struct EffectDispatcherExtensions {
+    pub whoops: String,
+}
+
+#[allow(clippy::unsafe_derive_deserialize)]
+#[derive(Facet)]
+pub struct EffectHandler {
+    pub ok: String,
+}
+
 /// Two modules, each with a type whose name generates the same way.
 pub mod first {
     use facet::Facet;
@@ -236,6 +248,13 @@ pub mod feature {
     #[derive(Facet)]
     #[facet(facet_generate_attrs::namespace = "Feature")]
     pub struct Core {
+        pub ok: String,
+    }
+
+    #[allow(clippy::unsafe_derive_deserialize)]
+    #[derive(Facet)]
+    #[facet(facet_generate_attrs::namespace = "Feature")]
+    pub struct EffectHandler {
         pub whoops: String,
     }
 }
@@ -251,12 +270,36 @@ pub mod other {
     }
 }
 
+/// The handler API is in the namespace of the effect, so its names are
+/// reserved there.
 #[test]
-fn a_reserved_name_clashes_in_the_effect_namespace() {
+fn a_handler_name_clashes_in_the_effect_namespace() {
     let error = TypeRegistry::new()
         .register_app::<feature::App>()
         .expect("should register the app")
-        .register_type::<feature::Core>()
+        .register_type::<feature::EffectHandler>()
+        .expect("should register the clashing type")
+        .build()
+        .err()
+        .expect("should reject the clashing type");
+
+    let TypeGenError::Generation(message) = error else {
+        panic!("expected a generation error");
+    };
+    assert!(
+        message.contains("`EffectHandler` is generated for the shell API"),
+        "unexpected message: {message}"
+    );
+}
+
+/// `Core` is in the namespace of `Request`, which is ROOT, so its name is
+/// reserved there also when the effect is in a namespace.
+#[test]
+fn core_clashes_in_root_when_the_effect_is_in_a_namespace() {
+    let error = TypeRegistry::new()
+        .register_app::<feature::App>()
+        .expect("should register the app")
+        .register_type::<Core>()
         .expect("should register the clashing type")
         .build()
         .err()
@@ -271,15 +314,38 @@ fn a_reserved_name_clashes_in_the_effect_namespace() {
     );
 }
 
+/// The C# class of the `Dispatch(request)` extension method is in ROOT.
 #[test]
-fn a_reserved_name_is_allowed_outside_the_effect_namespace() {
+fn a_type_cannot_be_called_like_the_csharp_dispatch_extensions() {
+    let error = TypeRegistry::new()
+        .register_app::<App>()
+        .expect("should register the app")
+        .register_type::<EffectDispatcherExtensions>()
+        .expect("should register the clashing type")
+        .build()
+        .err()
+        .expect("should reject the clashing type");
+
+    let TypeGenError::Generation(message) = error else {
+        panic!("expected a generation error");
+    };
+    assert!(
+        message.contains("`EffectDispatcherExtensions` is generated for the shell API"),
+        "unexpected message: {message}"
+    );
+}
+
+#[test]
+fn a_reserved_name_is_allowed_outside_its_namespace() {
     TypeRegistry::new()
         .register_app::<feature::App>()
         .expect("should register the app")
-        .register_type::<Core>()
+        .register_type::<feature::Core>()
+        .expect("should register the effect-namespace type")
+        .register_type::<EffectHandler>()
         .expect("should register the root type")
         .register_type::<other::Core>()
         .expect("should register the other-namespace type")
         .build()
-        .expect("should allow reserved names outside the effect namespace");
+        .expect("should allow reserved names outside their namespace");
 }

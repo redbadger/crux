@@ -13,6 +13,15 @@
 //! Each handler method carries the doc comment of its operation type. Thus the
 //! contract that a capability writes on its operation in Rust reaches the
 //! shell author in each language.
+//!
+//! The dispatcher has two entry points. `dispatch(effect, id)` is a method of
+//! `EffectDispatcher`, in the module of the effect. `dispatch(request)` calls
+//! it, and goes in the module of `Request` (see [`RootEffect`]). It is an
+//! extension in Swift, an extension function in Kotlin and an extension method
+//! in C#. TypeScript has no extension methods, so there `dispatch` is
+//! overloaded in the class instead. The overload takes any value that has an
+//! `id` and an `effect`, so the module of the effect does not refer to
+//! `Request`.
 
 mod csharp;
 mod kotlin;
@@ -34,45 +43,95 @@ use facet_generate::{
     reflection::format::Format,
 };
 
-use super::{Matched, Requalify, bincode_import_path, matched, output_formats, serializes_output};
+use super::{
+    Matched, Requalify, RootEffect, bincode_import_path, matched, output_formats, serializes_output,
+};
 use crate::type_generation::facet::EffectMeta;
 
-/// Emits `EffectSink`, `EffectHandler` and `EffectDispatcher`.
+/// The name of the C# static class that holds the `Dispatch(request)`
+/// extension method, in the namespace of `Request`.
+pub const CSHARP_DISPATCH_EXTENSIONS: &str = "EffectDispatcherExtensions";
+
+/// Emits `EffectSink`, `EffectHandler` and `EffectDispatcher`, and the
+/// `dispatch(request)` entry point of the dispatcher.
 #[derive(Debug, Clone)]
 pub struct EffectHandlerPlugin {
     effects: Arc<[EffectMeta]>,
+    root_effect: Option<RootEffect>,
 }
 
 impl EffectHandlerPlugin {
-    pub fn new(effects: &Arc<[EffectMeta]>) -> Self {
+    /// `root_effect` is `None` if no app is registered. Then there is no
+    /// `Request`, so the plugin emits no `dispatch(request)` entry point.
+    pub fn new(effects: &Arc<[EffectMeta]>, root_effect: Option<RootEffect>) -> Self {
         Self {
             effects: Arc::clone(effects),
+            root_effect,
         }
     }
 
-    /// The output formats that the dispatcher serializes, for the module into
-    /// which the handler API is emitted. These are the outputs of the first
-    /// effect, because the handler API is written after that enum.
+    /// The formats that the handler API uses in the module that `config`
+    /// describes. The generator imports and declares what these formats need.
     ///
-    /// The effect enum names the operations itself, so the generator already
-    /// imports their namespaces. Only the handler API uses an output. Without
-    /// this list, the module does not import a namespace of an output that
-    /// nothing else in the module uses. The module also does not declare what
-    /// an output format needs (for example, the TypeScript `Optional` alias
-    /// and the bincode helpers for an option) if no type of the module has a
-    /// field of that format.
+    /// In the module of the effect, the list holds:
+    ///
+    /// * The output formats that the dispatcher serializes. These are the
+    ///   outputs of the first effect, because the handler API is written after
+    ///   that enum. The effect enum refers to its operations but not to their
+    ///   outputs, so the generator does not see an output that only the handler
+    ///   API uses. Without the list, the module does not import the namespace
+    ///   of that output, and does not declare what its format needs (for
+    ///   example, the TypeScript `Optional` alias and the bincode helpers for
+    ///   an option).
+    /// * `Format::U32`, because the handler API writes the id of a request as a
+    ///   `u32`. Without it, a TypeScript module with no `u32` field does not
+    ///   declare the `uint32` alias. The other languages have a built-in type,
+    ///   so the format changes nothing there.
+    ///
+    /// In the module of `Request`, the list holds the effect enum as a
+    /// `Format::TypeName`, because `dispatch(request)` refers to the dispatcher
+    /// of the effect.
     fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        self.effects
+        let mut formats: Vec<Format> = self
+            .effects
             .first()
             .filter(|effect| config.generates(&effect.effect))
-            .map(output_formats)
-            .unwrap_or_default()
+            .map(|effect| {
+                let mut formats = output_formats(effect);
+                if !formats.contains(&Format::U32) {
+                    formats.push(Format::U32);
+                }
+                formats
+            })
+            .unwrap_or_default();
+        if let Some(root_effect) = self
+            .root_effect
+            .as_ref()
+            .filter(|root_effect| root_effect.generates_request(config))
+        {
+            let effect = Format::TypeName(root_effect.name.clone());
+            if !formats.contains(&effect) {
+                formats.push(effect);
+            }
+        }
+        formats
     }
 
     /// The handler API uses fixed names, so it is emitted for the first
     /// registered effect only.
     fn matched<'a, Language: Requalify>(&'a self, ctx: &EmitContext<'a>) -> Option<Matched<'a>> {
         matched::<Language>(&self.effects, ctx).filter(|m| m.primary)
+    }
+
+    /// Calls `emit` after `Request`, for the `dispatch(request)` entry point.
+    fn at_request<Language: Requalify>(
+        &self,
+        ctx: &EmitContext,
+        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.root_effect.as_ref().map_or(Ok(()), |root_effect| {
+            root_effect.after_request::<Language>(&self.effects, ctx, emit)
+        })
     }
 
     /// Whether the handler has an asynchronous method, which is what needs
@@ -94,7 +153,8 @@ impl EmitterPlugin<Swift> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Swift>(ctx)
-            .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))?;
+        self.at_request::<Swift>(ctx, |m| swift::emit_dispatch_request(w, m, ctx.config))
     }
 }
 
@@ -105,7 +165,8 @@ impl EmitterPlugin<Kotlin> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Kotlin>(ctx)
-            .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx.config))?;
+        self.at_request::<Kotlin>(ctx, |m| kotlin::emit_dispatch_request(w, m, ctx.config))
     }
 }
 
@@ -114,14 +175,22 @@ impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
         self.referenced(config)
     }
 
+    /// The dispatcher serializes the outputs, so the module of the effect
+    /// imports the serializer.
     fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !serializes_output(&self.effects) {
+        let in_module = self
+            .effects
+            .first()
+            .is_some_and(|effect| config.generates(&effect.effect));
+        if !in_module || !serializes_output(&self.effects) {
             return vec![];
         }
         let path = bincode_import_path(config);
         vec![format!(r#"import {{ BincodeSerializer }} from "{path}";"#)]
     }
 
+    /// The class has a `dispatch` overload that takes a request, so nothing
+    /// goes in the module of `Request`.
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<TypeScript>(ctx)
             .map_or(Ok(()), |m| typescript::emit(w, &m, ctx.config))
@@ -146,6 +215,7 @@ impl EmitterPlugin<CSharp> for EffectHandlerPlugin {
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<CSharp>(ctx)
-            .map_or(Ok(()), |m| csharp::emit(w, &m, ctx.config))
+            .map_or(Ok(()), |m| csharp::emit(w, &m, ctx.config))?;
+        self.at_request::<CSharp>(ctx, |m| csharp::emit_dispatch_request(w, m, ctx.config))
     }
 }
