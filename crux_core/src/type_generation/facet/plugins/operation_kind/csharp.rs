@@ -6,7 +6,10 @@
 
 use std::io;
 
-use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext};
+use facet_generate::generation::{
+    indent::{self, IndentWrite},
+    plugin::EmitContext,
+};
 
 use super::{
     super::{csharp_namespace, csharp_type_name, csharp_variant_record},
@@ -26,21 +29,17 @@ pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<
     )?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public enum OperationKind")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    writeln!(w, "/// <summary>Never — the core is not waiting.</summary>")?;
-    writeln!(w, "Notify,")?;
-    writeln!(w, "/// <summary>Exactly once.</summary>")?;
-    writeln!(w, "Request,")?;
-    writeln!(
-        w,
-        "/// <summary>Any number of times, until the shell stops sending.</summary>"
-    )?;
-    writeln!(w, "Stream")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        writeln!(w, "/// <summary>Never — the core is not waiting.</summary>")?;
+        writeln!(w, "Notify,")?;
+        writeln!(w, "/// <summary>Exactly once.</summary>")?;
+        writeln!(w, "Request,")?;
+        writeln!(
+            w,
+            "/// <summary>Any number of times, until the shell stops sending.</summary>"
+        )?;
+        writeln!(w, "Stream")
+    })
 }
 
 pub(super) fn emit_accessor(
@@ -63,21 +62,18 @@ pub(super) fn emit_accessor(
     )?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public {ns}.OperationKind? OperationKind => this switch")?;
-    writeln!(w, "{{")?;
-    w.indent();
-    for variant in &m.variants {
-        let record = csharp_variant_record(&effect, variant.name);
-        let kind = match variant.kind {
-            Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
-            Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),
-            Some(crate::OperationKind::Stream) => format!("{ns}.OperationKind.Stream"),
-            None => "null".to_string(),
-        };
-        writeln!(w, "{ns}.{effect}.{record} => {kind},")?;
-    }
-    writeln!(w, "_ => null,")?;
-    w.unindent();
-    writeln!(w, "}};")?;
-
-    Ok(())
+    indent::expr_block(w, |w| {
+        for variant in &m.variants {
+            let record = csharp_variant_record(&effect, variant.name);
+            let kind = match variant.kind {
+                Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
+                Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),
+                Some(crate::OperationKind::Stream) => format!("{ns}.OperationKind.Stream"),
+                None => "null".to_string(),
+            };
+            writeln!(w, "{ns}.{effect}.{record} => {kind},")?;
+        }
+        writeln!(w, "_ => null,")
+    })?;
+    writeln!(w, ";")
 }

@@ -6,7 +6,7 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         bincode::swift::write_serialize_value,
-        indent::IndentWrite,
+        indent::{self, IndentWrite},
         swift::{case_name, render_type, write_doc},
     },
     reflection::format::Format,
@@ -35,29 +35,20 @@ fn emit_sink(w: &mut dyn IndentWrite) -> io::Result<()> {
             "Every item sent is one resolution of the request that started the stream.",
         ],
     )?;
-    writeln!(w, "public struct EffectSink<Item>: Sendable {{")?;
-    w.indent();
-    writeln!(w, "private let _send: @Sendable (Item) -> Void")?;
-    writeln!(w)?;
-    writeln!(
-        w,
-        "public init(_ send: @escaping @Sendable (Item) -> Void) {{"
-    )?;
-    w.indent();
-    writeln!(w, "self._send = send")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    write_doc(w, &["Send one item back to the core."])?;
-    writeln!(w, "public func send(_ item: Item) {{")?;
-    w.indent();
-    writeln!(w, "self._send(item)")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "public struct EffectSink<Item>: Sendable ")?;
+    indent::block(w, |w| {
+        writeln!(w, "private let _send: @Sendable (Item) -> Void")?;
+        writeln!(w)?;
+        write!(
+            w,
+            "public init(_ send: @escaping @Sendable (Item) -> Void) "
+        )?;
+        indent::block(w, |w| writeln!(w, "self._send = send"))?;
+        writeln!(w)?;
+        write_doc(w, &["Send one item back to the core."])?;
+        write!(w, "public func send(_ item: Item) ")?;
+        indent::block(w, |w| writeln!(w, "self._send(item)"))
+    })
 }
 
 fn emit_serialize_helper(w: &mut dyn IndentWrite) -> io::Result<()> {
@@ -70,18 +61,15 @@ fn emit_serialize_helper(w: &mut dyn IndentWrite) -> io::Result<()> {
             "method throw.",
         ],
     )?;
-    writeln!(
+    write!(
         w,
-        "private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] {{"
+        "private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] "
     )?;
-    w.indent();
-    writeln!(w, "let serializer = BincodeSerializer.init()")?;
-    writeln!(w, "try! body(serializer)")?;
-    writeln!(w, "return serializer.get_bytes()")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        writeln!(w, "let serializer = BincodeSerializer.init()")?;
+        writeln!(w, "try! body(serializer)")?;
+        writeln!(w, "return serializer.get_bytes()")
+    })
 }
 
 fn emit_handler(
@@ -100,39 +88,39 @@ fn emit_handler(
         ],
     )?;
     writeln!(w, "{AVAILABILITY}")?;
-    writeln!(w, "public protocol EffectHandler: Sendable {{")?;
-    w.indent();
-    for variant in &m.variants {
-        let method = case_name(variant.name);
-        let operation = render_type(variant.operation, config);
-        // `Core` handles the render operation, and its method has a doc of its
-        // own, so only the other operations carry the operation's doc.
-        if !variant.render {
-            write_doc(w, variant.doc)?;
+    write!(w, "public protocol EffectHandler: Sendable ")?;
+    indent::block(w, |w| {
+        for variant in &m.variants {
+            let method = case_name(variant.name);
+            let operation = render_type(variant.operation, config);
+            // `Core` handles the render operation, and its method has a doc of its
+            // own, so only the other operations carry the operation's doc.
+            if !variant.render {
+                write_doc(w, variant.doc)?;
+            }
+            if variant.is_legacy() {
+                writeln!(
+                    w,
+                    "func {method}(_ operation: {operation}, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)"
+                )?;
+            } else if variant.is_stream() {
+                let output = render_output(variant, config);
+                writeln!(
+                    w,
+                    "func {method}(_ operation: {operation}, into sink: EffectSink<{output}>)"
+                )?;
+            } else if variant.is_request() {
+                let output = render_output(variant, config);
+                writeln!(
+                    w,
+                    "func {method}(_ operation: {operation}) async -> {output}"
+                )?;
+            } else {
+                writeln!(w, "func {method}(_ operation: {operation})")?;
+            }
         }
-        if variant.is_legacy() {
-            writeln!(
-                w,
-                "func {method}(_ operation: {operation}, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)"
-            )?;
-        } else if variant.is_stream() {
-            let output = render_output(variant, config);
-            writeln!(
-                w,
-                "func {method}(_ operation: {operation}, into sink: EffectSink<{output}>)"
-            )?;
-        } else if variant.is_request() {
-            let output = render_output(variant, config);
-            writeln!(
-                w,
-                "func {method}(_ operation: {operation}) async -> {output}"
-            )?;
-        } else {
-            writeln!(w, "func {method}(_ operation: {operation})")?;
-        }
-    }
-    w.unindent();
-    writeln!(w, "}}")?;
+        Ok(())
+    })?;
 
     emit_default_render(w, m, config)?;
 
@@ -164,13 +152,10 @@ fn emit_default_render(
         ],
     )?;
     writeln!(w, "{AVAILABILITY}")?;
-    writeln!(w, "extension EffectHandler {{")?;
-    w.indent();
-    writeln!(w, "public func {method}(_ operation: {operation}) {{}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "extension EffectHandler ")?;
+    indent::block(w, |w| {
+        writeln!(w, "public func {method}(_ operation: {operation}) {{}}")
+    })
 }
 
 fn emit_dispatcher(
@@ -188,44 +173,40 @@ fn emit_dispatcher(
         ],
     )?;
     writeln!(w, "{AVAILABILITY}")?;
-    writeln!(w, "public struct EffectDispatcher: Sendable {{")?;
-    w.indent();
-    writeln!(w, "private let handler: any EffectHandler")?;
-    writeln!(
-        w,
-        "private let resolve: @Sendable (UInt32, [UInt8]) -> Void"
-    )?;
-    writeln!(w)?;
-    writeln!(
-        w,
-        "public init(handler: any EffectHandler, resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void) {{"
-    )?;
-    w.indent();
-    writeln!(w, "self.handler = handler")?;
-    writeln!(w, "self.resolve = resolve")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    writeln!(w, "public func dispatch(_ request: Request) {{")?;
-    w.indent();
-    writeln!(w, "let handler = self.handler")?;
-    writeln!(w, "let resolve = self.resolve")?;
-    writeln!(w, "let id = request.id")?;
-    writeln!(w, "switch request.effect {{")?;
-    for variant in &m.variants {
-        let case = case_name(variant.name);
-        writeln!(w, "case .{case}(let operation):")?;
-        w.indent();
-        emit_arm(w, variant, &case, config)?;
-        w.unindent();
-    }
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "public struct EffectDispatcher: Sendable ")?;
+    indent::block(w, |w| {
+        writeln!(w, "private let handler: any EffectHandler")?;
+        writeln!(
+            w,
+            "private let resolve: @Sendable (UInt32, [UInt8]) -> Void"
+        )?;
+        writeln!(w)?;
+        write!(
+            w,
+            "public init(handler: any EffectHandler, resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void) "
+        )?;
+        indent::block(w, |w| {
+            writeln!(w, "self.handler = handler")?;
+            writeln!(w, "self.resolve = resolve")
+        })?;
+        writeln!(w)?;
+        write!(w, "public func dispatch(_ request: Request) ")?;
+        indent::block(w, |w| {
+            writeln!(w, "let handler = self.handler")?;
+            writeln!(w, "let resolve = self.resolve")?;
+            writeln!(w, "let id = request.id")?;
+            write!(w, "switch request.effect ")?;
+            indent::switch(w, |w| {
+                for variant in &m.variants {
+                    let case = case_name(variant.name);
+                    indent::case(w, format_args!(".{case}(let operation)"), |w| {
+                        emit_arm(w, variant, &case, config)
+                    })?;
+                }
+                Ok(())
+            })
+        })
+    })
 }
 
 fn emit_arm(
@@ -235,29 +216,24 @@ fn emit_arm(
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     if variant.is_legacy() {
-        writeln!(w, "handler.{method}(operation, requestId: id) {{ bytes in")?;
-        w.indent();
-        writeln!(w, "resolve(id, bytes)")?;
-        w.unindent();
-        writeln!(w, "}}")?;
+        write!(w, "handler.{method}(operation, requestId: id) ")?;
+        indent::lambda(w, "bytes in", |w| writeln!(w, "resolve(id, bytes)"))?;
+        writeln!(w)?;
     } else if variant.is_stream() {
-        writeln!(w, "handler.{method}(operation, into: EffectSink {{ item in")?;
-        w.indent();
-        emit_resolve(w, "item", variant, config)?;
-        w.unindent();
-        writeln!(w, "}})")?;
+        write!(w, "handler.{method}(operation, into: EffectSink ")?;
+        indent::lambda(w, "item in", |w| emit_resolve(w, "item", variant, config))?;
+        writeln!(w, ")")?;
     } else if variant.is_request() {
-        writeln!(w, "Task {{")?;
-        w.indent();
-        if matches!(variant.output, Some(Format::Unit)) {
-            writeln!(w, "await handler.{method}(operation)")?;
-            emit_resolve(w, "()", variant, config)?;
-        } else {
-            writeln!(w, "let output = await handler.{method}(operation)")?;
-            emit_resolve(w, "output", variant, config)?;
-        }
-        w.unindent();
-        writeln!(w, "}}")?;
+        write!(w, "Task ")?;
+        indent::block(w, |w| {
+            if matches!(variant.output, Some(Format::Unit)) {
+                writeln!(w, "await handler.{method}(operation)")?;
+                emit_resolve(w, "()", variant, config)
+            } else {
+                writeln!(w, "let output = await handler.{method}(operation)")?;
+                emit_resolve(w, "output", variant, config)
+            }
+        })?;
     } else {
         writeln!(w, "handler.{method}(operation)")?;
     }
@@ -271,15 +247,14 @@ fn emit_resolve(
     variant: &super::super::Variant<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    writeln!(w, "resolve(id, serializeEffectOutput {{ serializer in")?;
-    w.indent();
-    if let Some(output) = &variant.output {
-        write_serialize_value(w, value, output, config)?;
-    }
-    w.unindent();
-    writeln!(w, "}})")?;
-
-    Ok(())
+    write!(w, "resolve(id, serializeEffectOutput ")?;
+    indent::lambda(w, "serializer in", |w| {
+        if let Some(output) = &variant.output {
+            write_serialize_value(w, value, output, config)?;
+        }
+        Ok(())
+    })?;
+    writeln!(w, ")")
 }
 
 fn render_output(variant: &super::super::Variant<'_>, config: &CodeGeneratorConfig) -> String {

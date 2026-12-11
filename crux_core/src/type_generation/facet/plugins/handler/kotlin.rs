@@ -6,7 +6,7 @@ use std::io;
 use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::kotlin::write_serialize_value,
-    indent::IndentWrite,
+    indent::{self, IndentWrite},
     kotlin::{render_type, variant_class_name, write_doc},
 };
 
@@ -33,29 +33,21 @@ fn emit_sink(w: &mut dyn IndentWrite) -> io::Result<()> {
             "Every item sent is one resolution of the request that started the stream.",
         ],
     )?;
-    writeln!(w, "fun interface EffectSink<in T> {{")?;
-    w.indent();
-    writeln!(w, "fun send(item: T)")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "fun interface EffectSink<in T> ")?;
+    indent::block(w, |w| writeln!(w, "fun send(item: T)"))
 }
 
 fn emit_serialize_helper(w: &mut dyn IndentWrite) -> io::Result<()> {
     writeln!(w)?;
-    writeln!(
+    write!(
         w,
-        "private fun effectOutputBytes(body: (Serializer) -> Unit): ByteArray {{"
+        "private fun effectOutputBytes(body: (Serializer) -> Unit): ByteArray "
     )?;
-    w.indent();
-    writeln!(w, "val serializer = BincodeSerializer()")?;
-    writeln!(w, "body(serializer)")?;
-    writeln!(w, "return serializer.get_bytes()")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        writeln!(w, "val serializer = BincodeSerializer()")?;
+        writeln!(w, "body(serializer)")?;
+        writeln!(w, "return serializer.get_bytes()")
+    })
 }
 
 fn emit_handler(
@@ -73,50 +65,48 @@ fn emit_handler(
             "`resolve` to call at the wrong time or with the wrong bytes.",
         ],
     )?;
-    writeln!(w, "interface EffectHandler {{")?;
-    w.indent();
-    for variant in &m.variants {
-        let method = lower_camel(variant.name);
-        let operation = render_type(variant.operation, config);
-        // `Core` handles the render operation, and its method has a doc of its
-        // own, so only the other operations carry the operation's doc.
-        if !variant.render {
-            write_doc(w, variant.doc)?;
+    write!(w, "interface EffectHandler ")?;
+    indent::block(w, |w| {
+        for variant in &m.variants {
+            let method = lower_camel(variant.name);
+            let operation = render_type(variant.operation, config);
+            // `Core` handles the render operation, and its method has a doc of its
+            // own, so only the other operations carry the operation's doc.
+            if !variant.render {
+                write_doc(w, variant.doc)?;
+            }
+            if variant.is_legacy() {
+                writeln!(
+                    w,
+                    "fun {method}(operation: {operation}, requestId: UInt, resolve: (ByteArray) -> Unit)"
+                )?;
+            } else if variant.is_stream() {
+                let output = render_output(variant, config);
+                writeln!(
+                    w,
+                    "fun {method}(operation: {operation}, sink: EffectSink<{output}>)"
+                )?;
+            } else if variant.is_request() {
+                let output = render_output(variant, config);
+                writeln!(w, "suspend fun {method}(operation: {operation}): {output}")?;
+            } else if variant.render {
+                write_doc(
+                    w,
+                    &[
+                        &format!(
+                            "`Core` handles `{}` itself, so this does nothing; implement it",
+                            variant.name
+                        ),
+                        "only if you drive `EffectDispatcher` yourself.",
+                    ],
+                )?;
+                writeln!(w, "fun {method}(operation: {operation}) {{}}")?;
+            } else {
+                writeln!(w, "fun {method}(operation: {operation})")?;
+            }
         }
-        if variant.is_legacy() {
-            writeln!(
-                w,
-                "fun {method}(operation: {operation}, requestId: UInt, resolve: (ByteArray) -> Unit)"
-            )?;
-        } else if variant.is_stream() {
-            let output = render_output(variant, config);
-            writeln!(
-                w,
-                "fun {method}(operation: {operation}, sink: EffectSink<{output}>)"
-            )?;
-        } else if variant.is_request() {
-            let output = render_output(variant, config);
-            writeln!(w, "suspend fun {method}(operation: {operation}): {output}")?;
-        } else if variant.render {
-            write_doc(
-                w,
-                &[
-                    &format!(
-                        "`Core` handles `{}` itself, so this does nothing; implement it",
-                        variant.name
-                    ),
-                    "only if you drive `EffectDispatcher` yourself.",
-                ],
-            )?;
-            writeln!(w, "fun {method}(operation: {operation}) {{}}")?;
-        } else {
-            writeln!(w, "fun {method}(operation: {operation})")?;
-        }
-    }
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+        Ok(())
+    })
 }
 
 fn emit_dispatcher(
@@ -136,30 +126,26 @@ fn emit_dispatcher(
         ],
     )?;
     writeln!(w, "class EffectDispatcher(")?;
-    w.indent();
-    writeln!(w, "private val handler: EffectHandler,")?;
-    writeln!(w, "private val resolve: (UInt, ByteArray) -> Unit,")?;
-    w.unindent();
-    writeln!(w, ") {{")?;
-    w.indent();
-    writeln!(w, "suspend fun dispatch(request: Request) {{")?;
-    w.indent();
-    writeln!(w, "val id = request.id")?;
-    writeln!(w, "when (val effect = request.effect) {{")?;
-    w.indent();
-    for variant in &m.variants {
-        let class = variant_class_name(variant.name);
-        write!(w, "is {effect}.{class} -> ")?;
-        emit_arm(w, variant, &lower_camel(variant.name), config)?;
-    }
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::indent(w, |w| {
+        writeln!(w, "private val handler: EffectHandler,")?;
+        writeln!(w, "private val resolve: (UInt, ByteArray) -> Unit,")
+    })?;
+    write!(w, ") ")?;
+    indent::block(w, |w| {
+        write!(w, "suspend fun dispatch(request: Request) ")?;
+        indent::block(w, |w| {
+            writeln!(w, "val id = request.id")?;
+            write!(w, "when (val effect = request.effect) ")?;
+            indent::block(w, |w| {
+                for variant in &m.variants {
+                    let class = variant_class_name(variant.name);
+                    write!(w, "is {effect}.{class} -> ")?;
+                    emit_arm(w, variant, &lower_camel(variant.name), config)?;
+                }
+                Ok(())
+            })
+        })
+    })
 }
 
 fn emit_arm(
@@ -174,18 +160,14 @@ fn emit_arm(
             "handler.{method}(effect.value, id) {{ bytes -> resolve(id, bytes) }}"
         )?;
     } else if variant.is_stream() {
-        writeln!(w, "handler.{method}(effect.value) {{ item ->")?;
-        w.indent();
-        emit_resolve(w, "item", variant, config)?;
-        w.unindent();
-        writeln!(w, "}}")?;
+        write!(w, "handler.{method}(effect.value) ")?;
+        indent::lambda(w, "item ->", |w| emit_resolve(w, "item", variant, config))?;
+        writeln!(w)?;
     } else if variant.is_request() {
-        writeln!(w, "{{")?;
-        w.indent();
-        writeln!(w, "val output = handler.{method}(effect.value)")?;
-        emit_resolve(w, "output", variant, config)?;
-        w.unindent();
-        writeln!(w, "}}")?;
+        indent::block(w, |w| {
+            writeln!(w, "val output = handler.{method}(effect.value)")?;
+            emit_resolve(w, "output", variant, config)
+        })?;
     } else {
         writeln!(w, "handler.{method}(effect.value)")?;
     }
@@ -199,15 +181,14 @@ fn emit_resolve(
     variant: &Variant<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    writeln!(w, "resolve(id, effectOutputBytes {{ serializer ->")?;
-    w.indent();
-    if let Some(output) = &variant.output {
-        write_serialize_value(w, value, output, config)?;
-    }
-    w.unindent();
-    writeln!(w, "}})")?;
-
-    Ok(())
+    write!(w, "resolve(id, effectOutputBytes ")?;
+    indent::lambda(w, "serializer ->", |w| {
+        if let Some(output) = &variant.output {
+            write_serialize_value(w, value, output, config)?;
+        }
+        Ok(())
+    })?;
+    writeln!(w, ")")
 }
 
 fn render_output(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
