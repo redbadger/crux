@@ -12,6 +12,28 @@ use facet::Facet;
 
 use super::toolchain::swift_build;
 
+/// Adds a `Shell` target to the generated Swift package at `package`, with
+/// `source` as its only file. The target depends on the host module
+/// (`App`) and on the `Account` module, as a real shell does. Names that
+/// both modules declare (for example `EffectHandler`) are then ambiguous
+/// in `source`, unless it qualifies them.
+fn add_shell_target(package: &std::path::Path, source: &str) {
+    let path = package.join("Package.swift");
+    let manifest = std::fs::read_to_string(&path).expect("should write a package manifest");
+    let target = r#"        .target(
+            name: "Shell",
+            dependencies: ["App", "Account", "CruxCore", "CruxHttp"]
+        ),
+"#;
+    let with_shell = manifest.replacen("    targets: [\n", &format!("    targets: [\n{target}"), 1);
+    assert_ne!(with_shell, manifest, "expected a targets list:\n{manifest}");
+    std::fs::write(&path, with_shell).expect("should write the package manifest");
+
+    let sources = package.join("Sources/Shell");
+    std::fs::create_dir_all(&sources).expect("should create the shell target");
+    std::fs::write(sources.join("ShellUsage.swift"), source).expect("should write the shell usage");
+}
+
 /// Reads the Swift module of the host.
 fn swift_source() -> String {
     let dir = tempfile::tempdir().expect("should create a temp dir");
@@ -101,6 +123,7 @@ pub struct ViewModel {
 pub enum Effect {
     Render(RenderOperation),
     Http(HttpRequest),
+    /// Sign the user in, and manage the account.
     #[effect(nested)]
     Account(account::Effect),
 }
@@ -221,12 +244,68 @@ fn the_generated_swift_compiles() {
         .expect("swift type generation should succeed");
 
     let package = dir.path().join("App");
-    // A shell's handlers, to check that a Swift type can conform to both
-    // protocols called `EffectHandler`, and that the host dispatcher takes
-    // a request of the child. `Core.process` takes a nested render.
-    std::fs::write(package.join("Sources/App/ShellUsage.swift"), SHELL_USAGE)
-        .expect("should write the shell usage");
+    // A shell's handlers, in a module of their own that imports both the
+    // host module and `Account`. This checks that a Swift type can
+    // conform to both protocols called `EffectHandler`, and that the host
+    // dispatcher takes a request of the child. `Core.process` takes a
+    // nested render.
+    add_shell_target(&package, SHELL_USAGE);
     swift_build(&package);
+}
+
+/// The nested variant's doc comment goes on the `account` member of the
+/// host's `EffectHandler`.
+#[test]
+fn the_handler_member_carries_the_variant_doc() {
+    let source = swift_source();
+    assert!(
+            source.contains(
+                "    /// Sign the user in, and manage the account.\n    var account: any Account.EffectHandler { get }"
+            ),
+            "expected the variant's doc on the handler member:\n{source}"
+        );
+}
+
+/// The child's namespace does not claim `Core`, `CoreBridge` or
+/// `FfiBridge`, because only the namespace of the root effect gets them.
+#[test]
+fn core_names_are_free_in_the_child_namespace() {
+    #[derive(Facet)]
+    #[facet(facet_generate_attrs::namespace = "Account")]
+    struct Core;
+
+    TypeRegistry::new()
+        .register_app::<App>()
+        .expect("should register the host app")
+        .register_type::<Core>()
+        .expect("should register the type")
+        .build()
+        .expect("`Core` should be free in the child namespace");
+}
+
+/// The child's namespace still claims the handler API, because Swift
+/// emits one for each effect.
+#[test]
+fn handler_names_are_reserved_in_the_child_namespace() {
+    #[derive(Facet)]
+    #[facet(facet_generate_attrs::namespace = "Account")]
+    struct EffectHandler;
+
+    let Err(error) = TypeRegistry::new()
+        .register_app::<App>()
+        .expect("should register the host app")
+        .register_type::<EffectHandler>()
+        .expect("should register the type")
+        .build()
+    else {
+        panic!("expected `EffectHandler` to be reserved in the child namespace");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("`EffectHandler` is generated for the shell API"),
+        "unexpected error: {error}"
+    );
 }
 
 /// The child app registered as the root app, as a shell that runs it
@@ -280,46 +359,48 @@ fn the_standalone_child_keeps_its_namespace() {
 fn the_standalone_swift_compiles() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
     let package = standalone_swift(dir.path());
-    std::fs::write(
-        package.join("Sources/App/ShellUsage.swift"),
-        STANDALONE_SHELL_USAGE,
-    )
-    .expect("should write the shell usage");
+    add_shell_target(&package, STANDALONE_SHELL_USAGE);
     swift_build(&package);
 }
 
-/// Kotlin, TypeScript and C# do not support a nested effect yet, but the
-/// plugins do not panic. Kotlin and C# generate without an error, and
-/// their output is not compiled. TypeScript generates, but `tsc` rejects
-/// the child's module, because only the module of the first effect
-/// declares `OperationKind` in TypeScript (#713). `tsc` writes that
-/// error to its own output, not to the returned error.
+/// Kotlin, TypeScript and C# do not support a nested effect yet. Their
+/// plugins would treat the nested variant as an operation and generate a
+/// wrong API, so the generator rejects it with an error.
 #[test]
-fn other_languages_generate_without_a_panic() {
+fn other_languages_reject_a_nested_effect() {
     let generator = generator();
 
-    let dir = tempfile::tempdir().expect("should create a temp dir");
-    let config = Config::builder("app", dir.path()).build();
-    generator
-        .kotlin(&config)
-        .expect("kotlin type generation should succeed");
-    generator
-        .csharp(&config)
-        .expect("c# type generation should succeed");
-
-    let dir = tempfile::tempdir().expect("should create a temp dir");
-    let error = generator
-        .typescript(&Config::builder("app", dir.path()).build())
-        .expect_err("tsc should reject the child's module");
-    assert!(
-        error.to_string().contains("tsc --build"),
-        "unexpected error: {error}"
-    );
+    for (language, result) in [
+        (
+            "Kotlin",
+            generator.kotlin(&Config::builder("app", tempfile::tempdir().unwrap().path()).build()),
+        ),
+        (
+            "C#",
+            generator.csharp(&Config::builder("app", tempfile::tempdir().unwrap().path()).build()),
+        ),
+        (
+            "TypeScript",
+            generator
+                .typescript(&Config::builder("app", tempfile::tempdir().unwrap().path()).build()),
+        ),
+    ] {
+        let Err(error) = result else {
+            panic!("expected {language} to reject the nested effect");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "type generation failed: nested effects are not supported in {language} yet: variant `Account` of effect `Effect` is marked `#[effect(nested)]`"
+            ),
+        );
+    }
 }
 
 /// A shell that runs the child app standalone, with the handler that a
 /// host shell also uses.
 const STANDALONE_SHELL_USAGE: &str = r#"import Account
+import App
 import CruxCore
 import CruxHttp
 
@@ -335,7 +416,7 @@ struct AccountHandler: Account.EffectHandler {
 }
 
 /// A bridge for the function below, which is only compiled, not run.
-struct NeverBridge: CoreBridge {
+struct NeverBridge: App.CoreBridge {
     func update(_ event: [UInt8]) -> [UInt8] { [] }
     func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] { [] }
     func view() -> [UInt8] { [] }
@@ -344,13 +425,17 @@ struct NeverBridge: CoreBridge {
 @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
 @MainActor
 func runTheChildStandalone() {
-    let core = Core(bridge: NeverBridge(), handler: AccountHandler())
+    let core = App.Core(bridge: NeverBridge(), handler: AccountHandler())
     core.update(Account.Event.signIn)
-    core.process([Request(id: 0, effect: .getToken(Account.GetToken()))])
+    core.process([App.Request(id: 0, effect: .getToken(Account.GetToken()))])
 }
 "#;
 
+/// A host shell. It imports both modules, so it qualifies the names that
+/// both declare: `EffectHandler`, `EffectDispatcher`, `EffectSink`,
+/// `OperationKind` and `Effect`.
 const SHELL_USAGE: &str = r#"import Account
+import App
 import CruxCore
 import CruxHttp
 
@@ -366,7 +451,7 @@ struct AccountHandler: Account.EffectHandler {
 }
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
-struct HostHandler: EffectHandler {
+struct HostHandler: App.EffectHandler {
     let account: any Account.EffectHandler = AccountHandler()
 
     func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult {
@@ -376,14 +461,14 @@ struct HostHandler: EffectHandler {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 func dispatchAChildRequest() {
-    let dispatcher = EffectDispatcher(handler: HostHandler()) { _, _ in }
-    dispatcher.dispatch(Request(id: 1, effect: .account(.getToken(Account.GetToken()))))
-    let kind: OperationKind? = Effect.account(.getToken(Account.GetToken())).operationKind
+    let dispatcher = App.EffectDispatcher(handler: HostHandler()) { _, _ in }
+    dispatcher.dispatch(App.Request(id: 1, effect: .account(.getToken(Account.GetToken()))))
+    let kind: App.OperationKind? = App.Effect.account(.getToken(Account.GetToken())).operationKind
     _ = kind
 }
 
 /// A bridge for the function below, which is only compiled, not run.
-struct NeverBridge: CoreBridge {
+struct NeverBridge: App.CoreBridge {
     func update(_ event: [UInt8]) -> [UInt8] { [] }
     func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] { [] }
     func view() -> [UInt8] { [] }
@@ -392,7 +477,7 @@ struct NeverBridge: CoreBridge {
 @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
 @MainActor
 func processANestedRender() {
-    let core = Core(bridge: NeverBridge(), handler: HostHandler())
-    core.process([Request(id: 0, effect: .account(.render(CruxCore.RenderOperation())))])
+    let core = App.Core(bridge: NeverBridge(), handler: HostHandler())
+    core.process([App.Request(id: 0, effect: .account(.render(CruxCore.RenderOperation())))])
 }
 "#;

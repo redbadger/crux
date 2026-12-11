@@ -97,16 +97,25 @@ pub struct EffectVariantMeta {
 pub struct EffectBuilder<'a> {
     registry: &'a mut TypeRegistry,
     meta: EffectMeta,
+    /// SPIKE: nested effects. The doc comment of each variant of the effect's
+    /// FFI enum, by index. A nested variant has no operation type to take its
+    /// doc from, so it takes the doc of the variant.
+    variant_docs: Vec<Vec<String>>,
 }
 
 impl<'a> EffectBuilder<'a> {
-    pub(super) const fn new(registry: &'a mut TypeRegistry, effect: QualifiedTypeName) -> Self {
+    pub(super) const fn new(
+        registry: &'a mut TypeRegistry,
+        effect: QualifiedTypeName,
+        variant_docs: Vec<Vec<String>>,
+    ) -> Self {
         Self {
             registry,
             meta: EffectMeta {
                 effect,
                 variants: Vec::new(),
             },
+            variant_docs,
         }
     }
 
@@ -156,8 +165,14 @@ impl<'a> EffectBuilder<'a> {
     /// SPIKE: nested effects. Record one variant that holds the child effect
     /// whose FFI enum is `ChildFfi`, under the Rust identifier `ident`.
     ///
+    /// The variant carries the doc comment of the variant itself, because the
+    /// FFI enum of the child has no doc comment.
+    ///
     /// # Errors
-    /// Returns a [`TypeGenError`] if `ChildFfi` is not a named type.
+    /// Returns a [`TypeGenError`] if `ChildFfi` is not a named type, or if it
+    /// is in the namespace of this effect. A nested effect needs a namespace
+    /// of its own, because the plugins emit the handler API once in each
+    /// namespace.
     pub fn nested<'facet, ChildFfi>(mut self, ident: &str) -> Result<Self, TypeGenError>
     where
         ChildFfi: Facet<'facet>,
@@ -174,14 +189,24 @@ impl<'a> EffectBuilder<'a> {
                 std::any::type_name::<ChildFfi>()
             )));
         };
+        if name.namespace == self.meta.effect.namespace {
+            return Err(TypeGenError::Generation(format!(
+                "the nested effect `{}` in variant `{ident}` is in the namespace `{}` of its host `{}`. \
+                 A nested effect needs its own namespace: put its types in one with \
+                 `#[facet(facet_generate_attrs::namespace = \"...\")]`.",
+                name.name, name.namespace, self.meta.effect.name
+            )));
+        }
 
+        let index = self.meta.variants.len();
+        let doc = self.variant_docs.get(index).cloned().unwrap_or_default();
         self.meta.variants.push(EffectVariantMeta {
-            index: self.meta.variants.len(),
+            index,
             ident: ident.to_string(),
             kind: None,
             output: None,
             render: false,
-            doc: Doc::from(ChildFfi::SHAPE).comments().to_vec(),
+            doc,
             nested: Some(name),
         });
 

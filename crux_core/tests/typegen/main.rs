@@ -80,8 +80,8 @@ mod facet_namespaced_root_effect;
 /// packaged `Account` app in a variant marked `#[effect(nested)]`. The host and
 /// the child both carry `Http` and `Render`.
 ///
-/// Only Swift is compiled. The other languages do not support a nested effect
-/// yet, but their generation must not fail.
+/// Only Swift supports a nested effect. The other languages reject it with an
+/// error.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_effect;
 
@@ -90,6 +90,18 @@ mod facet_nested_effect;
 /// the child.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_render_only_in_the_child;
+
+/// SPIKE: nested effects. A child effect in the namespace of its host, with a
+/// different name (`AccountEffect` beside `Effect` in ROOT). The plugins emit
+/// the handler API once in each namespace, so the child would get none.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_in_the_host_namespace;
+
+/// SPIKE: nested effects. A grandchild in the namespace of the host: the host
+/// in ROOT holds `Account`, which holds `ProfileEffect` in ROOT. Each child is
+/// in a namespace other than its direct host's, but two effects share ROOT.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_grandchild_in_the_host_namespace;
 
 /// SPIKE: nested effects. Two levels of nesting: the host holds `Account`,
 /// which holds `Profile`. Each of the three effects has a render variant.
