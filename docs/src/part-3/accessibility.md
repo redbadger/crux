@@ -83,7 +83,7 @@ must not be the only place an error exists.
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ViewModel {
     pub status: ScreenStatus,
-    pub email: TextField,
+    pub email: TextFieldState,
     pub details_expanded: bool,
     pub selected: Option<AccountKind>,
     /// Set while a task of known length is running.
@@ -101,7 +101,7 @@ pub enum ScreenStatus {
 /// One text field. `label`, `hint`, and `error` are message ids the shell
 /// localizes. `disabled` is the control's enabled state.
 #[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextField {
+pub struct TextFieldState {
     pub label: MessageId,
     pub hint: Option<MessageId>,
     pub error: Option<MessageId>,
@@ -161,7 +161,7 @@ fn view(&self, model: &Model) -> ViewModel {
 
     ViewModel {
         status,
-        email: TextField {
+        email: TextFieldState {
             label: MessageId::EmailLabel,
             hint: Some(MessageId::EmailHint),
             error: model.email_error,
@@ -376,7 +376,7 @@ core only names the target.
 ```kotlin
 // Kotlin
 LaunchedEffect(requestedFocus) {
-    if (requestedFocus == FocusTarget.Email) emailFocus.requestFocus()
+    if (requestedFocus == FocusTarget.EMAIL) emailFocus.requestFocus()
 }
 ```
 
@@ -427,7 +427,7 @@ override fun announce(operation: Announce) {
 }
 
 Text(
-    liveMessage,
+    liveMessage.value,
     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
 )
 ```
@@ -548,7 +548,7 @@ mod tests {
             app.view(&model),
             ViewModel {
                 status: ScreenStatus::Ready,
-                email: TextField {
+                email: TextFieldState {
                     label: MessageId::EmailLabel,
                     hint: Some(MessageId::EmailHint),
                     error: Some(MessageId::EmailInvalid),
