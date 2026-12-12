@@ -126,7 +126,7 @@ where a bare `Request` collides with `crux_core::Request<Op>`.
 
 ```admonish note title="This pair may change"
 `const KIND` is this release's shape. The
-[one trait per operation kind RFC](https://github.com/redbadger/crux/pull/629), which is
+[one trait per operation kind RFC](../rfcs/operation-kind-traits.md), which is
 still a proposal, would replace it with `type Kind = operation::kind::Request`
 and have only the derive implement `Operation`. The derive is the safer choice
 if you want code that is likely to carry over. See
@@ -730,7 +730,7 @@ Two of these changes are settled:
   `crux_time::Time` are to become re-exports of `store::KeyValue` and
   `clock::Time`, so code written against the module paths keeps working.
 
-Beyond that, the [one trait per operation kind RFC](https://github.com/redbadger/crux/pull/629)
+Beyond that, the [one trait per operation kind RFC](../rfcs/operation-kind-traits.md)
 proposes changing how an operation declares its kind. It is a proposal: none of
 it is implemented, and the details may change in review or not happen at all.
 In outline, it proposes that:
