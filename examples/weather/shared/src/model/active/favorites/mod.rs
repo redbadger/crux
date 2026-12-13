@@ -15,6 +15,7 @@ pub mod add;
 pub mod confirm_delete;
 pub mod model;
 
+use crux_core::macros::event;
 use crux_core::{Command, render::render};
 use crux_kv::error::KeyValueError;
 use crux_kv::store::KeyValue;
@@ -31,8 +32,8 @@ use self::model::{FAVORITES_KEY, Favorites};
 
 /// Events for the favorites screen — navigation, workflow triggers, and
 /// persistence results.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FavoritesScreenEvent {
     /// Back to the home screen.
     GoToHome,
@@ -44,8 +45,7 @@ pub enum FavoritesScreenEvent {
     Workflow(FavoritesWorkflowEvent),
 
     /// Internal: the KV store finished persisting the favourites list.
-    #[serde(skip)]
-    #[facet(skip)]
+    #[event(internal)]
     Persisted(Result<Option<Vec<u8>>, KeyValueError>),
 }
 

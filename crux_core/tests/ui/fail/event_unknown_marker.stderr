@@ -1,0 +1,5 @@
+error: unknown marker `#[event(private)]`; the only marker is `#[event(internal)]`
+ --> tests/ui/fail/event_unknown_marker.rs:8:5
+  |
+8 |     #[event(private)]
+  |     ^

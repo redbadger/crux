@@ -3,6 +3,7 @@
 //! Triggered by: missing api key in secrets during `InitializingModel`
 //! Outcome: the `ApiKey` defined and submitted by the user.
 
+use crux_core::macros::event;
 use crux_core::render::render;
 use facet::Facet;
 use serde::{Deserialize, Serialize};
@@ -37,8 +38,8 @@ pub(crate) enum OnboardTransition {
     Failed(String),
 }
 
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnboardEvent {
     /// The user updates the API key input.
     ApiKey(String),
@@ -46,8 +47,7 @@ pub enum OnboardEvent {
     Submit,
 
     /// The user's API key was successfully stored, and can be retrieved next time.
-    #[serde(skip)]
-    #[facet(skip)]
+    #[event(internal)]
     SecretStored(SecretStoreResponse),
 }
 

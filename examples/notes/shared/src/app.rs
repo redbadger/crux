@@ -5,7 +5,7 @@ use std::{ops::Range, time::Duration};
 use automerge::Change;
 use crux_core::{
     App, Command,
-    macros::effect,
+    macros::{effect, event},
     render::{self, RenderOperation},
 };
 use crux_kv::{error::KeyValueError, operation as kv, store::KeyValue};
@@ -21,8 +21,8 @@ use self::note::EditObserver;
 #[derive(Default)]
 pub struct NoteEditor;
 
-#[derive(Facet, Serialize, Deserialize, Debug)]
-#[repr(C)]
+#[event]
+#[derive(Debug)]
 pub enum Event {
     // events from the shell
     Open,
@@ -35,16 +35,13 @@ pub enum Event {
     ReceiveChanges(Vec<u8>),
 
     // events local to the core
-    #[serde(skip)]
-    #[facet(skip)]
-    EditTimerElapsed(#[facet(opaque)] TimerOutcome),
+    #[event(internal)]
+    EditTimerElapsed(TimerOutcome),
 
-    #[serde(skip)]
-    #[facet(skip)]
+    #[event(internal)]
     Written(Result<Option<Vec<u8>>, KeyValueError>),
 
-    #[serde(skip)]
-    #[facet(skip)]
+    #[event(internal)]
     Load(Result<Option<Vec<u8>>, KeyValueError>),
 }
 
