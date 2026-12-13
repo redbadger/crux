@@ -9,9 +9,8 @@
 pub mod favorites;
 pub mod home;
 
+use crux_core::macros::event;
 use crux_core::{Command, render::render};
-use facet::Facet;
-use serde::{Deserialize, Serialize};
 
 use crate::effects::secret::{self, SecretDeleteResponse};
 
@@ -25,8 +24,8 @@ use super::{
 };
 
 /// Events for the active app — user actions plus screen-specific sub-events.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ActiveEvent {
     /// Routed to the home screen. Boxed because [`HomeEvent`] is large.
     Home(Box<HomeEvent>),
@@ -37,8 +36,7 @@ pub enum ActiveEvent {
     ResetApiKey,
 
     /// Internal: the secret store finished deleting the API key.
-    #[serde(skip)]
-    #[facet(skip)]
+    #[event(internal)]
     SecretDeleted(SecretDeleteResponse),
 }
 
