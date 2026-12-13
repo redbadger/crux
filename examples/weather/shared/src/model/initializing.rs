@@ -6,15 +6,9 @@
 //! - `InitializingTransition::Onboard` - no API key, transitions to onboarding.
 //! - `InitializingTransition::Active(api_key, favorites)` - fully initialized.
 
-// Every `InitializingEvent` variant has `#[serde(skip)]`, so the `Deserialize`
-// derive generates an enum with no variants.
-#![allow(clippy::empty_enums)]
-
 use crux_core::{Command, render::render};
 use crux_kv::error::KeyValueError;
 use crux_kv::store::KeyValue;
-use facet::Facet;
-use serde::{Deserialize, Serialize};
 
 use crate::effects::secret::{self, SecretFetchResponse};
 
@@ -26,18 +20,13 @@ use super::{
 
 // ANCHOR: event
 /// Events emitted as the parallel initialisation fetches resolve.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[repr(C)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InitializingEvent {
     /// The API key fetch has resolved — either a key was stored or it wasn't.
-    #[serde(skip)]
-    #[facet(skip)]
     SecretFetched(SecretFetchResponse),
 
     /// The favourites fetch from the KV store has resolved. Raw bytes are
     /// deserialised by `update`.
-    #[serde(skip)]
-    #[facet(skip)]
     FavoritesLoaded(Result<Option<Vec<u8>>, KeyValueError>),
 }
 // ANCHOR_END: event

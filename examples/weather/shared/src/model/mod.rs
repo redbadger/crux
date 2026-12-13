@@ -36,7 +36,7 @@ pub enum Event {
     /// Internal events resolving the parallel initialisation fetches.
     #[serde(skip)]
     #[facet(skip)]
-    Initializing(InitializingEvent),
+    Initializing(#[facet(opaque)] InitializingEvent),
 }
 // ANCHOR_END: event
 
