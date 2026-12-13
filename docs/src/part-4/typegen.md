@@ -103,8 +103,8 @@ below.
 ### Skipping and opaque types
 
 Not all event variants need to cross the FFI boundary. Internal
-events (ones the shell never sends) can be excluded from the generated
-output with `#[facet(skip)]`:
+events (ones the shell never sends) need two attributes, because serde's
+derive and facet's derive each read only their own attributes:
 
 ```rust,no_run,noplayground
 // Rust
@@ -112,7 +112,18 @@ output with `#[facet(skip)]`:
 ```
 
 In this example, `Set`, `Update`, and `UpdateBy` are internal events:
-the shell never creates them, so they're skipped.
+the shell never creates them, so each one has both attributes.
+
+- `#[serde(skip)]` makes the bridge refuse the variant when it
+  deserializes an event from the shell. It also means that the payload
+  does not need to implement `Serialize` or `Deserialize`.
+- `#[facet(skip)]` makes type generation leave the variant out of the
+  generated shell types.
+
+A skipped variant can go anywhere in the enum, before or after the
+variants that cross the FFI. The generated code uses the same variant
+indexes as serde on each side of the wire, so the order of the variants
+does not matter.
 
 However, `Facet` must still be derivable on the _entire_ type,
 including skipped variants. If a skipped variant contains a field
