@@ -32,13 +32,13 @@ pub enum InitializingEvent {
     /// The API key fetch has resolved — either a key was stored or it wasn't.
     #[serde(skip)]
     #[facet(skip)]
-    SecretFetched(#[facet(opaque)] SecretFetchResponse),
+    SecretFetched(SecretFetchResponse),
 
     /// The favourites fetch from the KV store has resolved. Raw bytes are
     /// deserialised by `update`.
     #[serde(skip)]
     #[facet(skip)]
-    FavoritesLoaded(#[facet(opaque)] Result<Option<Vec<u8>>, KeyValueError>),
+    FavoritesLoaded(Result<Option<Vec<u8>>, KeyValueError>),
 }
 // ANCHOR_END: event
 

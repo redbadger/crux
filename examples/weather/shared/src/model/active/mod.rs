@@ -39,7 +39,7 @@ pub enum ActiveEvent {
     /// Internal: the secret store finished deleting the API key.
     #[serde(skip)]
     #[facet(skip)]
-    SecretDeleted(#[facet(opaque)] SecretDeleteResponse),
+    SecretDeleted(SecretDeleteResponse),
 }
 
 impl ActiveEvent {
