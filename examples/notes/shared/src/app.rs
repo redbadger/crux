@@ -41,11 +41,11 @@ pub enum Event {
 
     #[serde(skip)]
     #[facet(skip)]
-    Written(#[facet(opaque)] Result<Option<Vec<u8>>, KeyValueError>),
+    Written(Result<Option<Vec<u8>>, KeyValueError>),
 
     #[serde(skip)]
     #[facet(skip)]
-    Load(#[facet(opaque)] Result<Option<Vec<u8>>, KeyValueError>),
+    Load(Result<Option<Vec<u8>>, KeyValueError>),
 }
 
 #[derive(Facet, Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]

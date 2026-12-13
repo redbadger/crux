@@ -48,7 +48,7 @@ pub enum OnboardEvent {
     /// The user's API key was successfully stored, and can be retrieved next time.
     #[serde(skip)]
     #[facet(skip)]
-    SecretStored(#[facet(opaque)] SecretStoreResponse),
+    SecretStored(SecretStoreResponse),
 }
 
 /// Model for the onboarding screen where the user enters their API key.

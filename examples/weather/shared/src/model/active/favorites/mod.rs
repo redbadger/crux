@@ -46,7 +46,7 @@ pub enum FavoritesScreenEvent {
     /// Internal: the KV store finished persisting the favourites list.
     #[serde(skip)]
     #[facet(skip)]
-    Persisted(#[facet(opaque)] Result<Option<Vec<u8>>, KeyValueError>),
+    Persisted(Result<Option<Vec<u8>>, KeyValueError>),
 }
 
 /// Events routed to whichever [`FavoritesWorkflow`] is currently active.
