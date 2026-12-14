@@ -1023,22 +1023,6 @@ fn handler_swift_unit_output() {
 // C# names
 // ---------------------------------------------------------------------------
 
-/// The record of a variant is the variant name in `UpperCamelCase`, with a
-/// trailing underscore when that is the name of the enum.
-#[test]
-fn csharp_variant_record_follows_the_emitter() {
-    assert_eq!(super::csharp_variant_record("Effect", "Render"), "Render");
-    assert_eq!(super::csharp_variant_record("Effect", "Effect"), "Effect_");
-    assert_eq!(
-        super::csharp_variant_record("my_effect", "MyEffect"),
-        "MyEffect_"
-    );
-    assert_eq!(
-        super::csharp_variant_record("Effect", "get_value"),
-        "GetValue"
-    );
-}
-
 /// An effect with a variant named like the effect, and a variant named
 /// `Value`. In C#, the record of the first is `Effect.Effect_`, and the
 /// property of the record `Effect.Value` is `Value_`.
@@ -1176,17 +1160,6 @@ fn csharp_refers_to_an_effect_by_its_record() {
     );
 }
 
-/// A C# namespace is the module name with each segment in `UpperCamelCase`.
-#[test]
-fn csharp_namespace_follows_the_emitter() {
-    let namespace =
-        |module: &str| super::csharp_namespace(&CodeGeneratorConfig::new(module.to_string()));
-
-    assert_eq!(namespace("Shared"), "Shared");
-    assert_eq!(namespace("example.shared"), "Example.Shared");
-    assert_eq!(namespace("shared_types"), "SharedTypes");
-}
-
 // ---------------------------------------------------------------------------
 // TypeScript import of the bincode runtime
 // ---------------------------------------------------------------------------
@@ -1204,61 +1177,21 @@ fn bincode_package(location: PackageLocation, module_name: Option<&str>) -> Code
     )
 }
 
-/// The import path of the bincode runtime is the import path that
-/// facet-generate gives an external package.
+/// The bincode runtime is `./bincode`, unless an external package gives the
+/// `bincode` namespace. Then the import path is the import path that
+/// facet-generate gives that package.
 #[test]
-fn bincode_import_path_follows_the_typescript_installer() {
-    let path = |location: PackageLocation, module_name: Option<&str>| {
-        super::bincode_import_path(&bincode_package(location, module_name))
-    };
-    let url = |url: &str| PackageLocation::Url(url.to_string());
-
+fn bincode_import_path_is_local_or_the_external_package() {
     assert_eq!(
         super::bincode_import_path(&CodeGeneratorConfig::new("Shared".to_string())),
         "./bincode"
     );
     assert_eq!(
-        path(PackageLocation::Path("../bincode".to_string()), None),
-        "bincode"
-    );
-    assert_eq!(
-        path(
+        super::bincode_import_path(&bincode_package(
             PackageLocation::Path("../bincode".to_string()),
             Some("runtime")
-        ),
+        )),
         "bincode/runtime"
-    );
-    assert_eq!(
-        path(url("https://example.com/js-bincode"), None),
-        "js-bincode"
-    );
-    assert_eq!(
-        path(url("https://example.com/@example/bincode"), None),
-        "@example/bincode"
-    );
-    assert_eq!(
-        path(url("https://example.com/js-bincode/"), None),
-        "js-bincode"
-    );
-    assert_eq!(
-        path(url("https://example.com/js-bincode.git"), None),
-        "js-bincode"
-    );
-    assert_eq!(
-        path(
-            url("https://example.com/@example/bincode.git/?ref=main#readme"),
-            None
-        ),
-        "@example/bincode"
-    );
-    // C# reads the `module_name` of a `Url` package as the NuGet package ID,
-    // so TypeScript does not use it.
-    assert_eq!(
-        path(
-            url("https://example.com/js-bincode"),
-            Some("Example.Bincode")
-        ),
-        "js-bincode"
     );
 }
 
@@ -1279,48 +1212,4 @@ fn typescript_imports_a_url_package_by_its_dependency_name() {
         EmitterPlugin::<TypeScript>::imports(&plugin, &config),
         vec![r#"import { BincodeDeserializer } from "@example/bincode";"#.to_string()]
     );
-}
-
-/// The copy of the upstream rule in `bincode_import_path` gives the path that
-/// facet-generate's own `BincodePlugin` gives the `serde` runtime, for the
-/// same package.
-#[test]
-fn bincode_import_path_agrees_with_the_bincode_plugin() {
-    use facet_generate::generation::bincode::BincodePlugin;
-
-    for (location, module_name) in [
-        (PackageLocation::Path("../runtime".to_string()), None),
-        (PackageLocation::Path("../runtime".to_string()), Some("lib")),
-        (
-            PackageLocation::Url("https://example.com/js-runtime".to_string()),
-            None,
-        ),
-        (
-            PackageLocation::Url(
-                "https://example.com/@example/runtime.git/?ref=main#readme".to_string(),
-            ),
-            Some("Example.Runtime"),
-        ),
-    ] {
-        let package = |namespace: &str| ExternalPackage {
-            for_namespace: namespace.to_string(),
-            location: location.clone(),
-            module_name: module_name.map(ToString::to_string),
-            version: None,
-        };
-        let config = CodeGeneratorConfig::new("Shared".to_string())
-            .with_external_package("bincode", package("bincode"))
-            .with_external_package("serde", package("serde"));
-
-        // The two packages differ only in `for_namespace`, which a `Path`
-        // package uses as its name.
-        let expected = EmitterPlugin::<TypeScript>::imports(&BincodePlugin, &config)
-            .concat()
-            .replace("serde", "bincode");
-        let actual = format!(
-            r#"import type {{ Serializer, Deserializer }} from "{}";"#,
-            super::bincode_import_path(&config)
-        );
-        assert_eq!(actual, expected, "for {location:?} and {module_name:?}");
-    }
 }

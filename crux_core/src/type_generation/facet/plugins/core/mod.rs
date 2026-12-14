@@ -38,9 +38,7 @@ use facet_generate::{
     reflection::format::Format,
 };
 
-use super::{
-    Matched, Requalify, bincode_import_path, csharp_namespace, matched, serializes_output,
-};
+use super::{Matched, Requalify, bincode_import_path, matched, serializes_output};
 use crate::type_generation::facet::{AppMeta, BoltFfi, EffectMeta};
 
 /// The stem of the companion file the bridge is written into, beside the
@@ -387,7 +385,8 @@ impl EmitterPlugin<CSharp> for CorePlugin {
             |contents| {
                 // The module header already declares the generated namespace,
                 // so a `using` is needed only for another one.
-                let module = csharp_namespace(config);
+                let module =
+                    facet_generate::generation::csharp::namespace_name(config.module_name());
                 let imports = csharp
                     .namespace
                     .iter()
