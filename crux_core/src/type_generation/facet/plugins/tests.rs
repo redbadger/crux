@@ -23,7 +23,7 @@ use facet_generate::{
     reflection::format::{Format, FormatHolder as _, Namespace, QualifiedTypeName},
 };
 
-use super::{CorePlugin, EffectHandlerPlugin, OperationKindPlugin, Requalify, output_types};
+use super::{CorePlugin, EffectHandlerPlugin, OperationKindPlugin, Requalify, output_formats};
 use crate::{
     OperationKind,
     capability::Operation,
@@ -894,16 +894,17 @@ fn nothing_is_emitted_for_a_type_that_is_not_the_effect() {
 }
 
 // ---------------------------------------------------------------------------
-// The types the plugins declare they name
+// The formats the plugins declare they use
 // ---------------------------------------------------------------------------
 
 fn kit_presence() -> QualifiedTypeName {
     QualifiedTypeName::namespaced("kit".to_string(), "Presence".to_string())
 }
 
-/// Every type inside an output is named, once, and a notification's is not.
+/// Each output of a request or stream is declared once, in registry
+/// spelling, and the output of a notification is not.
 #[test]
-fn output_types_are_every_type_inside_each_output() {
+fn output_formats_are_each_output_once() {
     let message = QualifiedTypeName::root("Message".to_string());
     let variant = |kind, output| EffectVariantMeta {
         index: 0,
@@ -913,18 +914,15 @@ fn output_types_are_every_type_inside_each_output() {
         render: false,
         doc: Vec::new(),
     };
+    let optional_presence = Format::Option(Box::new(Format::TypeName(kit_presence())));
+    let messages = Format::Seq(Box::new(Format::TypeName(message)));
     let effect = EffectMeta {
         effect: QualifiedTypeName::root("Effect".to_string()),
         variants: vec![
-            variant(
-                OperationKind::Request,
-                Format::Option(Box::new(Format::TypeName(kit_presence()))),
-            ),
-            variant(
-                OperationKind::Stream,
-                Format::Seq(Box::new(Format::TypeName(message.clone()))),
-            ),
-            variant(OperationKind::Request, Format::TypeName(kit_presence())),
+            variant(OperationKind::Request, optional_presence.clone()),
+            variant(OperationKind::Stream, messages.clone()),
+            variant(OperationKind::Request, optional_presence.clone()),
+            variant(OperationKind::Request, Format::U64),
             variant(
                 OperationKind::Notify,
                 Format::TypeName(QualifiedTypeName::root("Ignored".to_string())),
@@ -932,7 +930,10 @@ fn output_types_are_every_type_inside_each_output() {
         ],
     };
 
-    assert_eq!(output_types(&effect), vec![kit_presence(), message]);
+    assert_eq!(
+        output_formats(&effect),
+        vec![optional_presence, messages, Format::U64]
+    );
 }
 
 /// A Swift request effect with unit output awaits the handler without binding a

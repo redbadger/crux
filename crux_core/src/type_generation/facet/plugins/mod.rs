@@ -27,9 +27,7 @@ use facet_generate::{
         CodeGeneratorConfig, PackageLocation,
         plugin::{EmitContext, Requalify},
     },
-    reflection::format::{
-        ContainerFormat, Format, FormatHolder as _, QualifiedTypeName, VariantFormat,
-    },
+    reflection::format::{ContainerFormat, Format, VariantFormat},
 };
 use heck::{ToLowerCamelCase, ToUpperCamelCase};
 
@@ -152,24 +150,23 @@ const fn output_of(meta: &EffectVariantMeta) -> Option<&Format> {
     }
 }
 
-/// Every type the generated handler API names as an output of `effect`, in
-/// registry spelling: the output of each request and stream, and every type
-/// inside one — an `Option<Presence>` names `Presence`.
+/// The output format of each request and stream of `effect`, once each, in
+/// registry spelling.
 ///
-/// Each is a registered type, since the outputs were reflected into the
-/// registry the effect was recorded in.
-pub fn output_types(effect: &EffectMeta) -> Vec<QualifiedTypeName> {
-    let mut names = Vec::new();
+/// The generated dispatcher serializes each of these formats. A module must
+/// declare what a format needs (for example, the TypeScript `Optional` alias
+/// and the bincode helpers for an option), even if no type of the module has
+/// a field of that format. Each type name in a format is a registered type,
+/// because the outputs were reflected into the registry in which the effect
+/// was recorded.
+pub fn output_formats(effect: &EffectMeta) -> Vec<Format> {
+    let mut formats: Vec<Format> = Vec::new();
     for format in effect.variants.iter().filter_map(output_of) {
-        format.visit(&mut |format| {
-            if let Format::TypeName(name) = format
-                && !names.contains(name)
-            {
-                names.push(name.clone());
-            }
-        });
+        if !formats.contains(format) {
+            formats.push(format.clone());
+        }
     }
-    names
+    formats
 }
 
 /// The lower-camel-cased form the Kotlin, Swift and TypeScript emitters use
