@@ -24,14 +24,13 @@ mod tests;
 
 use facet_generate::{
     generation::{
-        CodeGeneratorConfig, PackageLocation,
+        CodeGeneratorConfig,
         plugin::{EmitContext, Requalify},
+        typescript,
     },
-    reflection::format::{
-        ContainerFormat, Format, FormatHolder as _, QualifiedTypeName, VariantFormat,
-    },
+    reflection::format::{ContainerFormat, Format, VariantFormat},
 };
-use heck::{ToLowerCamelCase, ToUpperCamelCase};
+use heck::ToLowerCamelCase;
 
 pub(super) use core::{CorePlugin, FFI_BRIDGE_FILE};
 pub(super) use handler::EffectHandlerPlugin;
@@ -152,87 +151,29 @@ const fn output_of(meta: &EffectVariantMeta) -> Option<&Format> {
     }
 }
 
-/// Every type the generated handler API names as an output of `effect`, in
-/// registry spelling: the output of each request and stream, and every type
-/// inside one — an `Option<Presence>` names `Presence`.
+/// The output format of each request and stream of `effect`, once each, in
+/// registry spelling.
 ///
-/// Each is a registered type, since the outputs were reflected into the
-/// registry the effect was recorded in.
-pub fn output_types(effect: &EffectMeta) -> Vec<QualifiedTypeName> {
-    let mut names = Vec::new();
+/// The generated dispatcher serializes each of these formats. A module must
+/// declare what a format needs (for example, the TypeScript `Optional` alias
+/// and the bincode helpers for an option), even if no type of the module has
+/// a field of that format. Each type name in a format is a registered type,
+/// because the outputs were reflected into the registry in which the effect
+/// was recorded.
+pub fn output_formats(effect: &EffectMeta) -> Vec<Format> {
+    let mut formats: Vec<Format> = Vec::new();
     for format in effect.variants.iter().filter_map(output_of) {
-        format.visit(&mut |format| {
-            if let Format::TypeName(name) = format
-                && !names.contains(name)
-            {
-                names.push(name.clone());
-            }
-        });
+        if !formats.contains(format) {
+            formats.push(format.clone());
+        }
     }
-    names
+    formats
 }
 
 /// The lower-camel-cased form the Kotlin, Swift and TypeScript emitters use
 /// for a member derived from a type or variant name.
 pub fn lower_camel(name: &str) -> String {
     name.to_lower_camel_case()
-}
-
-/// The C# name of the type with the registry name `name`: `name` in
-/// `UpperCamelCase`, as the C# emitter declares it. For example, the record
-/// of `#[facet(rename = "my_effect")]` is `MyEffect`.
-///
-/// This is the rule of `facet_generate::generation::csharp::naming::type_case`,
-/// which is not public.
-pub fn csharp_type_name(name: &str) -> String {
-    name.to_upper_camel_case()
-}
-
-/// The C# namespace of the module that `config` describes: each segment of
-/// the module name in `UpperCamelCase`, as the C# emitter declares it. For
-/// example, the module `example.shared` is the namespace `Example.Shared`.
-///
-/// This is the rule of `facet_generate::generation::csharp::emitter::namespace_name`,
-/// which is not public.
-pub fn csharp_namespace(config: &CodeGeneratorConfig) -> String {
-    config
-        .module_name()
-        .split('.')
-        .map(csharp_type_name)
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-/// The name of the C# record for the variant `variant` of the effect enum
-/// `effect`.
-///
-/// The name is `variant` in `UpperCamelCase`. C# does not let a nested type
-/// have the name of the type that holds it (CS0542). If the name is the name
-/// of the enum in `UpperCamelCase`, it gets a trailing underscore, so the
-/// variant `Effect` of `enum Effect` is the record `Effect.Effect_`.
-///
-/// This is a copy of `facet_generate::generation::csharp::naming::variant_record_name`,
-/// which is not public. The two must give the same name, because the C#
-/// emitter declares the record and the plugins refer to it.
-pub fn csharp_variant_record(effect: &str, variant: &str) -> String {
-    let record = csharp_type_name(variant);
-    if record == csharp_type_name(effect) {
-        format!("{record}_")
-    } else {
-        record
-    }
-}
-
-/// The name of the property that holds the operation in the C# record
-/// `record` of an effect variant: `Value`, or `Value_` if the record is
-/// `Value`.
-///
-/// C# does not let a member have the name of the type that holds it (CS0542),
-/// so the C# emitter adds a trailing underscore to such a property. This is
-/// the rule of `facet_generate::generation::csharp::naming::variant_properties`
-/// for a newtype variant, which is not public.
-pub fn csharp_newtype_property(record: &str) -> &'static str {
-    if record == "Value" { "Value_" } else { "Value" }
 }
 
 /// Whether the dispatcher will serialize an output, which is what needs a
@@ -248,45 +189,15 @@ pub fn serializes_output(effects: &[EffectMeta]) -> bool {
     })
 }
 
-/// Where the TypeScript bincode runtime lives: `./bincode`, or the import path
-/// of the external package for the `bincode` namespace.
-///
-/// facet-generate imports an external package by the same rule, so the import
-/// agrees with the dependency in `package.json`:
-///
-/// * A [`PackageLocation::Path`] package is imported as its `for_namespace`,
-///   then `/` and the `module_name` if it has one.
-/// * A [`PackageLocation::Url`] package is imported as the last segment of
-///   the URL, or the last two segments for a scoped `@scope/name` package.
-///   A `?` query, a `#` fragment, trailing slashes and a `.git` suffix are
-///   not part of the name. The `module_name` is not used, because C# reads it
-///   as the `NuGet` package ID.
-///
-/// This is a copy of `facet_generate::generation::typescript::import_path`,
-/// which is not public.
+/// Where the TypeScript bincode runtime lives: `./bincode`, or the
+/// [`import_path`](typescript::import_path) of the external package for the
+/// `bincode` namespace. The import then agrees with the dependency in
+/// `package.json`.
 pub fn bincode_import_path(config: &CodeGeneratorConfig) -> String {
-    let Some(package) = config.external_packages().get("bincode") else {
-        return "./bincode".to_string();
-    };
-    match (&package.location, &package.module_name) {
-        (PackageLocation::Path(_), Some(module)) => format!("{}/{module}", package.for_namespace),
-        (PackageLocation::Path(_), None) => package.for_namespace.clone(),
-        (PackageLocation::Url(url), _) => npm_name_of_url(url),
-    }
-}
-
-/// The npm name of the package at `url`, as
-/// `facet_generate::generation::typescript::package_name` reads it.
-fn npm_name_of_url(url: &str) -> String {
-    let url = url.split(['?', '#']).next().unwrap_or_default();
-    let url = url.trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    let segments: Vec<&str> = url.split('/').collect();
-    match segments.as_slice() {
-        [.., scope, name] if scope.starts_with('@') => format!("{scope}/{name}"),
-        [.., name] => (*name).to_string(),
-        [] => url.to_string(),
-    }
+    config
+        .external_packages()
+        .get("bincode")
+        .map_or_else(|| "./bincode".to_string(), typescript::import_path)
 }
 
 impl<'a> Matched<'a> {

@@ -31,10 +31,10 @@ use facet_generate::{
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::QualifiedTypeName,
+    reflection::format::Format,
 };
 
-use super::{Matched, Requalify, bincode_import_path, matched, output_types, serializes_output};
+use super::{Matched, Requalify, bincode_import_path, matched, output_formats, serializes_output};
 use crate::type_generation::facet::EffectMeta;
 
 /// Emits `EffectSink`, `EffectHandler` and `EffectDispatcher`.
@@ -50,18 +50,22 @@ impl EffectHandlerPlugin {
         }
     }
 
-    /// The outputs the handler API names, for the module it is emitted into —
-    /// the first effect's, since it is written after that enum.
+    /// The output formats that the dispatcher serializes, for the module into
+    /// which the handler API is emitted. These are the outputs of the first
+    /// effect, because the handler API is written after that enum.
     ///
     /// The effect enum names the operations itself, so the generator already
-    /// imports their namespaces; an output is named only by the handler API,
-    /// so without this a namespace nothing else in the module refers to would
-    /// not be imported.
-    fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    /// imports their namespaces. Only the handler API uses an output. Without
+    /// this list, the module does not import a namespace of an output that
+    /// nothing else in the module uses. The module also does not declare what
+    /// an output format needs (for example, the TypeScript `Optional` alias
+    /// and the bincode helpers for an option) if no type of the module has a
+    /// field of that format.
+    fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.effects
             .first()
             .filter(|effect| config.generates(&effect.effect))
-            .map(output_types)
+            .map(output_formats)
             .unwrap_or_default()
     }
 
@@ -84,7 +88,7 @@ impl EffectHandlerPlugin {
 }
 
 impl EmitterPlugin<Swift> for EffectHandlerPlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -95,7 +99,7 @@ impl EmitterPlugin<Swift> for EffectHandlerPlugin {
 }
 
 impl EmitterPlugin<Kotlin> for EffectHandlerPlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -106,7 +110,7 @@ impl EmitterPlugin<Kotlin> for EffectHandlerPlugin {
 }
 
 impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -125,7 +129,7 @@ impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
 }
 
 impl EmitterPlugin<CSharp> for EffectHandlerPlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 

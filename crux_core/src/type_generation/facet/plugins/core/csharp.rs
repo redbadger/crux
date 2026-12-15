@@ -6,16 +6,13 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         bincode::csharp::write_serialize_value,
-        csharp::{escape_identifier, render_type},
+        csharp::{escape_identifier, namespace_name, render_type, type_name, variant_record_name},
         indent::IndentWrite,
     },
     reflection::format::Format,
 };
 
-use super::{
-    super::{Matched, csharp_namespace, csharp_type_name, csharp_variant_record},
-    AppMeta, BoltFfi, render,
-};
+use super::{super::Matched, AppMeta, BoltFfi, render};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -118,8 +115,8 @@ fn emit_core(
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> io::Result<()> {
-    let ns = &csharp_namespace(config);
-    let effect = csharp_type_name(m.name);
+    let ns = &namespace_name(config.module_name());
+    let effect = type_name(m.name);
     let render = m
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
@@ -208,7 +205,7 @@ fn emit_core(
         &Names {
             ns,
             effect: &effect,
-            render: render.name,
+            render_record: &variant_record_name(m.name, render.name),
             event: &event,
             event_param: &event_param,
             view_model: &view_model,
@@ -253,7 +250,7 @@ fn emit_view_property(w: &mut dyn IndentWrite, render: &str, view_model: &str) -
 struct Names<'a> {
     ns: &'a str,
     effect: &'a str,
-    render: &'a str,
+    render_record: &'a str,
     event: &'a str,
     event_param: &'a str,
     view_model: &'a str,
@@ -269,7 +266,7 @@ fn emit_methods(
     let &Names {
         ns,
         effect,
-        render,
+        render_record,
         event,
         event_param,
         view_model,
@@ -315,8 +312,7 @@ fn emit_methods(
     writeln!(w, "foreach (var request in requests)")?;
     writeln!(w, "{{")?;
     w.indent();
-    let record = csharp_variant_record(effect, render);
-    writeln!(w, "if (request.Effect is {ns}.{effect}.{record})")?;
+    writeln!(w, "if (request.Effect is {ns}.{effect}.{render_record})")?;
     writeln!(w, "{{")?;
     w.indent();
     writeln!(w, "View = ReadView();")?;

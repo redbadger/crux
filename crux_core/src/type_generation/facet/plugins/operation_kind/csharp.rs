@@ -6,12 +6,13 @@
 
 use std::io;
 
-use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext};
-
-use super::{
-    super::{csharp_namespace, csharp_type_name, csharp_variant_record},
-    Matched,
+use facet_generate::generation::{
+    csharp::{namespace_name, type_name, variant_record_name},
+    indent::IndentWrite,
+    plugin::EmitContext,
 };
+
+use super::Matched;
 
 pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     if !m.primary {
@@ -48,8 +49,8 @@ pub(super) fn emit_accessor(
     m: &Matched<'_>,
     ctx: &EmitContext,
 ) -> io::Result<()> {
-    let ns = &csharp_namespace(ctx.config);
-    let effect = csharp_type_name(m.name);
+    let ns = &namespace_name(ctx.config.module_name());
+    let effect = type_name(m.name);
 
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
@@ -66,7 +67,7 @@ pub(super) fn emit_accessor(
     writeln!(w, "{{")?;
     w.indent();
     for variant in &m.variants {
-        let record = csharp_variant_record(&effect, variant.name);
+        let record = variant_record_name(m.name, variant.name);
         let kind = match variant.kind {
             Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
             Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),

@@ -35,12 +35,10 @@ use facet_generate::{
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::QualifiedTypeName,
+    reflection::format::Format,
 };
 
-use super::{
-    Matched, Requalify, bincode_import_path, csharp_namespace, matched, serializes_output,
-};
+use super::{Matched, Requalify, bincode_import_path, matched, serializes_output};
 use crate::type_generation::facet::{AppMeta, BoltFfi, EffectMeta};
 
 /// The stem of the companion file the bridge is written into, beside the
@@ -112,16 +110,19 @@ impl CorePlugin {
                 .is_some_and(|effect| config.generates(&effect.effect))
     }
 
-    /// The app's event and view model, in registry spelling, for the module
-    /// `Core` is emitted into.
+    /// The app's event and view model, as `Format::TypeName` in registry
+    /// spelling, for the module `Core` is emitted into.
     ///
     /// Nothing else in the module need name them, so without this a namespace
     /// of theirs would not be imported.
-    fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         if !self.emits_core_in(config) {
             return vec![];
         }
-        vec![self.app.event.clone(), self.app.view_model.clone()]
+        vec![
+            Format::TypeName(self.app.event.clone()),
+            Format::TypeName(self.app.view_model.clone()),
+        ]
     }
 
     /// The bridge configuration, if there is a `Core` for a bridge to belong
@@ -146,7 +147,7 @@ fn render(
 }
 
 impl EmitterPlugin<Swift> for CorePlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -226,7 +227,7 @@ impl EmitterPlugin<Swift> for CorePlugin {
 }
 
 impl EmitterPlugin<Kotlin> for CorePlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -292,7 +293,7 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
 }
 
 impl EmitterPlugin<TypeScript> for CorePlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -343,7 +344,7 @@ impl EmitterPlugin<TypeScript> for CorePlugin {
 }
 
 impl EmitterPlugin<CSharp> for CorePlugin {
-    fn referenced_types(&self, config: &CodeGeneratorConfig) -> Vec<QualifiedTypeName> {
+    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced(config)
     }
 
@@ -384,7 +385,8 @@ impl EmitterPlugin<CSharp> for CorePlugin {
             |contents| {
                 // The module header already declares the generated namespace,
                 // so a `using` is needed only for another one.
-                let module = csharp_namespace(config);
+                let module =
+                    facet_generate::generation::csharp::namespace_name(config.module_name());
                 let imports = csharp
                     .namespace
                     .iter()

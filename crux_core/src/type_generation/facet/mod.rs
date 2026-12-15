@@ -499,7 +499,7 @@ fn operation_kind_collision(effect: &str, ident: &str, registry_name: &str) -> O
         ));
     }
 
-    let record = plugins::csharp_variant_record(effect, registry_name);
+    let record = csharp::variant_record_name(effect, registry_name);
     if record == KIND {
         return Some(format!(
             "`{KIND}` type, because the C# record of the variant is called `{record}`"

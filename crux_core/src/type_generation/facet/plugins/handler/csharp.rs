@@ -5,15 +5,15 @@ use std::io;
 use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::csharp::write_serialize_value,
-    csharp::{escape_identifier, render_type, write_doc},
+    csharp::{
+        escape_identifier, namespace_name, render_type, type_name, variant_property_name,
+        variant_record_name, write_doc,
+    },
     indent::IndentWrite,
 };
 
 use super::{
-    super::{
-        Variant, csharp_namespace, csharp_newtype_property, csharp_type_name,
-        csharp_variant_record, lower_camel,
-    },
+    super::{Variant, lower_camel},
     Matched,
 };
 
@@ -59,7 +59,7 @@ fn emit_handler(
     writeln!(
         w,
         "/// Handles every effect <c>{}</c> can carry.",
-        csharp_type_name(m.name)
+        type_name(m.name)
     )?;
     writeln!(w, "///")?;
     writeln!(
@@ -124,8 +124,8 @@ fn emit_dispatcher(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    let ns = &csharp_namespace(config);
-    let effect = csharp_type_name(m.name);
+    let ns = &namespace_name(config.module_name());
+    let effect = type_name(m.name);
 
     writeln!(w)?;
     writeln!(w, "/// <summary>")?;
@@ -165,10 +165,13 @@ fn emit_dispatcher(
     w.indent();
     for variant in &m.variants {
         let binding = escape_identifier(&lower_camel(variant.name)).into_owned();
-        let record = csharp_variant_record(&effect, variant.name);
+        let record = variant_record_name(m.name, variant.name);
         writeln!(w, "case {ns}.{effect}.{record} {binding}:")?;
         w.indent();
-        let operation = format!("{binding}.{}", csharp_newtype_property(&record));
+        let operation = format!(
+            "{binding}.{}",
+            variant_property_name(m.name, variant.name, "value")
+        );
         emit_arm(w, variant, &operation, config)?;
         writeln!(w, "break;")?;
         w.unindent();
