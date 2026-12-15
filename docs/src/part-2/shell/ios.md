@@ -81,6 +81,8 @@ The loop (serialize the event, call the bridge, deserialize the requests, dispat
 
 `Core` handles `Render` itself: when one arrives it re-reads the view from the bridge and stores it in `view`, which is the class's one observable property. Everything else goes to the generated `EffectDispatcher`, which calls the matching `EffectHandler` method and resolves the request afterwards: never for a notification, once for a request. When a request is resolved, `Core` passes the bytes back through the bridge and loops over any **new** requests that come back. This is a direct consequence of `Command`'s async nature: a command written with `.await` points produces its next effect only after the previous one is resolved. Processing has to continue until the command's task finishes, and the generated `Core` keeps it going, so the shell doesn't have to.
 
+The shell implements the effects. The weather app puts its effects into groups with `#[codegen(group = "...")]` on the `Effect` variants. Thus type generation emits one handler protocol for each group: `NetworkHandler`, `StoreHandler` and `TimeHandler`. The generated `EffectHandler` refines these three protocols. It declares the location methods itself, because the location effects are in no group.
+
 What the shell writes is the `EffectHandler`. In WeatherKit that is `WeatherHandler`:
 
 ```swift
@@ -88,9 +90,11 @@ What the shell writes is the `EffectHandler`. In WeatherKit that is `WeatherHand
 {{#include ../../../../examples/weather/apple/WeatherKit/Sources/WeatherKit/Core/WeatherHandler.swift}}
 ```
 
-The conformance is an empty extension. `render` has a generated default, because `Core` owns it, and the other methods live beside the platform code they use (`http.swift`, `keyValue.swift`, `location.swift`, `secret.swift`, `time.swift`), all as Swift extensions on `WeatherHandler`, so they share state (like the `KeyValueStore` and the active timer list) without passing it around.
+`WeatherHandler` conforms to the generated `GroupedEffectHandler`, so it holds one handler for each group. The extension of `GroupedEffectHandler` forwards each method of a group to the handler of that group. `WeatherHandler` implements the location methods itself, in `location.swift`. `render` has a generated default, because `Core` owns it.
 
-Note the `nonisolated`. The generated `EffectHandler` is `Sendable` and its requirements are not actor-isolated, but `WeatherHandler` is `@MainActor`, so the handler methods are `nonisolated` and hop to the main actor only where they touch main-actor state. URLSession, Keychain and CoreLocation work doesn't belong on the main actor anyway.
+WeatherKit has one type for each group protocol. Each type is in the file with the platform code that it uses: `SessionNetworkHandler` in `http.swift`, `DeviceStoreHandler` in `keyValue.swift` and `secret.swift`, and `TaskSleepTimeHandler` in `time.swift`. [Type generation](../../part-4/typegen.md#effect-groups) describes the groups.
+
+Note the `nonisolated`. The generated `EffectHandler` is `Sendable` and its requirements are not actor-isolated, but `DeviceStoreHandler` and `TaskSleepTimeHandler` are `@MainActor`, because they keep main-actor state (the `KeyValueStore` and the active timers). So the handler methods are `nonisolated` and hop to the main actor only where they touch main-actor state. URLSession, Keychain and CoreLocation work doesn't belong on the main actor anyway.
 
 Here's the HTTP handler in full:
 
@@ -120,7 +124,7 @@ When the user taps a button, the view sends an event via the `CoreUpdater` that 
 
 ## Previewing without the core
 
-Because WeatherKit never touches the FFI, previews don't need the Rust framework. They do need a `Core`, since that is what the views read from, so `PreviewCore.swift` provides the two things a real `Core` is built from: a `CoreBridge` that answers `view()` with a fixed view model and returns no requests, and an `EffectHandler` whose methods never run, because a preview never sends an event. With those and a `CoreUpdater.forPreview()` that swallows events, a preview builds a genuine generated `Core` and injects it:
+Because WeatherKit never touches the FFI, previews don't need the Rust framework. They do need a `Core`, since that is what the views read from, so `PreviewCore.swift` provides the two things a real `Core` is built from: a `CoreBridge` that answers `view()` with a fixed view model and returns no requests, and an `EffectHandler`. The preview handler conforms to `GroupedEffectHandler`, as `WeatherHandler` does. It keeps the real timers and has a fake for each other group: the network is offline and the store is in memory. It implements the location methods itself, and the location is London. With those and a `CoreUpdater.forPreview()` that swallows events, a preview builds a genuine generated `Core` and injects it:
 
 ```swift
 // Swift

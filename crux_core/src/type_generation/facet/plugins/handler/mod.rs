@@ -13,6 +13,15 @@
 //! Each handler method carries the doc comment of its operation type. Thus the
 //! contract that a capability writes on its operation in Rust reaches the
 //! shell author in each language.
+//!
+//! If the app puts variants into handler groups with
+//! `#[codegen(group = "Name")]`, the plugin also emits a `<Name>Handler` for
+//! each group. `EffectHandler` then extends the group handlers and declares
+//! only the methods of the variants in no group. The plugin also emits a way
+//! to forward the methods of each group to a handler for that group:
+//! `GroupedEffectHandler` in Swift, `IGroupedEffectHandler` in C# and
+//! `groupedEffectHandler` in TypeScript. Kotlin uses class delegation for
+//! this. Without groups, the output does not change.
 
 mod csharp;
 mod kotlin;
