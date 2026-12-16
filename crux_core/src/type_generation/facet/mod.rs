@@ -345,8 +345,20 @@ impl TypeRegistry {
     ///
     /// `#[effect(facet_typegen)]` calls this method to register each operation and its output.
     /// You do not need to call it yourself. Each type has one namespace in the registry. `E`
-    /// refers to its operations from its own namespace, so the operations and their outputs
-    /// must be in that namespace too. A type with its own `#[facet(fg::namespace)]` keeps it.
+    /// refers to its operations from its own namespace, so an operation or an output with no
+    /// namespace of its own goes into that namespace too.
+    ///
+    /// A type with its own `#[facet(fg::namespace)]` keeps it. The capability crates use this:
+    /// `RenderOperation` is in the `crux_core` namespace, and the operations and outputs of
+    /// `crux_http`, `crux_kv` and `crux_time` are each in a namespace named after their crate.
+    /// Each of these types then has one home, so effects in different namespaces can carry the
+    /// same operation. Each language generates one module for each namespace, and a shell
+    /// imports the module of each capability that it uses.
+    ///
+    /// A custom capability crate can do the same. Put `#[facet(fg::namespace = "...")]` on each
+    /// operation and on each output, because the registry adds an operation and its output
+    /// separately. A type inside them, for example the type of a field, gets the namespace of
+    /// the type that holds it.
     ///
     /// # Errors
     /// Returns a [`TypeGenError`] if `E` is not a named type, or if `register` fails.

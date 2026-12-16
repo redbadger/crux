@@ -1,4 +1,5 @@
 import App
+import CruxHttp
 import Foundation
 
 private nonisolated let logger = Log.http

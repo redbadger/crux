@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 /// The number of nanoseconds in seconds.
@@ -12,6 +13,7 @@ const NANOS_PER_SEC: u32 = 1_000_000_000;
 /// - nanos: number of nanoseconds since the last second
 #[derive(Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[facet(fg::namespace = "crux_time")]
 pub struct Instant {
     pub(crate) seconds: u64,
     pub(crate) nanos: u32,

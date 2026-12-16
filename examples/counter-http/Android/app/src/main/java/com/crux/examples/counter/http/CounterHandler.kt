@@ -3,10 +3,10 @@ package com.crux.examples.counter.http
 import android.util.Log
 import com.crux.examples.counter.EffectHandler
 import com.crux.examples.counter.EffectSink
-import com.crux.examples.counter.HttpRequest
-import com.crux.examples.counter.HttpResult
 import com.crux.examples.counter.SseRequest
 import com.crux.examples.counter.SseResponse
+import com.crux.examples.counter.crux_http.HttpRequest
+import com.crux.examples.counter.crux_http.HttpResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException

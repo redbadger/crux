@@ -1,11 +1,11 @@
 package com.crux.example.weather.core
 
 import android.util.Log
-import com.crux.example.weather.HttpError
-import com.crux.example.weather.HttpHeader
-import com.crux.example.weather.HttpRequest
-import com.crux.example.weather.HttpResponse
-import com.crux.example.weather.HttpResult
+import com.crux.example.weather.crux_http.HttpError
+import com.crux.example.weather.crux_http.HttpHeader
+import com.crux.example.weather.crux_http.HttpRequest
+import com.crux.example.weather.crux_http.HttpResponse
+import com.crux.example.weather.crux_http.HttpResult
 import com.novi.serde.Bytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

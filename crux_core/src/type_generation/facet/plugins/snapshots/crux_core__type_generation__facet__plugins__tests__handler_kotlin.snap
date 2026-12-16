@@ -29,7 +29,7 @@ interface EffectHandler {
      * `Core` handles `Render` itself, so this does nothing; implement it
      * only if you drive `EffectDispatcher` yourself.
      */
-    fun render(operation: Shared.RenderOperation) {}
+    fun render(operation: Shared.crux_core.RenderOperation) {}
     /**
      * Fetch `url`.
      *
