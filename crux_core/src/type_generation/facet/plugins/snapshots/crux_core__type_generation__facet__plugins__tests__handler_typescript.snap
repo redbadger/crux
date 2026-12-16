@@ -46,9 +46,18 @@ export class EffectDispatcher {
         private readonly resolve: (id: uint32, bytes: Uint8Array) => void,
     ) {}
 
-    public dispatch(request: Request): void {
-        const id = request.id;
-        const effect = request.effect;
+    /** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
+    public dispatch(request: { readonly id: uint32; readonly effect: Effect }): void;
+    /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
+    public dispatch(effect: Effect, id: uint32): void;
+    public dispatch(target: Effect | { readonly id: uint32; readonly effect: Effect }, requestId?: uint32): void {
+        if (requestId === undefined) {
+            const request = target as { readonly id: uint32; readonly effect: Effect };
+            this.dispatch(request.effect, request.id);
+            return;
+        }
+        const id = requestId;
+        const effect = target as Effect;
         switch (effect.kind) {
             case "Render": {
                 this.handler.render?.(effect.value);

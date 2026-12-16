@@ -121,10 +121,33 @@ fn emit_dispatcher(
         })?;
         writeln!(w, ") {{}}")?;
         writeln!(w)?;
-        write!(w, "public dispatch(request: Request): void ")?;
+        // The module of the effect cannot import `Request` from ROOT, so the
+        // overload takes any value with the same shape as a `Request`.
+        let effect = m.name;
+        let request = format!("{{ readonly id: uint32; readonly effect: {effect} }}");
+        write_doc(
+            w,
+            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
+        )?;
+        writeln!(w, "public dispatch(request: {request}): void;")?;
+        write_doc(
+            w,
+            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
+        )?;
+        writeln!(w, "public dispatch(effect: {effect}, id: uint32): void;")?;
+        write!(
+            w,
+            "public dispatch(target: {effect} | {request}, requestId?: uint32): void "
+        )?;
         indent::block(w, |w| {
-            writeln!(w, "const id = request.id;")?;
-            writeln!(w, "const effect = request.effect;")?;
+            write!(w, "if (requestId === undefined) ")?;
+            indent::block(w, |w| {
+                writeln!(w, "const request = target as {request};")?;
+                writeln!(w, "this.dispatch(request.effect, request.id);")?;
+                writeln!(w, "return;")
+            })?;
+            writeln!(w, "const id = requestId;")?;
+            writeln!(w, "const effect = target as {effect};")?;
             write!(w, "switch (effect.kind) ")?;
             indent::block(w, |w| {
                 for variant in &m.variants {

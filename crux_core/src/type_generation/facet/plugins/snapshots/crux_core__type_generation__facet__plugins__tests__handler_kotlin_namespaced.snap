@@ -1,0 +1,77 @@
+---
+source: crux_core/src/type_generation/facet/plugins/tests.rs
+expression: "emit_namespaced::<Kotlin>(&handler_hook::<Kotlin>)"
+---
+// In module Shared.Feature:
+
+/**
+ * Receives the items of a streaming effect.
+ *
+ * Every item sent is one resolution of the request that started the stream.
+ */
+fun interface EffectSink<in T> {
+    fun send(item: T)
+}
+
+private fun effectOutputBytes(body: (Serializer) -> Unit): ByteArray {
+    val serializer = BincodeSerializer()
+    body(serializer)
+    return serializer.get_bytes()
+}
+
+/**
+ * Handles every effect `Effect` can carry.
+ *
+ * `EffectDispatcher` resolves each request for you, so there is no
+ * `resolve` to call at the wrong time or with the wrong bytes.
+ */
+interface EffectHandler {
+    /**
+     * `Core` handles `Render` itself, so this does nothing; implement it
+     * only if you drive `EffectDispatcher` yourself.
+     */
+    fun render(operation: Shared.crux_core.RenderOperation) {}
+    /**
+     * Fetch `url`.
+     *
+     * The handler method for this operation carries this doc, in each language.
+     */
+    suspend fun http(operation: Shared.Feature.HttpRequest): Shared.Feature.HttpResult
+    /** Receive a message each time one arrives. */
+    fun subscribe(operation: Shared.Feature.Subscribe, sink: EffectSink<Shared.Feature.Message>)
+    fun legacy(operation: Shared.Feature.LegacyOperation, requestId: UInt, resolve: (ByteArray) -> Unit)
+}
+
+/**
+ * Routes each request to an `EffectHandler` and resolves it for you:
+ * never for a notification, once for a request, once per item for a
+ * stream.
+ */
+class EffectDispatcher(
+    private val handler: EffectHandler,
+    private val resolve: (UInt, ByteArray) -> Unit,
+) {
+    /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
+    suspend fun dispatch(effect: Effect, id: UInt) {
+        when (effect) {
+            is Effect.Render -> handler.render(effect.value)
+            is Effect.Http -> {
+                val output = handler.http(effect.value)
+                resolve(id, effectOutputBytes { serializer ->
+                    output.serialize(serializer)
+                })
+            }
+            is Effect.Subscribe -> handler.subscribe(effect.value) { item ->
+                resolve(id, effectOutputBytes { serializer ->
+                    item.serialize(serializer)
+                })
+            }
+            is Effect.Legacy -> handler.legacy(effect.value, id) { bytes -> resolve(id, bytes) }
+        }
+    }
+}
+
+// In module Shared:
+
+/** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
+suspend fun Shared.Feature.EffectDispatcher.dispatch(request: Request) = dispatch(request.effect, request.id)

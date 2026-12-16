@@ -6,13 +6,18 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         bincode::csharp::write_serialize_value,
-        csharp::{escape_identifier, namespace_name, render_type, type_name, variant_record_name},
+        csharp::{
+            CSharp, escape_identifier, namespace_name, render_type, type_name, variant_record_name,
+        },
         indent::{self, IndentWrite},
     },
     reflection::format::Format,
 };
 
-use super::{super::Matched, AppMeta, BoltFfi, render};
+use super::{
+    super::{Matched, generates_namespace, qualify_for_namespace},
+    AppMeta, BoltFfi, render,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -102,6 +107,38 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
     })
 }
 
+/// The types used in the handler API that are visible to the `Core`, in the
+/// form used by the `Core`.
+struct HandlerApi {
+    /// The effect enum.
+    effect_type: String,
+    /// `IEffectHandler`.
+    handler: String,
+    /// `EffectDispatcher`.
+    dispatcher: String,
+}
+
+impl HandlerApi {
+    fn new(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Self {
+        let spell =
+            |name: &str| qualify_for_namespace::<CSharp>(name, m.namespace, config, render_type);
+        let effect_type = if generates_namespace(config, m.namespace) {
+            format!(
+                "{}.{}",
+                namespace_name(config.module_name()),
+                type_name(m.name)
+            )
+        } else {
+            spell(m.name)
+        };
+        Self {
+            effect_type,
+            handler: spell("IEffectHandler"),
+            dispatcher: spell("EffectDispatcher"),
+        }
+    }
+}
+
 fn emit_core(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
@@ -110,7 +147,7 @@ fn emit_core(
     ffi: Option<&BoltFfi>,
 ) -> io::Result<()> {
     let ns = &namespace_name(config.module_name());
-    let effect = type_name(m.name);
+    let api = HandlerApi::new(m, config);
     let render = m
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
@@ -154,7 +191,7 @@ fn emit_core(
     writeln!(w, "public sealed class Core : INotifyPropertyChanged")?;
     indent::block(w, |w| {
         writeln!(w, "private readonly ICoreBridge _bridge;")?;
-        writeln!(w, "private readonly EffectDispatcher _dispatcher;")?;
+        writeln!(w, "private readonly {} _dispatcher;", api.dispatcher)?;
         writeln!(w, "private {view_model} _view;")?;
         writeln!(w)?;
         writeln!(
@@ -163,30 +200,23 @@ fn emit_core(
         )?;
         emit_view_property(w, render.name, &view_model)?;
         writeln!(w)?;
-        writeln!(w, "public Core(ICoreBridge bridge, IEffectHandler handler)")?;
+        writeln!(
+            w,
+            "public Core(ICoreBridge bridge, {} handler)",
+            api.handler
+        )?;
         indent::block(w, |w| {
             writeln!(w, "_bridge = bridge;")?;
             writeln!(w, "_view = ReadView();")?;
             writeln!(
                 w,
-                "_dispatcher = new EffectDispatcher(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));"
+                "_dispatcher = new {}(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));",
+                api.dispatcher
             )
         })?;
 
         if let Some(ffi) = ffi {
-            writeln!(w)?;
-            writeln!(w, "/// <summary>")?;
-            writeln!(
-                w,
-                "/// Build a <c>Core</c> over the <c>{}</c> the Rust crate exports — the",
-                ffi.class_name()
-            )?;
-            writeln!(w, "/// shell writes the handler and never sees the bridge.")?;
-            writeln!(w, "/// </summary>")?;
-            writeln!(
-                w,
-                "public Core(IEffectHandler handler) : this(new FfiBridge(), handler) {{}}"
-            )?;
+            emit_ffi_constructor(w, ffi.class_name(), &api.handler)?;
         }
 
         emit_methods(
@@ -195,7 +225,7 @@ fn emit_core(
             config,
             &Names {
                 ns,
-                effect: &effect,
+                effect_type: &api.effect_type,
                 render_record: &variant_record_name(m.name, render.name),
                 event: &event,
                 event_param: &event_param,
@@ -204,6 +234,23 @@ fn emit_core(
             },
         )
     })
+}
+
+/// The one-argument constructor that builds the generated `FfiBridge`, so a
+/// shell that uses the `BoltFFI` bindings never names a bridge at all.
+fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str, handler: &str) -> io::Result<()> {
+    writeln!(w)?;
+    writeln!(w, "/// <summary>")?;
+    writeln!(
+        w,
+        "/// Build a <c>Core</c> over the <c>{class}</c> the Rust crate exports — the"
+    )?;
+    writeln!(w, "/// shell writes the handler and never sees the bridge.")?;
+    writeln!(w, "/// </summary>")?;
+    writeln!(
+        w,
+        "public Core({handler} handler) : this(new FfiBridge(), handler) {{}}"
+    )
 }
 
 /// `View` is a property rather than an auto-property so that replacing it
@@ -231,7 +278,8 @@ fn emit_view_property(w: &mut dyn IndentWrite, render: &str, view_model: &str) -
 /// [`emit_core`].
 struct Names<'a> {
     ns: &'a str,
-    effect: &'a str,
+    /// The effect enum, in the form used by the `Core`.
+    effect_type: &'a str,
     render_record: &'a str,
     event: &'a str,
     event_param: &'a str,
@@ -247,7 +295,7 @@ fn emit_methods(
 ) -> io::Result<()> {
     let &Names {
         ns,
-        effect,
+        effect_type,
         render_record,
         event,
         event_param,
@@ -288,7 +336,7 @@ fn emit_methods(
     indent::block(w, |w| {
         writeln!(w, "foreach (var request in requests)")?;
         indent::block(w, |w| {
-            writeln!(w, "if (request.Effect is {ns}.{effect}.{render_record})")?;
+            writeln!(w, "if (request.Effect is {effect_type}.{render_record})")?;
             indent::block(w, |w| {
                 writeln!(w, "View = ReadView();")?;
                 writeln!(w, "continue;")

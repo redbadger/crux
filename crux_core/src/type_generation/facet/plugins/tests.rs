@@ -8,6 +8,8 @@
 // read from Rust.
 #![allow(dead_code)]
 
+use std::fmt::Write as _;
+
 use facet::Facet;
 use facet_generate::{
     Registry,
@@ -16,14 +18,19 @@ use facet_generate::{
         csharp::CSharp,
         indent::{IndentConfig, IndentedWriter},
         kotlin::Kotlin,
+        module,
         plugin::{CompanionFile, EmitContext, EmitterPlugin},
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::{Format, FormatHolder as _, Namespace, QualifiedTypeName},
+    reflection::format::{
+        ContainerFormat, Format, FormatHolder as _, Namespace, QualifiedTypeName,
+    },
 };
 
-use super::{CorePlugin, EffectHandlerPlugin, OperationKindPlugin, Requalify, output_formats};
+use super::{
+    CorePlugin, EffectHandlerPlugin, OperationKindPlugin, Requalify, RootEffect, output_formats,
+};
 use crate::{
     OperationKind,
     capability::Operation,
@@ -91,6 +98,14 @@ enum EffectFfi {
     Legacy(LegacyOperation),
 }
 
+/// The `Request` of the bridge, with the same name and shape. The plugins
+/// write `Core` and the `dispatch(request)` entry point after it.
+#[derive(Facet)]
+struct Request<E> {
+    id: u32,
+    effect: E,
+}
+
 /// The generated `Core` names the app's event and view model, so the fixture
 /// has both — the event as an enum, so `enum_type_names` is exercised.
 #[derive(Facet)]
@@ -111,6 +126,8 @@ fn fixture() -> (Registry, Vec<EffectMeta>) {
     registry
         .register_type::<EffectFfi>()
         .expect("should register the effect")
+        .register_type::<Request<EffectFfi>>()
+        .expect("should register the request")
         .register_type::<HttpResult>()
         .expect("should register the request output")
         .register_type::<Message>()
@@ -136,6 +153,73 @@ fn fixture() -> (Registry, Vec<EffectMeta>) {
     let effects = generator.effects().to_vec();
 
     (generator.registry(), effects)
+}
+
+/// The fixture effect, in namespace `Feature`.
+#[derive(Facet)]
+#[repr(C)]
+#[facet(rename = "Effect")]
+#[facet(facet_generate_attrs::namespace = "Feature")]
+enum FeatureEffectFfi {
+    Render(RenderOperation),
+    Http(HttpRequest),
+    Subscribe(Subscribe),
+    Legacy(LegacyOperation),
+}
+
+/// [`fixture`] with the effect, its operations and their outputs in namespace
+/// `Feature`, as `#[effect(facet_typegen)]` registers them. `Request`, `Event`
+/// and `ViewModel` stay in ROOT.
+fn namespaced_fixture() -> (Registry, Vec<EffectMeta>) {
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_in_namespace_of::<FeatureEffectFfi>(|registry| {
+            registry
+                .register_type::<FeatureEffectFfi>()?
+                .register_type::<HttpResult>()?
+                .register_type::<Message>()
+        })
+        .expect("should register the effect")
+        .register_type::<Request<FeatureEffectFfi>>()
+        .expect("should register the request")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_root_effect::<FeatureEffectFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .variant::<HttpRequest>("Http")
+        .expect("Http")
+        .variant::<Subscribe>("Subscribe")
+        .expect("Subscribe")
+        .variant::<LegacyOperation>("Legacy")
+        .expect("Legacy")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// The app's effect and its `Request`, for a fixture.
+fn root_effect_of(registry: &Registry, effects: &[EffectMeta]) -> RootEffect {
+    let request = registry
+        .keys()
+        .find(|key| key.name == "Request")
+        .expect("the registry should contain the request")
+        .clone();
+    let Some(ContainerFormat::Enum(variants, _, _)) = registry.get(&effects[0].effect) else {
+        panic!("the registry should contain the effect enum");
+    };
+    RootEffect {
+        name: effects[0].effect.clone(),
+        variants: variants.clone(),
+        request,
+    }
 }
 
 /// The registry names of the fixture's event and view model.
@@ -171,59 +255,134 @@ fn respell<Language: Requalify>(registry: &Registry, config: &mut CodeGeneratorC
     registry
 }
 
-/// Run one plugin hook over the fixture effect, as `Language`'s generator would call
-/// it, and return what it wrote.
-fn emit<Language: Requalify, F>(hook: F) -> String
-where
-    F: FnOnce(
+/// The signature of a plugin hook that [`emit`] runs.
+type Hook<'h> = dyn Fn(
         &mut IndentedWriter<&mut Vec<u8>>,
         &EmitContext<'_>,
         &[EffectMeta],
         &AppMeta,
-    ) -> std::io::Result<()>,
-{
-    emit_from::<Language, F>(fixture(), hook)
+        &RootEffect,
+    ) -> std::io::Result<()>
+    + 'h;
+
+/// Run one plugin hook over the fixture effect and then over `Request`, as
+/// `Language`'s generator would call it, and return what it wrote.
+fn emit<Language: Requalify>(hook: &Hook<'_>) -> String {
+    emit_from::<Language>(fixture(), hook)
 }
 
 /// [`emit`] for a fixture other than the default one. The registry must
-/// contain `Event`, `ViewModel` and the first effect of the fixture.
-fn emit_from<Language: Requalify, F>(
+/// contain `Event`, `ViewModel`, `Request` and the first effect of the
+/// fixture.
+fn emit_from<Language: Requalify>(
     (registry, effects): (Registry, Vec<EffectMeta>),
-    hook: F,
-) -> String
-where
-    F: FnOnce(
-        &mut IndentedWriter<&mut Vec<u8>>,
-        &EmitContext<'_>,
-        &[EffectMeta],
-        &AppMeta,
-    ) -> std::io::Result<()>,
-{
+    hook: &Hook<'_>,
+) -> String {
     let mut config = CodeGeneratorConfig::new("Shared".to_string());
     config.update_from(&registry);
-    let app = app_meta(&registry);
-    let registry = respell::<Language>(&registry, &mut config);
+    emit_in_modules::<Language>(&registry, &effects, &config, config.clone(), hook).concat()
+}
 
-    let (name, format) = registry
-        .iter()
-        .find(|(name, _)| **name == effects[0].effect)
-        .expect("the registry should contain the effect");
-    let container = Container::from((name, format));
-    let ctx = EmitContext::top_level(&container, &config);
+/// How the installer of a language configures each module of the package
+/// `Shared`.
+trait Installed: Requalify {
+    fn module_config(config: CodeGeneratorConfig) -> CodeGeneratorConfig;
+}
 
-    let mut buffer = Vec::new();
-    {
-        let mut w = IndentedWriter::new(&mut buffer, IndentConfig::Space(4));
-        hook(&mut w, &ctx, &effects, &app).expect("the plugin should write");
+/// The Swift and TypeScript installers keep the module name and record the
+/// package.
+impl Installed for Swift {
+    fn module_config(config: CodeGeneratorConfig) -> CodeGeneratorConfig {
+        config.with_root_package("Shared")
     }
-    String::from_utf8(buffer).expect("the plugin should write valid UTF-8")
+}
+
+impl Installed for TypeScript {
+    fn module_config(config: CodeGeneratorConfig) -> CodeGeneratorConfig {
+        config.with_root_package("Shared")
+    }
+}
+
+/// The Kotlin and C# installers nest each module under the package.
+impl Installed for Kotlin {
+    fn module_config(config: CodeGeneratorConfig) -> CodeGeneratorConfig {
+        config.with_parent("Shared")
+    }
+}
+
+impl Installed for CSharp {
+    fn module_config(config: CodeGeneratorConfig) -> CodeGeneratorConfig {
+        config.with_parent("Shared")
+    }
+}
+
+/// [`emit`] for the fixture with the effect in namespace `Feature`. The
+/// effect goes in the module of `Feature`, and `Request` goes in the root
+/// module, each with the config that the installer of `Language` gives it. A
+/// comment before each part names its module.
+fn emit_namespaced<Language: Installed>(hook: &Hook<'_>) -> String {
+    let (registry, effects) = namespaced_fixture();
+    let config_of = |namespace: Namespace| {
+        let module = module::split("Shared", &registry)
+            .into_keys()
+            .find(|module| module.config().namespace() == &namespace)
+            .expect("the registry should have a module for the namespace");
+        Language::module_config(module.config().clone())
+    };
+    let feature = config_of(Namespace::Named("Feature".to_string()));
+    let root = config_of(Namespace::Root);
+
+    let modules = [feature.module_name(), root.module_name()];
+    let parts = emit_in_modules::<Language>(&registry, &effects, &feature, root.clone(), hook);
+    let mut out = String::new();
+    for (module, part) in modules.iter().zip(parts) {
+        writeln!(out, "// In module {module}:\n{part}").expect("should write to a string");
+    }
+    out
+}
+
+/// Run `hook` over the first effect of the fixture, in the module that
+/// `effect_module` describes, and then over `Request`, in the module that
+/// `request_module` describes. Returns what the hook wrote for each.
+fn emit_in_modules<Language: Requalify>(
+    registry: &Registry,
+    effects: &[EffectMeta],
+    effect_module: &CodeGeneratorConfig,
+    request_module: CodeGeneratorConfig,
+    hook: &Hook<'_>,
+) -> Vec<String> {
+    let app = app_meta(registry);
+    let root_effect = root_effect_of(registry, effects);
+
+    [
+        (&effects[0].effect, effect_module.clone()),
+        (&root_effect.request, request_module),
+    ]
+    .into_iter()
+    .map(|(container, mut config)| {
+        let registry = respell::<Language>(registry, &mut config);
+        let (name, format) = registry
+            .iter()
+            .find(|(name, _)| *name == container)
+            .expect("the registry should contain the container");
+        let container = Container::from((name, format));
+        let ctx = EmitContext::top_level(&container, &config);
+
+        let mut buffer = Vec::new();
+        {
+            let mut w = IndentedWriter::new(&mut buffer, IndentConfig::Space(4));
+            hook(&mut w, &ctx, effects, &app, &root_effect).expect("the plugin should write");
+        }
+        String::from_utf8(buffer).expect("the plugin should write valid UTF-8")
+    })
+    .collect()
 }
 
 fn operation_kind<Language: Requalify>() -> String
 where
     OperationKindPlugin: EmitterPlugin<Language>,
 {
-    emit::<Language, _>(|w, ctx, effects, _app| {
+    emit::<Language>(&|w, ctx, effects, _app, _root_effect| {
         let plugin = OperationKindPlugin::new(&effects.to_vec().into());
         EmitterPlugin::<Language>::type_body(&plugin, w, ctx)?;
         EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
@@ -234,20 +393,49 @@ fn handler<Language: Requalify>() -> String
 where
     EffectHandlerPlugin: EmitterPlugin<Language>,
 {
-    emit::<Language, _>(|w, ctx, effects, _app| {
-        let plugin = EffectHandlerPlugin::new(&effects.to_vec().into());
-        EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
-    })
+    emit::<Language>(&handler_hook::<Language>)
+}
+
+/// The `after_type` hook of [`EffectHandlerPlugin`], as a [`Hook`].
+fn handler_hook<Language: Requalify>(
+    w: &mut IndentedWriter<&mut Vec<u8>>,
+    ctx: &EmitContext<'_>,
+    effects: &[EffectMeta],
+    _app: &AppMeta,
+    root_effect: &RootEffect,
+) -> std::io::Result<()>
+where
+    EffectHandlerPlugin: EmitterPlugin<Language>,
+{
+    let plugin = EffectHandlerPlugin::new(&effects.to_vec().into(), Some(root_effect.clone()));
+    EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
 }
 
 fn core<Language: Requalify>() -> String
 where
     CorePlugin: EmitterPlugin<Language>,
 {
-    emit::<Language, _>(|w, ctx, effects, app| {
-        let plugin = CorePlugin::new(&effects.to_vec().into(), app.clone(), None);
-        EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
-    })
+    emit::<Language>(&core_hook::<Language>)
+}
+
+/// The `after_type` hook of [`CorePlugin`], with no bridge, as a [`Hook`].
+fn core_hook<Language: Requalify>(
+    w: &mut IndentedWriter<&mut Vec<u8>>,
+    ctx: &EmitContext<'_>,
+    effects: &[EffectMeta],
+    app: &AppMeta,
+    root_effect: &RootEffect,
+) -> std::io::Result<()>
+where
+    CorePlugin: EmitterPlugin<Language>,
+{
+    let plugin = CorePlugin::new(
+        &effects.to_vec().into(),
+        root_effect.clone(),
+        app.clone(),
+        None,
+    );
+    EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
 }
 
 /// The bridge configuration the `_with_boltffi` fixtures use: every language
@@ -264,8 +452,13 @@ fn core_with_boltffi<Language: Requalify>() -> String
 where
     CorePlugin: EmitterPlugin<Language>,
 {
-    emit::<Language, _>(|w, ctx, effects, app| {
-        let plugin = CorePlugin::new(&effects.to_vec().into(), app.clone(), Some(boltffi()));
+    emit::<Language>(&|w, ctx, effects, app, root_effect| {
+        let plugin = CorePlugin::new(
+            &effects.to_vec().into(),
+            root_effect.clone(),
+            app.clone(),
+            Some(boltffi()),
+        );
         EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
     })
 }
@@ -282,7 +475,8 @@ where
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.into(), app, Some(ffi));
+    let root_effect = root_effect_of(&registry, &effects);
+    let plugin = CorePlugin::new(&effects.into(), root_effect, app, Some(ffi));
     let mut files = EmitterPlugin::<Language>::companion_files(&plugin, &config);
 
     assert_eq!(files.len(), 1, "expected exactly one companion file");
@@ -337,6 +531,29 @@ fn handler_csharp() {
     insta::assert_snapshot!(handler::<CSharp>());
 }
 
+// With the effect in a namespace, `dispatch(effect, id)` stays in the module
+// of the effect, and `dispatch(request)` goes in the module of `Request`.
+
+#[test]
+fn handler_swift_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<Swift>(&handler_hook::<Swift>));
+}
+
+#[test]
+fn handler_kotlin_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<Kotlin>(&handler_hook::<Kotlin>));
+}
+
+#[test]
+fn handler_typescript_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<TypeScript>(&handler_hook::<TypeScript>));
+}
+
+#[test]
+fn handler_csharp_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<CSharp>(&handler_hook::<CSharp>));
+}
+
 // ---------------------------------------------------------------------------
 // Core
 // ---------------------------------------------------------------------------
@@ -359,6 +576,29 @@ fn core_typescript() {
 #[test]
 fn core_csharp() {
     insta::assert_snapshot!(core::<CSharp>());
+}
+
+// With the effect in a namespace, `CoreBridge` and `Core` go in the module of
+// `Request`, and refer to the handler API from there.
+
+#[test]
+fn core_swift_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<Swift>(&core_hook::<Swift>));
+}
+
+#[test]
+fn core_kotlin_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<Kotlin>(&core_hook::<Kotlin>));
+}
+
+#[test]
+fn core_typescript_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<TypeScript>(&core_hook::<TypeScript>));
+}
+
+#[test]
+fn core_csharp_namespaced() {
+    insta::assert_snapshot!(emit_namespaced::<CSharp>(&core_hook::<CSharp>));
 }
 
 // ---------------------------------------------------------------------------
@@ -443,7 +683,12 @@ fn a_namespaced_module_gets_no_bridge_and_no_imports() {
     let config = namespaced_config(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.into(), app, Some(boltffi()));
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app,
+        Some(boltffi()),
+    );
 
     assert!(EmitterPlugin::<Swift>::companion_files(&plugin, &config).is_empty());
     assert!(EmitterPlugin::<Kotlin>::companion_files(&plugin, &config).is_empty());
@@ -471,7 +716,7 @@ fn a_namespaced_module_gets_no_bridge_and_no_imports() {
         Vec::<String>::new()
     );
 
-    // The module that holds the effect does get them.
+    // The module of `Request` does get them.
     let mut root = CodeGeneratorConfig::new("Shared".to_string());
     root.update_from(&registry);
     assert_eq!(emitting_modules(&plugin, &[&root, &config]), vec!["Shared"]);
@@ -486,7 +731,12 @@ fn the_app_module_gets_the_bridge_and_the_target_edge() {
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.into(), app, Some(boltffi()));
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app,
+        Some(boltffi()),
+    );
 
     assert_eq!(
         EmitterPlugin::<Swift>::companion_files(&plugin, &config).len(),
@@ -498,75 +748,88 @@ fn the_app_module_gets_the_bridge_and_the_target_edge() {
     );
 }
 
-/// The module that gets `Core` is the one that generates the effect, which
-/// need not be the root. With the effect in namespace `Feature`, the root
-/// module gets no bridge, no imports and no target edge, and the `Feature`
-/// module gets all three.
+/// `Core` goes in the module of `Request`, which is ROOT even when the effect
+/// is in a namespace. With the effect in namespace `Feature`, the `Feature`
+/// module gets no bridge, no imports and no target edge, and the root module
+/// gets all three.
 #[test]
-fn a_namespaced_effect_puts_the_bridge_in_its_own_module() {
-    let (registry, mut effects) = fixture();
-    effects[0].effect = QualifiedTypeName::namespaced("Feature".to_string(), "Effect".to_string());
+fn a_namespaced_effect_keeps_the_bridge_in_the_module_of_request() {
+    let (registry, effects) = fixture();
+    let mut root_effect = root_effect_of(&registry, &effects);
+    let mut effects = effects;
+    let feature = QualifiedTypeName::namespaced("Feature".to_string(), "Effect".to_string());
+    effects[0].effect = feature.clone();
+    root_effect.name = feature;
     let app = app_meta(&registry);
-    let plugin = CorePlugin::new(&effects.into(), app, Some(boltffi()));
+    let plugin = CorePlugin::new(&effects.into(), root_effect, app, Some(boltffi()));
+
+    let feature = namespaced_config(&registry);
+
+    assert!(EmitterPlugin::<Swift>::companion_files(&plugin, &feature).is_empty());
+    assert!(EmitterPlugin::<Kotlin>::companion_files(&plugin, &feature).is_empty());
+    assert!(EmitterPlugin::<CSharp>::companion_files(&plugin, &feature).is_empty());
+    assert_eq!(
+        EmitterPlugin::<Swift>::imports(&plugin, &feature),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        EmitterPlugin::<Kotlin>::imports(&plugin, &feature),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        EmitterPlugin::<CSharp>::imports(&plugin, &feature),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        EmitterPlugin::<TypeScript>::imports(&plugin, &feature),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        EmitterPlugin::<Swift>::target_dependencies(&plugin, &feature),
+        Vec::<String>::new()
+    );
 
     let mut root = CodeGeneratorConfig::new("Shared".to_string());
     root.update_from(&registry);
 
-    assert!(EmitterPlugin::<Swift>::companion_files(&plugin, &root).is_empty());
-    assert!(EmitterPlugin::<Kotlin>::companion_files(&plugin, &root).is_empty());
-    assert!(EmitterPlugin::<CSharp>::companion_files(&plugin, &root).is_empty());
+    assert_eq!(
+        EmitterPlugin::<Swift>::companion_files(&plugin, &root).len(),
+        1
+    );
+    assert_eq!(
+        EmitterPlugin::<Kotlin>::companion_files(&plugin, &root).len(),
+        1
+    );
+    assert_eq!(
+        EmitterPlugin::<CSharp>::companion_files(&plugin, &root).len(),
+        1
+    );
     assert_eq!(
         EmitterPlugin::<Swift>::imports(&plugin, &root),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        EmitterPlugin::<Kotlin>::imports(&plugin, &root),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        EmitterPlugin::<CSharp>::imports(&plugin, &root),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        EmitterPlugin::<TypeScript>::imports(&plugin, &root),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        EmitterPlugin::<Swift>::target_dependencies(&plugin, &root),
-        Vec::<String>::new()
-    );
-
-    let feature = namespaced_config(&registry);
-
-    assert_eq!(
-        EmitterPlugin::<Swift>::companion_files(&plugin, &feature).len(),
-        1
-    );
-    assert_eq!(
-        EmitterPlugin::<Kotlin>::companion_files(&plugin, &feature).len(),
-        1
-    );
-    assert_eq!(
-        EmitterPlugin::<CSharp>::companion_files(&plugin, &feature).len(),
-        1
-    );
-    assert_eq!(
-        EmitterPlugin::<Swift>::imports(&plugin, &feature),
         vec!["Observation".to_string()]
     );
+    // The handler in `Feature` imports the serializer into its own module,
+    // so `Core` imports it into ROOT.
+    let typescript = EmitterPlugin::<TypeScript>::imports(&plugin, &root);
     assert!(
-        EmitterPlugin::<TypeScript>::imports(&plugin, &feature)
+        typescript
             .iter()
             .any(|import| import == r#"import * as boltffi from "shared";"#)
     );
+    assert!(
+        typescript
+            .iter()
+            .any(|import| import == r#"import { BincodeSerializer } from "./bincode";"#),
+        "{typescript:?}"
+    );
     assert_eq!(
-        EmitterPlugin::<Swift>::target_dependencies(&plugin, &feature),
+        EmitterPlugin::<Swift>::target_dependencies(&plugin, &root),
         vec![r#".product(name: "Shared", package: "Shared")"#.to_string()]
     );
 
     assert_eq!(
         emitting_modules(&plugin, &[&root, &feature]),
-        vec!["Shared.Feature"]
+        vec!["Shared"]
     );
 }
 
@@ -589,7 +852,12 @@ fn typescript_has_no_companion_and_imports_the_package() {
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.into(), app, Some(boltffi()));
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app,
+        Some(boltffi()),
+    );
 
     assert!(EmitterPlugin::<TypeScript>::companion_files(&plugin, &config).is_empty());
     assert!(
@@ -613,7 +881,12 @@ fn swift_depends_on_the_package_the_bindings_are_in() {
 
     let config = CodeGeneratorConfig::new("Shared".to_string());
 
-    let plugin = CorePlugin::new(&effects, app.clone(), Some(boltffi()));
+    let plugin = CorePlugin::new(
+        &effects,
+        root_effect_of(&registry, &effects),
+        app.clone(),
+        Some(boltffi()),
+    );
     assert_eq!(
         EmitterPlugin::<Swift>::manifest_dependencies(&plugin),
         vec![r#".package(path: "../Shared")"#.to_string()]
@@ -626,7 +899,12 @@ fn swift_depends_on_the_package_the_bindings_are_in() {
     // SPM names the package by the last component of the path, whatever the
     // module is called.
     let ffi = BoltFfi::new().swift_package("Shared", "SharedLib", "../generated/Shared");
-    let plugin = CorePlugin::new(&effects, app, Some(ffi));
+    let plugin = CorePlugin::new(
+        &effects,
+        root_effect_of(&registry, &effects),
+        app,
+        Some(ffi),
+    );
     assert_eq!(
         EmitterPlugin::<Swift>::manifest_dependencies(&plugin),
         vec![r#".package(path: "../generated/Shared")"#.to_string()]
@@ -691,8 +969,13 @@ fn boltffi_class_can_be_renamed() {
     );
 
     // TypeScript has no companion, so read it out of the module instead.
-    let typescript = emit::<TypeScript, _>(|w, ctx, effects, app| {
-        let plugin = CorePlugin::new(&effects.to_vec().into(), app.clone(), Some(ffi));
+    let typescript = emit::<TypeScript>(&|w, ctx, effects, app, root_effect| {
+        let plugin = CorePlugin::new(
+            &effects.to_vec().into(),
+            root_effect.clone(),
+            app.clone(),
+            Some(ffi.clone()),
+        );
         EmitterPlugin::<TypeScript>::after_type(&plugin, w, ctx)
     });
     assert!(typescript.contains("private readonly ffi = boltffi.MyCore.new();"));
@@ -708,7 +991,12 @@ fn an_unnamed_language_gets_no_bridge() {
     let app = app_meta(&registry);
 
     // Swift only.
-    let plugin = CorePlugin::new(&effects.into(), app, Some(BoltFfi::new().swift("Shared")));
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app,
+        Some(BoltFfi::new().swift("Shared")),
+    );
 
     assert!(EmitterPlugin::<Kotlin>::companion_files(&plugin, &config).is_empty());
     assert!(EmitterPlugin::<CSharp>::companion_files(&plugin, &config).is_empty());
@@ -746,24 +1034,26 @@ fn a_render_variant_is_recorded() {
 #[test]
 fn no_core_is_emitted_without_a_render_variant() {
     let (registry, mut effects) = fixture();
+    let mut root_effect = root_effect_of(&registry, &effects);
     effects[0].variants.retain(|variant| !variant.render);
+    // The registry still has four variants, so drop the same one from the
+    // format the plugin sees.
+    root_effect.variants.remove(&0);
     let mut config = CodeGeneratorConfig::new("Shared".to_string());
     config.update_from(&registry);
     let app = app_meta(&registry);
 
     let (name, format) = registry
         .iter()
-        .find(|(name, _)| name.name == "Effect")
-        .expect("the registry should contain the effect");
-    // The registry still has four variants, so drop the same one from the
-    // container the plugin sees.
+        .find(|(name, _)| name.name == "Request")
+        .expect("the registry should contain the request");
     let container = Container::from((name, format));
     let ctx = EmitContext::top_level(&container, &config);
 
     let mut buffer = Vec::new();
     {
         let mut w = IndentedWriter::new(&mut buffer, IndentConfig::Space(4));
-        let plugin = CorePlugin::new(&effects.into(), app, None);
+        let plugin = CorePlugin::new(&effects.into(), root_effect, app, None);
         EmitterPlugin::<Swift>::after_type(&plugin, &mut w, &ctx).expect("should write nothing");
     }
 
@@ -780,7 +1070,12 @@ fn typescript_imports_the_serializer_only_when_the_handler_does_not() {
     let app = app_meta(&registry);
 
     // The fixture has a request and a stream, so the handler serializes.
-    let plugin = CorePlugin::new(&effects.clone().into(), app.clone(), None);
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app.clone(),
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<TypeScript>::imports(&plugin, &config),
         vec![r#"import { BincodeDeserializer } from "./bincode";"#.to_string()]
@@ -791,7 +1086,12 @@ fn typescript_imports_the_serializer_only_when_the_handler_does_not() {
     notifications[0]
         .variants
         .retain(|variant| variant.kind == Some(OperationKind::Notify));
-    let plugin = CorePlugin::new(&notifications.into(), app, None);
+    let plugin = CorePlugin::new(
+        &notifications.clone().into(),
+        root_effect_of(&registry, &notifications),
+        app,
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<TypeScript>::imports(&plugin, &config),
         vec![
@@ -811,7 +1111,12 @@ fn observation_is_imported_only_when_a_core_is_emitted() {
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.clone().into(), app.clone(), None);
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app.clone(),
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<Swift>::imports(&plugin, &config),
         vec!["Observation".to_string()]
@@ -823,7 +1128,12 @@ fn observation_is_imported_only_when_a_core_is_emitted() {
 
     let mut without_render = effects;
     without_render[0].variants.retain(|variant| !variant.render);
-    let plugin = CorePlugin::new(&without_render.into(), app, None);
+    let plugin = CorePlugin::new(
+        &without_render.clone().into(),
+        root_effect_of(&registry, &without_render),
+        app,
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<Swift>::imports(&plugin, &config),
         Vec::<String>::new()
@@ -843,7 +1153,12 @@ fn kotlin_imports_coroutines_only_when_it_emits_a_core() {
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.clone().into(), app.clone(), None);
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app.clone(),
+        None,
+    );
     assert!(
         EmitterPlugin::<Kotlin>::imports(&plugin, &config)
             .iter()
@@ -852,7 +1167,12 @@ fn kotlin_imports_coroutines_only_when_it_emits_a_core() {
 
     let mut without_render = effects;
     without_render[0].variants.retain(|variant| !variant.render);
-    let plugin = CorePlugin::new(&without_render.into(), app, None);
+    let plugin = CorePlugin::new(
+        &without_render.clone().into(),
+        root_effect_of(&registry, &without_render),
+        app,
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<Kotlin>::imports(&plugin, &config),
         Vec::<String>::new()
@@ -884,10 +1204,11 @@ fn nothing_is_emitted_for_a_type_that_is_not_the_effect() {
         let mut w = IndentedWriter::new(&mut buffer, IndentConfig::Space(4));
         EmitterPlugin::<Swift>::after_type(&OperationKindPlugin::new(&effects), &mut w, &ctx)
             .expect("should write nothing");
-        EmitterPlugin::<Swift>::after_type(&EffectHandlerPlugin::new(&effects), &mut w, &ctx)
-            .expect("should write nothing");
-        EmitterPlugin::<Swift>::after_type(&CorePlugin::new(&effects, app, None), &mut w, &ctx)
-            .expect("should write nothing");
+        let root_effect = root_effect_of(&registry, &effects);
+        let handler = EffectHandlerPlugin::new(&effects, Some(root_effect.clone()));
+        EmitterPlugin::<Swift>::after_type(&handler, &mut w, &ctx).expect("should write nothing");
+        let core = CorePlugin::new(&effects, root_effect, app, None);
+        EmitterPlugin::<Swift>::after_type(&core, &mut w, &ctx).expect("should write nothing");
     }
 
     assert!(buffer.is_empty(), "expected nothing, got {buffer:?}");
@@ -988,7 +1309,7 @@ fn handler_swift_unit_output() {
     let mut buffer = Vec::new();
     {
         let mut w = IndentedWriter::new(&mut buffer, IndentConfig::Space(4));
-        let plugin = EffectHandlerPlugin::new(&effects.into());
+        let plugin = EffectHandlerPlugin::new(&effects.into(), None);
         EmitterPlugin::<Swift>::after_type(&plugin, &mut w, &ctx).expect("the plugin should write");
     }
     let source = String::from_utf8(buffer).expect("the plugin should write valid UTF-8");
@@ -1040,6 +1361,8 @@ fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
     registry
         .register_type::<ClashFfi>()
         .expect("should register the effect")
+        .register_type::<Request<ClashFfi>>()
+        .expect("should register the request")
         .register_type::<HttpResult>()
         .expect("should register the request output")
         .register_type::<Message>()
@@ -1069,18 +1392,24 @@ fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
 /// emitter gives it.
 #[test]
 fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
-    let source = emit_from::<CSharp, _>(variant_named_like_its_effect(), |w, ctx, effects, app| {
-        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
-        let operation_kind = OperationKindPlugin::new(&effects);
-        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
-        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
-        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
-    });
+    let source = emit_from::<CSharp>(
+        variant_named_like_its_effect(),
+        &|w, ctx, effects, app, root_effect| {
+            let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+            let operation_kind = OperationKindPlugin::new(&effects);
+            let handler = EffectHandlerPlugin::new(&effects, Some(root_effect.clone()));
+            let core = CorePlugin::new(&effects, root_effect.clone(), app.clone(), None);
+            EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+            EmitterPlugin::<CSharp>::after_type(&handler, w, ctx)?;
+            EmitterPlugin::<CSharp>::after_type(&core, w, ctx)
+        },
+    );
 
     for expected in [
         "Shared.Effect.Effect_ => Shared.OperationKind.Request,",
-        "case Shared.Effect.Effect_ effect:",
-        "_ = DispatchEffect(effect.Value, id);",
+        // `Dispatch` has a parameter `effect`, so the binding is `effect_`.
+        "case Shared.Effect.Effect_ effect_:",
+        "_ = DispatchEffect(effect_.Value, id);",
         "case Shared.Effect.Value value:",
         "_handler.Value(value.Value_, new DelegateEffectSink<Message>(item =>",
         "if (request.Effect is Shared.Effect.Render)",
@@ -1111,6 +1440,8 @@ fn effect_named_in_snake_case() -> (Registry, Vec<EffectMeta>) {
     registry
         .register_type::<SnakeFfi>()
         .expect("should register the effect")
+        .register_type::<Request<SnakeFfi>>()
+        .expect("should register the request")
         .register_type::<HttpResult>()
         .expect("should register the request output")
         .register_type::<Event>()
@@ -1136,13 +1467,18 @@ fn effect_named_in_snake_case() -> (Registry, Vec<EffectMeta>) {
 /// emitter gives it.
 #[test]
 fn csharp_refers_to_an_effect_by_its_record() {
-    let source = emit_from::<CSharp, _>(effect_named_in_snake_case(), |w, ctx, effects, app| {
-        let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
-        let operation_kind = OperationKindPlugin::new(&effects);
-        EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
-        EmitterPlugin::<CSharp>::after_type(&EffectHandlerPlugin::new(&effects), w, ctx)?;
-        EmitterPlugin::<CSharp>::after_type(&CorePlugin::new(&effects, app.clone(), None), w, ctx)
-    });
+    let source = emit_from::<CSharp>(
+        effect_named_in_snake_case(),
+        &|w, ctx, effects, app, root_effect| {
+            let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+            let operation_kind = OperationKindPlugin::new(&effects);
+            let handler = EffectHandlerPlugin::new(&effects, Some(root_effect.clone()));
+            let core = CorePlugin::new(&effects, root_effect.clone(), app.clone(), None);
+            EmitterPlugin::<CSharp>::type_body(&operation_kind, w, ctx)?;
+            EmitterPlugin::<CSharp>::after_type(&handler, w, ctx)?;
+            EmitterPlugin::<CSharp>::after_type(&core, w, ctx)
+        },
+    );
 
     for expected in [
         "Shared.MyEffect.Http => Shared.OperationKind.Request,",
@@ -1207,7 +1543,12 @@ fn typescript_imports_a_url_package_by_its_dependency_name() {
     config.update_from(&registry);
     let app = app_meta(&registry);
 
-    let plugin = CorePlugin::new(&effects.into(), app, None);
+    let plugin = CorePlugin::new(
+        &effects.clone().into(),
+        root_effect_of(&registry, &effects),
+        app,
+        None,
+    );
     assert_eq!(
         EmitterPlugin::<TypeScript>::imports(&plugin, &config),
         vec![r#"import { BincodeDeserializer } from "@example/bincode";"#.to_string()]

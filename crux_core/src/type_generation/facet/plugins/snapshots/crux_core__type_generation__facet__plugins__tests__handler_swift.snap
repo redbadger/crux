@@ -64,11 +64,11 @@ public struct EffectDispatcher: Sendable {
         self.resolve = resolve
     }
 
-    public func dispatch(_ request: Request) {
+    /// Route `effect`, the effect of the request `id`, to the `EffectHandler`.
+    public func dispatch(_ effect: Effect, id: UInt32) {
         let handler = self.handler
         let resolve = self.resolve
-        let id = request.id
-        switch request.effect {
+        switch effect {
         case .render(let operation):
             handler.render(operation)
         case .http(let operation):
@@ -89,5 +89,13 @@ public struct EffectDispatcher: Sendable {
                 resolve(id, bytes)
             }
         }
+    }
+}
+
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+extension EffectDispatcher {
+    /// Route `request` to the `EffectHandler`, and resolve it with its `id`.
+    public func dispatch(_ request: Request) {
+        dispatch(request.effect, id: request.id)
     }
 }

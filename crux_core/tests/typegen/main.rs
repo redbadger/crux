@@ -68,6 +68,14 @@ mod facet_effect_named_in_snake_case;
 #[cfg(feature = "facet_typegen")]
 mod facet_effects_in_two_namespaces;
 
+/// An app whose types are all in the namespace `Feature`, as the types of a
+/// package are. Its `Event`, `ViewModel`, effect and operation are in
+/// `Feature`, but `Request` and `Requests` are in ROOT. The handler API goes in
+/// `Feature`, and `Core`, `CoreBridge` and `dispatch(request)` go in ROOT, so
+/// the generated code must build in every shell language.
+#[cfg(feature = "facet_typegen")]
+mod facet_namespaced_root_effect;
+
 /// An app whose effect uses every operation of `crux_http`, `crux_kv` and
 /// `crux_time`, including the deprecated enum-shaped ones. Each capability
 /// crate puts its types in a namespace named after the crate, and the
