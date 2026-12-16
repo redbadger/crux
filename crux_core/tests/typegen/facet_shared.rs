@@ -113,9 +113,8 @@ pub enum OtherEvent {
 #[derive(Facet)]
 pub struct OtherViewModel;
 
-/// A second app over the same effect, for checking that the recorded
-/// [`AppMeta`](crux_core::type_generation::facet::AppMeta) is the first
-/// one's.
+/// A second app over the same effect, for checking that a registry
+/// rejects a second app.
 #[derive(Default)]
 pub struct OtherApp;
 

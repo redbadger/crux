@@ -3,7 +3,7 @@ use std::fs;
 use crux_core::{
     OperationKind,
     type_generation::facet::{
-        BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Format, PackageLocation, TypeGenError,
+        BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Export, Format, PackageLocation, TypeGenError,
         TypeRegistry,
     },
 };
@@ -25,17 +25,73 @@ fn register_app_records_event_and_view_model() {
     let app = generator.app().expect("the app should be recorded");
     assert_eq!(app.event.name, "Event");
     assert_eq!(app.view_model.name, "ViewModel");
+}
 
-    // The generated `Core` uses fixed names, so the first app wins.
-    let generator = registry
-        .register_app::<OtherApp>()
-        .expect("should register the second app")
-        .build()
-        .expect("should build the registry");
+/// The generated `Core` and the bridge types have fixed names, so a
+/// registry holds one app.
+#[test]
+fn a_second_app_is_rejected() {
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_app::<App>()
+        .expect("should register the first app");
 
-    let app = generator.app().expect("the app should be recorded");
-    assert_eq!(app.event.name, "Event");
-    assert_eq!(app.view_model.name, "ViewModel");
+    let Err(TypeGenError::Generation(message)) = registry.register_app::<OtherApp>() else {
+        panic!("expected a generation error for the second app");
+    };
+    assert!(
+        message.contains("a TypeRegistry holds one app"),
+        "unexpected message: {message}"
+    );
+    assert!(
+        message.contains("OtherApp"),
+        "unexpected message: {message}"
+    );
+}
+
+/// An effect that is registered through its own `Export`, and not through
+/// `register_app`, has no `Request` type and no app.
+#[test]
+fn an_effect_without_an_app_is_rejected() {
+    let mut registry = TypeRegistry::new();
+    <super::facet_shared::Effect as Export>::register_types(&mut registry)
+        .expect("should register the effect");
+
+    let Err(TypeGenError::Generation(message)) = registry.build() else {
+        panic!("expected a generation error");
+    };
+    assert!(
+        message.contains("the effect `ROOT::Effect` is registered, but no app is"),
+        "unexpected message: {message}"
+    );
+    assert!(
+        message.contains("TypeRegistry::register_app"),
+        "unexpected message: {message}"
+    );
+}
+
+/// The plugins generate the handler API for one effect, so a registry
+/// holds one effect.
+#[test]
+fn a_second_effect_is_rejected() {
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_app::<App>()
+        .expect("should register the app");
+    <super::facet_clash_test::feature::Effect as Export>::register_types(&mut registry)
+        .expect("should register the second effect");
+
+    let Err(TypeGenError::Generation(message)) = registry.build() else {
+        panic!("expected a generation error");
+    };
+    assert!(
+        message.contains("a TypeRegistry holds one effect"),
+        "unexpected message: {message}"
+    );
+    assert!(
+        message.contains("`ROOT::Effect` and `Feature::Effect`"),
+        "unexpected message: {message}"
+    );
 }
 
 #[test]

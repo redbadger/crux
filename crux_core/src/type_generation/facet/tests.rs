@@ -1,8 +1,14 @@
-use crux_core::{
-    render::RenderOperation,
-    type_generation::facet::{TypeGenError, TypeRegistry},
-};
+//! Checks of the names that [`TypeRegistry::build`] rejects.
+//!
+//! The generated `OperationKind` type and accessor are in every shell, so an
+//! effect variant cannot take the name, in any spelling that a language emits.
+//! `#[effect(facet_typegen)]` cannot make these effects, because two of their
+//! variants carry one operation. The tests record each effect by hand.
+
 use facet::Facet;
+
+use super::{TypeGenError, TypeRegistry};
+use crate::render::RenderOperation;
 
 #[derive(Facet)]
 #[repr(C)]
@@ -41,7 +47,7 @@ fn message_for<'a, E: Facet<'a>>(second: &str) -> Option<String> {
         .register_type::<E>()
         .expect("should register the effect");
     registry
-        .register_effect::<E>()
+        .register_root_effect::<E>()
         .expect("should start recording the effect")
         .variant::<RenderOperation>("Render")
         .expect("Render")
