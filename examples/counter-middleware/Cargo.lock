@@ -584,7 +584,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crux_core"
-version = "0.21.0"
+version = "0.21.0-rc0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "crux_http"
-version = "0.21.0"
+version = "0.21.0-rc0"
 dependencies = [
  "async-trait",
  "crux_core",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "crux_macros"
-version = "0.11.0"
+version = "0.11.0-rc0"
 dependencies = [
  "darling 0.24.1",
  "heck",

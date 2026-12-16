@@ -1,6 +1,6 @@
 [package]
 name = "crux_time"
-version = "0.19.0"
+version = "0.19.0-rc0"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ categories.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"], optional = true }
-crux_core = { version = "0.21.0", path = "../crux_core" }
+crux_core = { version = "0.21.0-rc0", path = "../crux_core" }
 facet.workspace = true
 facet-generate-attrs.workspace = true
 futures = "0.3"
@@ -22,7 +22,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 serde_json = "1.0.154"
-crux_core = { version = "0.21.0", path = "../crux_core", features = [
+crux_core = { version = "0.21.0-rc0", path = "../crux_core", features = [
     "testing",
 ] }
 

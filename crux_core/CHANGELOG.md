@@ -6,52 +6,108 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
-### 🐛 Bug Fixes
-
-- **`crux_core::macros` is now available whenever the `crux_macros` feature is on.**
-  The re-export depended on the `default` feature. A crate that set
-  `default-features = false` and enabled `crux_macros` did not get the module.
-
-## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
+## [0.21.0-rc0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0-rc0) - 2026-12-16
 
 ### 💥 Breaking Changes
 
 - **The serde-based type generation is removed.** The `typegen` feature, the
   `crux_core::type_generation::serde` module and its `crux_core::typegen`
   alias, `Operation::register_types`, the `Export` derive and
-  `#[effect(typegen)]` are all gone, along with the `serde-generate`,
+  `#[effect(typegen)]` are all removed. So are the `serde-generate`,
   `serde-reflection` and `include_dir` dependencies and the bundled
   `typegen_extensions/` runtimes.
 
-  Facet type generation (`facet_typegen`) has been the documented path since
-  0.19 and is now the only one. To move over: enable `facet_typegen` in place
-  of `typegen`, derive `Facet` on the types that cross the bridge, write
-  `#[effect(facet_typegen)]` on the effect enum, and generate from
+  Facet type generation (`facet_typegen`) became the documented path in 0.19,
+  and now it is the only one. To change to it, enable `facet_typegen` in place
+  of `typegen`, and derive `Facet` on the types that cross the bridge. Then
+  write `#[effect(facet_typegen)]` on the effect enum, and generate from
   `TypeRegistry` and `CodeGenerator` as described in
   [Type generation](https://redbadger.github.io/crux/part-4/typegen.html). `#[effect(typegen)]` is now a compile
-  error that says as much, so a crate still on the old path cannot silently
-  lose its generated types.
+  error that tells you this, so a crate that still uses the old path cannot
+  lose its generated types without notice.
 
-  Nothing about the facet path changes in this release, and
-  `Operation::register_types_facet` keeps its name. This closes the last phase
-  of the [type generation RFC](https://redbadger.github.io/crux/rfcs/typegen.html):
-  retiring the legacy backend.
+  `Operation::register_types_facet` keeps its name. This change completes the
+  last phase of the [type generation RFC](https://redbadger.github.io/crux/rfcs/typegen.html),
+  which removes the legacy backend.
+
+- **The types of each capability are in a namespace named after its crate.**
+  `RenderOperation` is in the `crux_core` namespace. The operations and outputs
+  of `crux_http`, `crux_kv` and `crux_time` are each in a namespace named after
+  their crate. Type generation makes one module for each namespace, so a shell
+  file that names a capability type must import the module of that type. These
+  are the modules for `RenderOperation`:
+
+  - Swift: the target `CruxCore`.
+  - Kotlin: the package `<package>.crux_core`.
+  - TypeScript: `shared_types/crux_core`.
+  - C#: the namespace `<Namespace>.CruxCore`.
+
+  Your own types stay in the module that `Config::builder` names. Each
+  capability type now has one home, so effects in different namespaces can
+  carry the same operation. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html)
+  ([#714](https://github.com/redbadger/crux/pull/714)).
+
+- **A `TypeRegistry` holds one app.** `TypeRegistry::register_app` now
+  registers the bridge types `Request` and `Requests` for the effect of the
+  app, and records that effect. `#[effect(facet_typegen)]` no longer registers
+  `Request` and `Requests`. Register the app and its effect only with
+  `register_app`. `TypeRegistry::build` returns an error in these cases:
+
+  - The registry holds an effect but doesn't hold an app. For example, the codegen binary
+    calls `Export::register_types` on the effect, but does not call
+    `register_app`.
+  - The registry holds more than one effect.
+
+  A second call to `register_app` also returns an error. To generate the types
+  of a second app, use a second `TypeRegistry`. `register_app` now requires
+  `A::Effect: EffectFFI`, which `#[effect(facet_typegen)]` implements
+  ([#719](https://github.com/redbadger/crux/pull/719)).
+
+- **Some names are reserved for the generated shell API.**
+  `TypeRegistry::build` returns an error if a shared type has one of these
+  names:
+
+  - In the namespace of the effect: `OperationKind`, `EffectHandler`,
+    `IEffectHandler`, `EffectSink`, `IEffectSink` and `EffectDispatcher`.
+  - In the root namespace: `Core`, `CoreBridge`, `ICoreBridge`, `FfiBridge` and
+    `EffectDispatcherExtensions`.
+
+  The build also returns an error if an effect variant generates the name
+  `OperationKind` in a language. The check uses the name that each language
+  emits. So `operation_kind` and `#[facet(rename = "operation_kind")]` are
+  errors too, because C# spells both as the record `OperationKind`. Rename the
+  type or the variant with `#[facet(rename = "...")]`
+  ([#702](https://github.com/redbadger/crux/pull/702),
+  [#706](https://github.com/redbadger/crux/pull/706),
+  [#720](https://github.com/redbadger/crux/pull/720)).
+
+- **`EffectId`'s field is private.** An FFI bridge that wraps the `u32` that
+  its shell passes back writes `EffectId::from(id)` instead of `EffectId(id)`.
+  You cannot read the number back. The id is opaque, and its only use is to
+  give it back to the bridge. On the wire the id is still a plain `u32`.
+
+- **`ResolveError` is now `#[non_exhaustive]`.** An exhaustive `match` on it
+  needs a `_` arm. After this change, a new variant is not a breaking change.
+
+- **If you resolve a notification through the bridge, the bridge now reports
+  `ResolveError::Never`.** In 0.20 it reported `ResolveError::NotFound`. If a
+  test or other code expects `NotFound` when it resolves a notification, change
+  it to expect `Never`.
 
 ### 🚀 Features
 
 - **Every request now says how many times it expects to be resolved.** The core
-  has always known — `notify_shell` builds a request nothing will answer,
-  `request_from_shell` one that takes a single response, `stream_from_shell` one
-  that takes a sequence — but there was no way to ask. The new `OperationKind`
-  makes it explicit:
+  always knew this. `notify_shell` builds a request that nothing answers,
+  `request_from_shell` builds one that takes a single response, and
+  `stream_from_shell` builds one that takes a sequence. Until now, there was no
+  way to ask. The new `OperationKind` makes this explicit:
 
   ```rust
   pub enum OperationKind { Notify, Request, Stream }
   ```
 
-  and it can be read wherever a request is held:
+  You can read it wherever you hold a request:
 
   ```rust
   // the typed lane
@@ -61,12 +117,12 @@ and this project adheres to
   let kind = resolver.kind();              // OperationKind
   ```
 
-  The middleware one closes a gap: `EffectResolver`'s documentation has always
-  said to call `resolve` once for a one-shot effect and repeatedly for a
-  streaming one, without offering any way to tell which you were holding.
+  The middleware accessor fills a gap. The documentation of `EffectResolver`
+  always said to call `resolve` once for a one-shot effect and many times for a
+  streaming one, but it didn't give a way to tell which kind of effect you held.
 
 - **Operations can declare their operation kind.** `Operation` gains a `KIND`
-  associated constant, and the new `crux_core::operation` module the three
+  associated constant. The new `crux_core::operation` module has the three
   marker traits that go with it:
 
   ```rust
@@ -80,28 +136,28 @@ and this project adheres to
   impl operation::Notify for Publish {}
   ```
 
-  An operation that declares a kind can only be sent with the constructor that
-  matches it — `notify_shell` for `Notify`, `request_from_shell` for `Request`,
-  `stream_from_shell` for `Stream`. The wrong one is a compile error:
+  You can send an operation that declares a kind only with the constructor that
+  matches it: `notify_shell` for `Notify`, `request_from_shell` for `Request`
+  and `stream_from_shell` for `Stream`. The wrong constructor is a compile
+  error:
 
   ```text
   error[E0080]: evaluation panicked: this operation does not declare
   OperationKind::Request; send it with notify_shell or stream_from_shell instead
   ```
 
-  The check is a constant evaluated after monomorphisation, so it is reported
-  when the code is built — by `cargo build`, `cargo test` or
-  `cargo clippy --all-targets` — rather than by `cargo check`.
+  The check is a constant that the compiler evaluates after monomorphisation.
+  So `cargo build`, `cargo test` and `cargo clippy --all-targets` report it,
+  but `cargo check` does not.
 
-  `RenderOperation` now declares `Notify`. Everything else is unchanged:
-  `KIND` defaults to `None`, which means "the call site decides", so every
-  existing `Operation` implementation keeps compiling and keeps behaving
-  exactly as it did. Nothing changes on the wire, and no generated shell code
-  changes.
+  `RenderOperation` now declares `Notify`. Nothing else changes. `KIND`
+  defaults to `None`, which means "the call site decides", so every existing
+  `Operation` implementation continues to compile and to behave as it did.
+  Nothing changes on the wire, and no generated shell code changes.
 
 - **`#[derive(Operation)]` is re-exported as `crux_core::macros::Operation`.**
   It writes the `Operation` implementation, the `KIND` constant and the marker
-  trait for you, so a capability author declares an operation in one place:
+  trait, so a capability author declares an operation in one place:
 
   ```rust
   use crux_core::macros::Operation;
@@ -115,9 +171,10 @@ and this project adheres to
 
   See the `crux_macros` changelog for the full description.
 
-- **`TypeRegistry::register_effect` records what type generation needs to know
-  about each effect variant** — the kind it declares and the type its request
-  resolves with — and `CodeGenerator::effects` reads it back:
+- **`CodeGenerator::effects` tells what type generation knows about each
+  effect variant.** For each variant, it gives the operation kind that the
+  operation declares and the type with which its request resolves.
+  `TypeRegistry::register_app` records this data for the effect of the app:
 
   ```rust
   let generator = TypeRegistry::new().register_app::<App>()?.build()?;
@@ -125,16 +182,15 @@ and this project adheres to
   // ident: "Get", kind: Some(OperationKind::Request), output: Some(TypeName("GetResult"))
   ```
 
-  `#[effect(facet_typegen)]` calls it for you.
-
-- **Type generation now emits the operation kinds and a typed effect handler API
-  for every shell language.** Facet type generation (`facet_typegen`) adds
-  these declarations alongside the generated `Effect`, in Swift, Kotlin,
-  TypeScript and C#. A shell implements the handler; the dispatcher resolves
-  each request for it, so there is no `resolve` left to call the wrong number of
-  times or with bytes of the wrong type — a notification is not resolved at
-  all, a request once with whatever the handler returned, and a stream once per
-  item its sink receives.
+- **Type generation emits the operation kinds and a typed effect handler API
+  for each shell language.** Facet type generation (`facet_typegen`) adds these
+  declarations next to the generated `Effect`, in Swift, Kotlin, TypeScript and
+  C#. A shell implements `EffectHandler`, and `EffectDispatcher` resolves each
+  request for it. So the shell doesn't call `resolve` at all, and it can't resolve
+  a request the wrong number of times or with bytes of the wrong type.
+  `EffectDispatcher` does not resolve a notification. It resolves a request
+  once, with the value that the handler returns. It resolves a stream once for
+  each item that the sink of the handler receives.
 
   Swift:
 
@@ -148,14 +204,18 @@ and this project adheres to
   public struct EffectSink<Item>: Sendable { public func send(_ item: Item) }
 
   public protocol EffectHandler: Sendable {
-      func render(_ operation: RenderOperation)
-      func http(_ operation: HttpRequest) async -> HttpResult
+      func render(_ operation: CruxCore.RenderOperation)
+      func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult
       func subscribe(_ operation: Subscribe, into sink: EffectSink<Message>)
   }
 
   public struct EffectDispatcher: Sendable {
       public init(handler: any EffectHandler,
                   resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void)
+      public func dispatch(_ effect: Effect, id: UInt32)
+  }
+
+  extension EffectDispatcher {
       public func dispatch(_ request: Request)
   }
   ```
@@ -167,57 +227,60 @@ and this project adheres to
   export function effectOperationKind(effect: Effect): OperationKind | undefined;
 
   export interface EffectHandler {
-      render(operation: RenderOperation): void;
-      http(operation: HttpRequest): Promise<HttpResult>;
+      render?(operation: CruxCore.RenderOperation): void;
+      http(operation: CruxHttp.HttpRequest): Promise<CruxHttp.HttpResult>;
       subscribe(operation: Subscribe, sink: EffectSink<Message>): void;
   }
 
   export class EffectDispatcher {
       constructor(handler: EffectHandler,
                   resolve: (id: uint32, bytes: Uint8Array) => void);
-      public dispatch(request: Request): void;
+      public dispatch(request: { readonly id: uint32; readonly effect: Effect }): void;
+      public dispatch(effect: Effect, id: uint32): void;
   }
   ```
 
   Kotlin gets `enum class OperationKind`, a `val Effect.operationKind` extension
   property, `fun interface EffectSink<in T>`, an `EffectHandler` interface
   whose request methods are `suspend`, and
-  `class EffectDispatcher(handler, resolve)` with `suspend fun dispatch`. C#
-  gets `enum OperationKind`, an `OperationKind?` property on the `Effect` record,
-  `IEffectSink<in T>`, `IEffectHandler` with `Task<T>` request methods, and
-  `sealed class EffectDispatcher`.
+  `class EffectDispatcher(handler, resolve)` with `suspend fun dispatch(effect, id)`.
+  C# gets `enum OperationKind`, an `OperationKind?` property on the `Effect`
+  record, `IEffectSink<in T>`, `IEffectHandler` with `Task<T>` request methods,
+  and `sealed class EffectDispatcher` with `Dispatch(effect, id)`.
 
-  An operation that declares no kind keeps the shape it has today: its handler
-  method is handed the request id and a `resolve` callback taking raw bytes, so
-  a shell can adopt the handler API before every capability it uses has
-  migrated.
+  `OperationKind`, `EffectSink`, `EffectHandler` and `EffectDispatcher` are in
+  the module of the effect. `dispatch(request)` is in the module of `Request`,
+  which is the root module. It is an extension in Swift, an extension function
+  in Kotlin and an extension method of the class `EffectDispatcherExtensions`
+  in C#. In TypeScript, it is an overload of `dispatch`. A Kotlin file in a
+  different package must import `<package>.dispatch`. A C# file must have a
+  `using` directive for the namespace of `Request`.
 
-  This is purely additive — nothing that was generated before has changed, and
-  a shell that matches on `Effect` and calls `resolve` by hand carries on
-  working. If the handler API is in the way, turn it off with
-  `CodeGenerator::without_effect_handlers()`; `OperationKind` and the
-  `operationKind` accessor are emitted regardless, because a shell dispatching
-  by hand still has to know how many times to resolve each effect. The
-  generated names (`OperationKind`, `EffectSink`/`IEffectSink`,
-  `EffectHandler`/`IEffectHandler`, `EffectDispatcher`) are now reserved:
-  `TypeRegistry::build` reports an error if a shared type or an effect variant
-  claims one. For a variant, the check uses the name that each language emits,
-  so `operation_kind` and `#[facet(rename = "operation_kind")]` are rejected
-  too: C# spells both as the record `OperationKind`.
+  If an operation doesn't declare a kind, its handler method gets the request id and
+  a `resolve` callback that takes raw bytes. So a shell can use the handler
+  API before each capability that it uses declares its operation kinds.
+
+  A shell that matches on `Effect` and calls `resolve` itself continues to
+  work. To turn off the handler API, call
+  `CodeGenerator::without_effect_handlers()`. Type generation emits
+  `OperationKind` and the `operationKind` accessor in all cases, because a shell
+  that dispatches effects itself must know how many times to resolve each
+  effect.
 
   The plugins use the `after_type` plugin hook of `facet_generate`, which
   fires for every top-level type, and the helpers that it exposes for them.
 
-- **Type generation also emits a shell-side `Core`.** With the handler API in
-  place, what every shell still wrote by hand was the same loop: serialize the
-  `Event`, call the core's `update`, deserialize the `Requests`, re-read the view
-  on `Render`, dispatch the rest, and on each resolve call the core's `resolve`
-  and loop over what it returns. Beside `EffectHandler` and `EffectDispatcher`,
-  every generated package now carries a `CoreBridge` protocol/interface
-  (`ICoreBridge` in C#) over bytes — `update(event)`, `resolve(id, output)` and
-  `view()` — and a `Core` that owns that loop. The shell writes a few-line
-  adapter from BoltFFI's `CoreFfi` to `CoreBridge` (or a fake, for previews and
-  tests), an `EffectHandler` for the platform work, and is done.
+- **Type generation also emits a shell-side `Core`.** Even with the handler API,
+  every shell still wrote the same loop by hand. The loop serializes the
+  `Event`, calls the core's `update` and deserializes the `Requests`. It
+  re-reads the view on `Render` and dispatches the other requests. On each
+  resolve, it calls the core's `resolve` and loops over what that returns.
+  Beside `EffectHandler` and `EffectDispatcher`, every generated package now
+  has a `CoreBridge` protocol or interface (`ICoreBridge` in C#) over bytes,
+  with `update(event)`, `resolve(id, output)` and `view()`. It also has a
+  `Core` that owns the loop. The shell writes an adapter of a few lines from
+  BoltFFI's `CoreFfi` to `CoreBridge` (or a fake, for previews and tests) and
+  an `EffectHandler` for the platform work, and doesn't need anything more.
 
   Swift:
 
@@ -239,40 +302,43 @@ and this project adheres to
   ```
 
   The Swift `Core` is `@Observable`, so a SwiftUI shell puts it in the
-  environment and reads `core.view`; it alone requires iOS 17 / macOS 14,
-  while the handler API keeps its iOS 13 / macOS 10.15 bar. Kotlin gets
-  `interface CoreBridge` and `class Core(bridge, handler, scope:
-  CoroutineScope)` exposing `val view: StateFlow<ViewModel>`; TypeScript gets
-  `interface CoreBridge` and `class Core(bridge, handler, onView)` with
-  `update`, `process(requests)` and `processBytes(bytes)`; C# gets
-  `ICoreBridge` and `sealed class Core(bridge, handler)`, which implements
-  `INotifyPropertyChanged` and raises `PropertyChanged` for `View`, with
-  `Update` and two `Process` overloads. `process(bytes)` is there for the
-  requests middleware pushes to the shell asynchronously.
+  environment and reads `core.view`. Only the Swift `Core` requires iOS 17 /
+  macOS 14. The handler API keeps its iOS 13 / macOS 10.15 minimum.
 
-  `Core` handles `Render` itself — it re-reads the view, holds it and
-  publishes it — so **`EffectHandler.render` now has a default that does nothing**
-  in all four languages (a Swift protocol extension, a Kotlin or C# default
-  method, an optional member in TypeScript). Implement it only if you drive
-  `EffectDispatcher` without `Core`. `Core` is emitted only when the effect
-  enum has a `crux_core::render::RenderOperation` variant;
-  `CodeGenerator::without_core()` turns it off and leaves the handler API, and
-  `without_effect_handlers()` turns off both. `Core`, `CoreBridge` and
-  `ICoreBridge` join the reserved names. The generated Kotlin needs
-  `kotlinx-coroutines-core`, so add it to the Gradle module that compiles it.
+  - Kotlin gets `interface CoreBridge` and `class Core(bridge, handler, scope:
+    CoroutineScope)`, which exposes `val view: StateFlow<ViewModel>`.
+  - TypeScript gets `interface CoreBridge` and `class Core(bridge, handler, onView)`
+    with `update`, `process(requests)` and `processBytes(bytes)`.
+  - C# gets `ICoreBridge` and `sealed class Core(bridge, handler)`, with
+    `Update` and two `Process` overloads. It implements
+    `INotifyPropertyChanged` and raises `PropertyChanged` for `View`.
 
-  Kotlin type generation no longer writes a `build.gradle.kts` into the
-  generated directory, and it removes a file that an earlier version wrote.
-  Kotlin 2.4 tries to compile a `.kts` file in a source directory as a script,
-  so that file broke shells that add the generated directory to `srcDirs`.
+  `process(bytes)` is for the requests that middleware pushes to the shell
+  asynchronously.
 
-  `TypeRegistry::register_app` now records the app's `Event` and `ViewModel`
-  types as an `AppMeta`, read back with `CodeGenerator::app()`, and
+  `Core` handles `Render` itself (it re-reads the view, holds it and
+  publishes it), so **`EffectHandler.render` now has a default that doesn't do anything**
+  in all four languages. The default is a Swift protocol extension, a Kotlin or
+  C# default method, or an optional member in TypeScript. Implement
+  `render` only if you drive `EffectDispatcher` without `Core`. Type generation
+  emits `Core` only when the effect enum has a
+  `crux_core::render::RenderOperation` variant. `CodeGenerator::without_core()`
+  turns off `Core` and keeps the handler API. `without_effect_handlers()` turns
+  off both. The generated Kotlin needs `kotlinx-coroutines-core`, so add it to
+  the Gradle module that compiles the generated code.
+
+  `CoreBridge` and `Core` are in the module of `Request`, which is the root
+  module. So if the effect is in a namespace, they are in a different module
+  from the effect ([#720](https://github.com/redbadger/crux/pull/720)).
+
+  `TypeRegistry::register_app` records the `Event` and `ViewModel` types of the
+  app as an `AppMeta`. `CodeGenerator::app()` gives this `AppMeta`.
   `EffectVariantMeta` gains `render: bool`.
 
-- **Type generation can bridge `Core` to BoltFFI's bindings itself.** Tell the
-  `CodeGenerator` where BoltFFI put its output and the adapter is generated
-  too, so a shell constructs `Core` from nothing but its `EffectHandler`:
+- **Type generation can bridge `Core` to BoltFFI's bindings itself.** If you
+  tell the `CodeGenerator` where BoltFFI put its output, type generation also
+  generates the adapter. A shell then constructs `Core` from only its
+  `EffectHandler`:
 
   ```rust,ignore
   TypeRegistry::new().register_app::<App>()?.build()?.boltffi(
@@ -284,29 +350,33 @@ and this project adheres to
   )
   ```
 
-  Each language is opted in on its own; one you do not name is unchanged. For
-  a named language the generated module gains `FfiBridge` — `CoreBridge` over
-  `CoreFfi`, with the Swift `Data` conversion and `@unchecked Sendable` where
-  they belong — and `Core` gains `Core(handler:)` in Swift, `Core(handler,
-  scope)` in Kotlin, `static async create(handler, onView)` in TypeScript
-  (it awaits the wasm module's `initialized` promise) and `Core(handler)` in
-  C#. `BoltFfi::class(..)` renames the exported class; `swift_package(..)`,
-  `kotlin_package(..)` and `csharp_namespace(..)` cover non-default layouts.
-  `CoreBridge` and the two-argument constructors are still emitted for fakes
-  and for FFI shapes the bridge does not cover, such as the middleware
-  examples' `CoreFfi::new(shell)`.
+  You opt in each language separately. A language that you do not name does
+  not change. For a named language, the module of `Core` gains `FfiBridge`.
+  No other module gets it
+  ([#610](https://github.com/redbadger/crux/pull/610)). `FfiBridge` is
+  `CoreBridge` over `CoreFfi`, with the Swift `Data` conversion and
+  `@unchecked Sendable` where they belong. `Core` gains `Core(handler:)` in
+  Swift, `Core(handler, scope)` in Kotlin, `static async create(handler, onView)`
+  in TypeScript (it awaits the `initialized` promise of the wasm module) and
+  `Core(handler)` in C#. `BoltFfi::class(..)` renames the exported class.
+  `swift_package(..)`, `kotlin_package(..)` and `csharp_namespace(..)` set
+  layouts that are not the default. Type generation still emits `CoreBridge`
+  and the two-argument constructors, for fakes and for FFI shapes that the
+  bridge does not cover, such as `CoreFfi::new(shell)` in the middleware
+  examples.
 
-  Two build consequences. The generated Swift package now depends on BoltFFI's
-  (`.package(path: "../Shared")` and the product on its target) and needs a
-  `platforms:` floor no lower than that package's, set with
+  The bridge has two consequences for the build. First, the generated Swift
+  package now depends on BoltFFI's package (`.package(path: "../Shared")` and the
+  product on its target). It needs a `platforms:` floor no lower than that
+  package's floor. Set the floor with
   `Config::builder(..).platform(".iOS(.v16)")`, a new `Config` setting that
-  works with or without the bridge; your app target no longer has to link the
-  BoltFFI package directly. The generated TypeScript `package.json` depends on
-  the wasm package, so run `boltffi pack wasm` before typegen. `FfiBridge`
-  joins the reserved names, and a `boltffi(..)` configuration with no `Core`
-  to bridge (`without_core()`, no registered app, or no `Render` variant) is
-  an error rather than a no-op. Requires `facet_generate` with the
-  companion-file and manifest hooks.
+  works with or without the bridge. Your app target no longer has to link the
+  BoltFFI package directly. Second, the generated TypeScript `package.json`
+  depends on the wasm package, so run `boltffi pack wasm` before type generation.
+
+  A `boltffi(..)` configuration that doesn't have a `Core` to bridge
+  (`without_core()`, no registered app, or no `Render` variant) is an error.
+  Type generation doesn't silently ignore it.
 
 - **Each `EffectHandler` method carries the doc comment of its operation.**
   Type generation writes the doc of the operation type on its method in the
@@ -316,21 +386,24 @@ and this project adheres to
   from the operation's `Shape`, so it now requires `Op: Facet`. Every
   operation that an effect carries already implements `Facet`.
 
-- **Request ids are structured, so a bad resolve says what is wrong with it.**
-  An `EffectId` was a bare counter. The bridge now encodes into each id the
-  effect variant the request carries, whether the shell resolves it once or
-  many times, and a sequence number that is not reused when the request
-  completes. Id `0` is reserved: every notification is issued that one id, and
-  nothing is stored for it. The layout is private to the bridge and may change
-  in any release; a shell resolves with the id exactly as it arrived.
+- **The operations of an effect go into the namespace of the effect.** If an
+  effect has its own `#[facet(fg::namespace = "...")]`, `#[effect(facet_typegen)]`
+  registers its operations and their outputs in that namespace. An operation or
+  output with its own namespace keeps it. The new
+  `TypeRegistry::register_in_namespace_of` does this, and the macro calls it
+  ([#711](https://github.com/redbadger/crux/pull/711)).
 
-  **`EffectId`'s field is private.** An FFI bridge that wraps the `u32` its
-  shell passes back writes `EffectId::from(id)` instead of `EffectId(id)`.
-  There is no way to read the number back out: it is opaque, and only good for
-  handing back to the bridge. On the wire the id is still a plain `u32`.
+- **Request ids are structured, so a bad resolve tells you what is wrong.**
+  An `EffectId` was a bare counter. Now the bridge encodes three things into
+  each id: the effect variant that the request carries, whether the shell
+  resolves it once or many times, and a sequence number. The bridge does not
+  reuse the sequence number when the request completes. Id `0` is reserved.
+  Every notification gets that one id, and the bridge doesn't store anything for it.
+  The layout is private to the bridge and can change in any release. A shell
+  resolves with the id exactly as it arrived.
 
-  The bridge checks each id before it deserializes anything, and
-  `ResolveError` gains three variants to report what it finds:
+  The bridge checks each id before it deserializes anything. `ResolveError`
+  gains three variants to report what the bridge finds:
 
   ```text
   Attempted to resolve a request that is not expected to be resolved.  // id 0
@@ -342,16 +415,13 @@ and this project adheres to
   `WrongEffect` carries both sides as `EffectVariant { index, name }`, and
   `NoSuchEffect` names the effect type.
 
-  `NotFound` now means only what it says — never issued, or already resolved.
-  Resolving a notification used to report `NotFound` and now reports
-  `ResolveError::Never`. `ResolveError` is also `#[non_exhaustive]`, so later
-  additions are not breaking.
+  `NotFound` now means only what it says: the id wasn't issued, or the
+  request is already resolved.
 
   `EffectFFI` gains a defaulted `variant_index()` method, a `VARIANT_COUNT`
-  constant and a `variant_name(index)` function, all of which `#[effect]`
-  overrides; a hand-written implementation keeps compiling, its ids simply
-  carry variant index zero, and its errors number variants instead of naming
-  them.
+  constant and a `variant_name(index)` function. `#[effect]` overrides all
+  three. A hand-written implementation continues to compile. Its ids carry
+  variant index zero, and its errors give variant numbers instead of names.
 
 - **`CodeGenerator::typescript_version` sets the TypeScript version of the
   generated package.** `CodeGenerator::typescript` writes `typescript` as the
@@ -361,37 +431,104 @@ and this project adheres to
   `^7.0.2` (it was `^5.8.3`), which agrees with the web shells in the examples.
   The constant `DEFAULT_TYPESCRIPT_VERSION` holds the default range.
 
+- **`CommandContext::try_spawn` spawns a task, or tells you that it cannot.**
+  It returns `SpawnError::CommandDropped` if the command no longer exists.
+  `CommandContext::spawn` panics in that case. `crux_core::command` now exports
+  `SpawnError` and `JoinHandle`
+  ([#576](https://github.com/redbadger/crux/pull/576)).
+
+- **The docs state how long a command lives and what an abort cancels.** Each
+  call to `App::update` starts a command with its own lifetime. An
+  `AbortHandle` cancels the tasks of the command and the subcommands that it
+  composes. If you abort a composed subcommand, its parent continues after the
+  subcommand is cleaned up. If you abort the command that holds a `.then`, the
+  next command of the `.then` does not start. `map_event` and `map_effect` keep
+  the lifetime of the command that they map. An abort handle that you get
+  before the map still controls the original command. `first.then(second)`
+  starts `second` after `first` and the tasks that it owns finish. It does not
+  wait for the app to process the events of `first`. Cancellation does not
+  remove events that are already in the queue, and it does not stop work that
+  the shell already started
+  ([#576](https://github.com/redbadger/crux/pull/576)).
+
 ### 🐛 Bug Fixes
 
-- **Two shared types that generate the same name are now an error.** The type
-  registry used to keep whichever it met first and drop the other without a
-  word, so an app's own `ListKeys` beside `crux_kv`'s `ListKeys` produced a
-  single generated `ListKeys` and shells that failed to compile far from the
-  cause ([#601](https://github.com/redbadger/crux/issues/601)). `TypeRegistry`
-  now rejects the pair at registration, naming both Rust types and the fix:
-  rename one with `#[facet(rename = "...")]` or give it its own namespace. This
-  holds for types registered directly, and for types reached through a field
-  or variant. The check lives in `facet_generate` ([redbadger/facet-generate#137](https://github.com/redbadger/facet-generate/pull/137)).
-- **`CodeGenerator::typescript` fails when `pnpm install` or `tsc` does.** It
-  ran both on the generated package but ignored their exit status, so a module
-  that didn't type-check was only noticed by the shell's build
-  ([#602](https://github.com/redbadger/crux/issues/602)). It now returns the
+- **`crux_core::macros` is now available whenever the `crux_macros` feature is on.**
+  The re-export depended on the `default` feature. A crate that set
+  `default-features = false` and enabled `crux_macros` did not get the module
+  ([#682](https://github.com/redbadger/crux/pull/682)).
+- **An abort takes effect while the tasks of a command wait.** An abort, or a
+  task spawned from outside the command, now wakes the command, so the
+  executor sees the change at once. Before, the executor saw it only at the
+  next poll of the command. A `JoinHandle` now wakes when its task is aborted
+  or when the command that owns the task is dropped, also if the task waits. A
+  `JoinHandle` no longer misses the end of a task that finishes while the
+  handle registers. `JoinHandle::abort` doesn't do anything after the task finishes
+  ([#576](https://github.com/redbadger/crux/pull/576)).
+- **Two shared types that generate the same name are now an error.** Before,
+  the type registry kept the type that it found first and silently dropped the
+  other. For example, an app's own `ListKeys` beside `crux_kv`'s `ListKeys`
+  gave a single generated `ListKeys`, and shells failed to compile far from
+  the cause ([#601](https://github.com/redbadger/crux/issues/601)). Now
+  `TypeRegistry` rejects the pair at registration. The error names both Rust
+  types and the fix: rename one with `#[facet(rename = "...")]` or give it its
+  own namespace. The check applies to types that you register directly, and
+  to types that it finds through a field or variant. The check is in
+  `facet_generate` ([redbadger/facet-generate#137](https://github.com/redbadger/facet-generate/pull/137)).
+- **`CodeGenerator::typescript` fails when `pnpm install` or `tsc` fails.**
+  Before, it ran both on the generated package but ignored their exit status,
+  so only the shell's build found a module that did not type-check
+  ([#602](https://github.com/redbadger/crux/issues/602)). Now it returns the
   new `TypeGenError::CommandFailed`, with the command and its exit status.
-  Their output is still printed, so `tsc`'s diagnostics appear above the
-  error. If the generated `package.json` depends on a package that hasn't
-  been built yet, such as a BoltFFI wasm package, build that first:
-  `pnpm install` failing is now an error too.
+  It still prints their output, so `tsc`'s diagnostics appear above the
+  error. If `pnpm install` fails, that is now an error too. If the generated
+  `package.json` depends on a package that is not built yet, such as a BoltFFI
+  wasm package, build that package first.
+- **Node.js can resolve the generated TypeScript package.** The generated
+  `package.json` now has `main`, `types` and an `exports` map. The map covers
+  the package, `./bincode`, `./serde`, `./package.json` and each generated
+  module, for example `shared_types/app`. Before each run,
+  `CodeGenerator::typescript` deletes `node_modules`, `pnpm-lock.yaml` and
+  `tsconfig.tsbuildinfo` in the output directory, so a lockfile from an earlier
+  build cannot make a frozen `pnpm install` fail.
+- **Kotlin type generation no longer writes a `build.gradle.kts`** into the
+  generated directory, and it removes a file that an earlier version wrote.
+  Kotlin 2.4 tries to compile a `.kts` file in a source directory as a script,
+  so that file broke shells that add the generated directory to `srcDirs`.
 - **A type that only the generated shell API names is imported (Swift,
   TypeScript).** The effect dispatcher and `EffectHandler` name each
-  operation's output, and `Core` names the app's event and view model. When
-  one of those lived in a namespace nothing else in the app module referred
-  to, the generated Swift had no `import` or target dependency for it, and the
-  TypeScript no `import * as`, so neither built
+  operation's output, and `Core` names the app's event and view model. Before,
+  one of those types could be in a namespace that nothing else in the app
+  module used. Then the generated Swift didn't have an `import` or a target
+  dependency for it, and the TypeScript didn't have an `import * as`, so
+  neither built
   ([#614](https://github.com/redbadger/crux/issues/614)). The plugins now
   declare those types to `facet_generate`, which adds the import, and in Swift
   includes the dependency in its check for cycles between targets
   ([redbadger/facet-generate#173](https://github.com/redbadger/facet-generate/pull/173)).
+- **The generated shell API builds in more cases.** These fixes apply to the
+  effect handler API and `Core`, which are new in this release:
 
+  - The generated code names the event, the view model and each output the
+    way the emitter of each language does. Before, a C# `Core` could
+    serialize an event in the root namespace as a class, and an output that is
+    a unit enum in a different namespace did not build
+    ([#603](https://github.com/redbadger/crux/issues/603),
+    [#613](https://github.com/redbadger/crux/pull/613)).
+  - The generated code declares each output format that the effect handler
+    needs, for example the helpers for `Option<u64>`. Before, such an output
+    did not build in Swift, Kotlin or TypeScript
+    ([#728](https://github.com/redbadger/crux/pull/728)).
+  - In Swift, a request with a unit output does not bind its output to a
+    constant, so the compiler doesn't give a warning
+    ([#655](https://github.com/redbadger/crux/issues/655),
+    [#683](https://github.com/redbadger/crux/pull/683)).
+  - The check for reserved names looks in the namespace of the effect, not
+    only in the root namespace
+    ([#701](https://github.com/redbadger/crux/issues/701),
+    [#702](https://github.com/redbadger/crux/pull/702)).
+  - If the effect is in a namespace, the code builds in all four languages
+    ([#720](https://github.com/redbadger/crux/pull/720)).
 - **The bridge ignores a late item for a stream.** If the core no longer
   listens to a stream, `Bridge::resolve` returns `Ok(())` for a new item on
   that stream. Before, it returned `ResolveError::FinishedMany`. An FFI
@@ -413,13 +550,22 @@ and this project adheres to
 
 ### ⚙️ Miscellaneous Tasks
 
-- **Facet type generation now requires `facet_generate` 0.22.7.** Only the
-  `facet_typegen` feature is affected; every other feature of this crate is
-  unchanged.
-- Requires `crux_macros` 0.11, which carries `#[derive(Operation)]`.
-- Released in lockstep with `crux_http` 0.21, `crux_kv` 0.15 and `crux_time`
-  0.19. The two capability crates deprecate their enum APIs in favour of the
-  per-operation types; see their changelogs and the
+- **Facet type generation now requires `facet_generate` 0.23.1.** Only the
+  `facet_typegen` feature is affected.
+- **`crux_core` depends on `facet-generate-attrs` 0.19.0** for the namespace
+  attribute on `RenderOperation`. If your crate also depends on
+  `facet-generate-attrs`, take it from the same source as `facet_generate`
+  (both from crates.io, or both from the same git revision). If not, type
+  generation cannot read the namespace attribute and fails with
+  `bad attribute format`.
+- **The crate docs describe BoltFFI 0.32.** Call `boltffi::scaffolding!()` once
+  at the root of the crate, and put `#[boltffi::export]` on the `CoreFfi`
+  struct as well as on its `impl` block
+  ([#685](https://github.com/redbadger/crux/pull/685)).
+- `crux_core` requires `crux_macros` 0.11, which carries `#[derive(Operation)]`.
+- `crux_core` is released in lockstep with `crux_http` 0.21, `crux_kv` 0.15
+  and `crux_time` 0.19. `crux_kv` and `crux_time` deprecate their enum APIs in
+  favour of the per-operation types. See their changelogs and the
   [migration guide](https://redbadger.github.io/crux/guide/migrate-per-operation-types.html).
 
 ## [0.20.0](https://github.com/redbadger/crux/compare/crux_core-v0.19.0...crux_core-v0.20.0) - 2026-08-06
