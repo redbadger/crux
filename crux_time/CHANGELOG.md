@@ -6,7 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.19.0-rc0](https://github.com/redbadger/crux/compare/crux_time-v0.18.0...crux_time-v0.19.0-rc0) - 2026-12-16
+
+### 💥 Breaking Changes
+
+- **The `typegen` feature is removed**, together with the serde-based type
+  generation in `crux_core` 0.21. Enable this crate's `facet_typegen` feature
+  instead. The types that it sends over the bridge already derive `Facet`. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html).
+
+- **The types of `crux_time` are in the `crux_time` namespace.** The operations,
+  their outputs and the types in them are in this namespace. The types of the
+  deprecated enum API are in it too. Type generation makes one module for each
+  namespace, so a shell file that names one of these types must import the
+  module:
+
+  - Swift: the target `CruxTime`.
+  - Kotlin: the package `<package>.crux_time`.
+  - TypeScript: `shared_types/crux_time`.
+  - C#: the namespace `<Namespace>.CruxTime`.
+
+  Nothing changes on the wire. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html)
+  ([#714](https://github.com/redbadger/crux/pull/714)).
 
 ### 🚀 Features
 
@@ -42,21 +64,10 @@ and this project adheres to
   The generated `EffectHandler` shows this doc on the method for each
   operation.
 
-## [0.19.0](https://github.com/redbadger/crux/compare/crux_time-v0.18.0...crux_time-v0.19.0) - 2026-09-06
-
-### 💥 Breaking Changes
-
-- **The `typegen` feature is removed**, together with the serde-based type
-  generation in `crux_core` 0.21. Enable this crate's `facet_typegen` feature
-  instead; the types it sends over the bridge already derive `Facet`. See
-  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html).
-
-### 🚀 Features
-
 - **One type per time operation, in the new `crux_time::operation` module, and a
-  `clock::Time` capability that sends them.** `TimeRequest` has one output type —
-  `TimeResponse` — for all four of its variants, so the capability has to check that
-  the shell answered the question it was asked:
+  `clock::Time` capability that sends them.** `TimeRequest` has one output type
+  (`TimeResponse`) for all four of its variants, so the capability has to check that
+  the shell answered the request that it sent:
 
   ```rust
   // before
@@ -67,8 +78,8 @@ and this project adheres to
   };
   ```
 
-  Each operation is now its own type with exactly one output, so there is nothing to
-  check:
+  Now each operation is its own type with exactly one output, so the capability
+  doesn't have anything to check:
 
   ```rust
   // after
@@ -83,58 +94,62 @@ and this project adheres to
   let (timer, handle) = Time::notify_after(Duration::from_secs(1));
   ```
 
-  `clock::Time` has the same three methods as the root `Time` — `now`, `notify_at`,
-  `notify_after` — with the same signatures, and shares `TimerHandle`,
-  `CompletedTimerHandle`, `TimerOutcome`, `TimerId`, `Instant` and `Duration` with it.
-  Its bounds are per method, so an app's `Effect` only has to carry the operations it
-  actually uses.
+  `clock::Time` has the same three methods as the root `Time` (`now`, `notify_at`
+  and `notify_after`), with the same signatures. It shares `TimerHandle`,
+  `CompletedTimerHandle`, `TimerOutcome`, `TimerId`, `Instant` and `Duration` with
+  the root `Time`. Its bounds are per method, so an app's `Effect` has to carry only
+  the operations that it uses.
 
-  The new capability keeps the name `Time` and lives in the `clock` module, so the
-  two coexist: `crux_time::Time` is the enum API and `crux_time::clock::Time` is the
-  per-operation one. The next breaking release removes the root type and re-exports
-  `clock::Time` in its place, so code written against `crux_time::clock::Time` will
-  not need to change.
+  The new capability keeps the name `Time` and is in the `clock` module, so the two
+  capabilities can exist together. `crux_time::Time` is the enum API, and
+  `crux_time::clock::Time` is the per-operation API. The next breaking release
+  removes the root type and re-exports `clock::Time` in its place. Code that uses
+  `crux_time::clock::Time` will not need to change.
 
   The wire types:
 
   | Operation | Fields | Output | Kind |
   | --- | --- | --- | --- |
-  | `Now` | — | `Instant` | `Request` |
+  | `Now` | none | `Instant` | `Request` |
   | `NotifyAt` | `id: TimerId, instant: Instant` | `TimerId` | `Request` |
   | `NotifyAfter` | `id: TimerId, duration: Duration` | `TimerId` | `Request` |
   | `ClearTimer` | `id: TimerId` | `TimerId` | `Request` |
 
-  Every operation is answered with the bare `TimerId` it was given, which the core
-  still checks against the timer it started. That includes `ClearTimer`, so clearing a
-  timer is the same round trip it is with the enum API: `TimerHandle::clear` sends an
-  `operation::ClearTimer` request, and the timer's future resolves with
-  `TimerOutcome::Cleared` once the shell has answered it. A shell whose timer fires
-  after the core has cleared it does no harm: the core has stopped waiting for that
-  request and ignores the late answer.
+  The shell answers every timer operation (`NotifyAt`, `NotifyAfter` and
+  `ClearTimer`) with the bare `TimerId` that came with the operation. The core
+  still checks that id against the timer that it started.
+  This includes `ClearTimer`, so a clear is the same round trip as with the enum
+  API. `TimerHandle::clear` sends an `operation::ClearTimer` request. The timer's
+  future resolves with `TimerOutcome::Cleared` when the shell answers that
+  request. If a shell's timer
+  fires after the core clears it, this is harmless. The core no longer waits for
+  that request and ignores the late answer.
 
-  The enum API is unchanged and still works — an app can use both side by side, and
-  migrate one call at a time — but it is deprecated from this release; see below.
+  The enum API does not change and still works. An app can use both APIs
+  together, and migrate one call at a time. The enum API is deprecated from this
+  release, as described below.
 
 ### ⚠️ Deprecated
 
-- **The enum-shaped API is deprecated in favour of the per-operation types.** Nothing
-  is removed in this release and nothing changes on the wire for `Time`; each item
-  warns, names its replacement, and will be removed in the next breaking release.
+- **The enum-shaped API is deprecated in favour of the per-operation types.** This
+  release doesn't remove anything, and nothing changes on the wire for `Time`. Each item
+  gives a warning that names its replacement. The next breaking release will remove
+  the items.
 
   | Deprecated | Since | Use instead |
   | --- | --- | --- |
   | `Time` | 0.19.0 | `clock::Time` |
   | `TimeRequest` | 0.19.0 | `operation::{Now, NotifyAt, NotifyAfter, ClearTimer}` |
   | `TimeResponse` | 0.19.0 | `Instant` (for `Now`), `TimerId` (for `NotifyAt`, `NotifyAfter` and `ClearTimer`) |
-  | `TimerFuture` | 0.19.0 | nothing — an implementation detail of `Time`; `clock::Time` needs no equivalent |
+  | `TimerFuture` | 0.19.0 | nothing (an implementation detail of `Time`, and `clock::Time` doesn't need an equivalent) |
 
   `TimerHandle`, `CompletedTimerHandle`, `TimerOutcome`, `TimerId`, `Instant` and
   `Duration` are **not** deprecated: both APIs share them.
 
-  Clearing a timer works as it always has: `ClearTimer` is a request answered with its
-  `TimerId`, as `TimeRequest::Clear` was with `TimeResponse::Cleared`, and the cleared
-  outcome arrives once the shell has answered. A shell whose timer fires after the
-  core has cleared it does no harm, because the core ignores the late answer. The
+  A clear works as it always did. `ClearTimer` is a request that the shell answers
+  with its `TimerId`, as it answered `TimeRequest::Clear` with `TimeResponse::Cleared`.
+  The cleared outcome arrives when the shell answers. If a shell's timer fires after
+  the core clears it, this is harmless, because the core ignores the late answer. The
   [migration guide](https://redbadger.github.io/crux/guide/migrate-per-operation-types.html)
   covers the shell side.
 ## [0.18.0](https://github.com/redbadger/crux/compare/crux_time-v0.17.0...crux_time-v0.18.0) - 2026-08-06

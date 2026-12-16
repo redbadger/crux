@@ -6,27 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.15.0](https://github.com/redbadger/crux/compare/crux_kv-v0.14.0...crux_kv-v0.15.0) - 2026-09-06
+## [0.15.0-rc0](https://github.com/redbadger/crux/compare/crux_kv-v0.14.0...crux_kv-v0.15.0-rc0) - 2026-12-16
 
 ### 💥 Breaking Changes
 
 - **The `typegen` feature is removed**, together with the serde-based type
   generation in `crux_core` 0.21. Enable this crate's `facet_typegen` feature
-  instead; the types it sends over the bridge already derive `Facet`. See
+  instead. The types that it sends over the bridge already derive `Facet`. See
   [Type generation](https://redbadger.github.io/crux/part-4/typegen.html).
+
+- **The types of `crux_kv` are in the `crux_kv` namespace.** The operations,
+  their outputs and the types in them are in this namespace. The types of the
+  deprecated enum API are in it too. Type generation makes one module for each
+  namespace, so a shell file that names one of these types must import the
+  module:
+
+  - Swift: the target `CruxKv`.
+  - Kotlin: the package `<package>.crux_kv`.
+  - TypeScript: `shared_types/crux_kv`.
+  - C#: the namespace `<Namespace>.CruxKv`.
+
+  Nothing changes on the wire. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html)
+  ([#714](https://github.com/redbadger/crux/pull/714)).
 
 ### 🚀 Features
 
-- **The doc of each operation says what the shell answers with.** A key with
-  no value is `Ok` with `Value::None`, and `SetValue` and `DeleteValue`
+- **The doc of each operation says what the shell answers with.** A key that
+  doesn't have a value is `Ok` with `Value::None`, and `SetValue` and `DeleteValue`
   answer with the value that they replaced or removed. The generated
   `EffectHandler` shows this doc on the method for each operation.
 
 - **One type per store operation, in the new `crux_kv::operation` module, and a
   `store::KeyValue` capability that sends them.** `KeyValueOperation` has one output
-  type — `KeyValueResult` — for all five of its variants, so a `Get` can be answered
-  with a `KeyValueResponse::ListKeys` as far as the type system and the deserializer
-  are concerned, and the capability has to check:
+  type (`KeyValueResult`) for all five of its variants. So the type system and the
+  deserializer let the shell answer a `Get` with a `KeyValueResponse::ListKeys`,
+  and the capability has to check:
 
   ```rust
   // before
@@ -34,8 +49,8 @@ and this project adheres to
       .map(KeyValueResult::unwrap_get) // panics if the shell answered something else
   ```
 
-  Each operation is now its own type with exactly one output, so there is nothing to
-  check:
+  Now each operation is its own type with exactly one output, so the capability
+  doesn't have anything to check:
 
   ```rust
   // after
@@ -51,16 +66,16 @@ and this project adheres to
   KeyValue::get("key").then_send(Event::Loaded)
   ```
 
-  `store::KeyValue` has the same five methods as the root `KeyValue` — `get`, `set`,
-  `delete`, `exists`, `list_keys` — with the same signatures and the same `DataResult`,
-  `StatusResult` and `ListResult` return types. Its bounds are per method, so an app's
-  `Effect` only has to carry the operations it actually uses.
+  `store::KeyValue` has the same five methods as the root `KeyValue` (`get`, `set`,
+  `delete`, `exists` and `list_keys`), with the same signatures and the same
+  `DataResult`, `StatusResult` and `ListResult` return types. Its bounds are per
+  method, so an app's `Effect` has to carry only the operations that it uses.
 
-  The new capability keeps the name `KeyValue` and lives in the `store` module, so
-  the two coexist: `crux_kv::KeyValue` is the enum API and `crux_kv::store::KeyValue`
-  is the per-operation one. The next breaking release removes the root type and
-  re-exports `store::KeyValue` in its place, so code written against
-  `crux_kv::store::KeyValue` will not need to change.
+  The new capability keeps the name `KeyValue` and is in the `store` module, so
+  the two capabilities can exist together. `crux_kv::KeyValue` is the enum API, and
+  `crux_kv::store::KeyValue` is the per-operation API. The next breaking release
+  removes the root type and re-exports `store::KeyValue` in its place. Code that
+  uses `crux_kv::store::KeyValue` will not need to change.
 
   The wire types:
 
@@ -72,7 +87,7 @@ and this project adheres to
   | `KeyExists` | `key: String` | `ExistsResult` | `Request` |
   | `ListKeys` | `prefix: String, cursor: u64` | `KeysResult` | `Request` |
 
-  where the outputs are the usual `Ok`/`Err` pairs, since `Result` does not cross the
+  The outputs are the usual `Ok`/`Err` pairs, because `Result` does not cross the
   FFI boundary:
 
   ```rust
@@ -85,16 +100,18 @@ and this project adheres to
 
   Each converts to and from the `Result` alias an app sees (`ValueResult` ↔
   `DataResult`, `ExistsResult` ↔ `StatusResult`, `KeysResult` ↔ `ListResult`), so a shell
-  that already speaks one API can serve the other.
+  that already serves one API can serve the other.
 
-  The enum API is unchanged and still works — an app can use both side by side, and
-  migrate one call at a time — but it is deprecated from this release; see below.
+  The enum API does not change and still works. An app can use both APIs
+  together, and migrate one call at a time. The enum API is deprecated from this
+  release, as described below.
 
 ### ⚠️ Deprecated
 
-- **The enum-shaped API is deprecated in favour of the per-operation types.** Nothing
-  is removed in this release and nothing changes on the wire; each item warns, names
-  its replacement, and will be removed in the next breaking release.
+- **The enum-shaped API is deprecated in favour of the per-operation types.** This
+  release doesn't remove anything, and nothing changes on the wire. Each item gives a
+  warning that names its replacement. The next breaking release will remove the
+  items.
 
   | Deprecated | Since | Use instead |
   | --- | --- | --- |
@@ -106,11 +123,11 @@ and this project adheres to
   `KeyValueError`, `Value`, `DataResult`, `StatusResult` and `ListResult` are **not**
   deprecated: both APIs share them.
 
-  Migrating is mostly mechanical — the `store::KeyValue` methods have the same names,
-  signatures and return types as the root `KeyValue`'s, so the work is in the app's `Effect`
-  enum and in the shells that serve it. The
+  Most of the migration is mechanical. The `store::KeyValue` methods have the same
+  names, signatures and return types as the methods of the root `KeyValue`, so the
+  work is in the app's `Effect` enum and in the shells that serve it. The
   [migration guide](https://redbadger.github.io/crux/guide/migrate-per-operation-types.html)
-  walks through it, including the shell side.
+  gives each step, including the shell side.
 
 ## [0.14.0](https://github.com/redbadger/crux/compare/crux_kv-v0.13.0...crux_kv-v0.14.0) - 2026-08-06
 
