@@ -34,14 +34,16 @@ impl Config {
     /// Default: No extra headers.
     ///
     /// # Errors
-    /// Returns an error if the header value is invalid.
+    /// Returns an error if `value` contains a control character (a byte below 0x20
+    /// other than tab, or 0x7F). Other bytes are valid, including UTF-8 bytes above
+    /// 0x7F.
     pub fn add_header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Result<Self> {
-        let value =
-            HeaderValue::from_str(value.as_ref()).map_err(|e| HttpError::Io(e.to_string()))?;
+        let value = HeaderValue::from_bytes(value.as_ref().as_bytes())
+            .map_err(|e| HttpError::Io(e.to_string()))?;
         self.headers.append(name, value);
         Ok(self)
     }
@@ -82,8 +84,15 @@ mod tests {
     }
 
     #[test]
+    fn add_header_accepts_a_non_ascii_value() {
+        let config = Config::default().add_header("x-name", "Zoë").unwrap();
+        let val = config.headers.get("x-name").unwrap();
+        assert_eq!(val.as_bytes(), "Zoë".as_bytes());
+    }
+
+    #[test]
     fn add_header_rejects_invalid_value() {
-        // Control characters (other than tab) are rejected by HeaderValue::from_str.
+        // HeaderValue::from_bytes rejects control characters (other than tab).
         let result = Config::default().add_header("x-bad", "val\x00ue");
         assert!(
             matches!(result, Err(HttpError::Io(_))),

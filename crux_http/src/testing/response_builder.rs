@@ -63,14 +63,16 @@ impl<Body> ResponseBuilder<Body> {
     /// Sets a header on the response, replacing any existing value for that name.
     ///
     /// # Panics
-    /// Panics if `value` is not a valid header value.
+    /// Panics if `value` contains a control character (a byte below 0x20 other than
+    /// tab, or 0x7F). Other bytes are valid, including UTF-8 bytes above 0x7F.
     #[must_use]
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
-        let value = HeaderValue::from_str(value.as_ref()).expect("invalid header value");
+        let value =
+            HeaderValue::from_bytes(value.as_ref().as_bytes()).expect("invalid header value");
         self.response.insert_header(name, value);
         self
     }
@@ -81,14 +83,16 @@ impl<Body> ResponseBuilder<Body> {
     /// (e.g. `Set-Cookie`).
     ///
     /// # Panics
-    /// Panics if `value` is not a valid header value.
+    /// Panics if `value` contains a control character (a byte below 0x20 other than
+    /// tab, or 0x7F). Other bytes are valid, including UTF-8 bytes above 0x7F.
     #[must_use]
     pub fn append_header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
-        let value = HeaderValue::from_str(value.as_ref()).expect("invalid header value");
+        let value =
+            HeaderValue::from_bytes(value.as_ref().as_bytes()).expect("invalid header value");
         self.response.append_header(name, value);
         self
     }
@@ -111,6 +115,36 @@ mod tests {
                 status
             );
         }
+    }
+
+    #[test]
+    fn accepts_a_non_ascii_header_value() {
+        let value = "attachment; filename=\"résumé.pdf\"";
+        let response = ResponseBuilder::ok()
+            .header("content-disposition", value)
+            .append_header("x-name", "Zoë")
+            .build();
+
+        assert_eq!(
+            response.header("content-disposition").unwrap().as_bytes(),
+            value.as_bytes()
+        );
+        assert_eq!(
+            response.header("x-name").unwrap().as_bytes(),
+            "Zoë".as_bytes()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid header value")]
+    fn refuses_a_header_value_with_a_control_character() {
+        let _ = ResponseBuilder::ok().header("x-bad", "line\nbreak");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid header value")]
+    fn refuses_an_appended_header_value_with_a_control_character() {
+        let _ = ResponseBuilder::ok().append_header("x-bad", "line\nbreak");
     }
 
     #[test]

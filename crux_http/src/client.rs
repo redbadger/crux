@@ -433,6 +433,32 @@ mod client_tests {
     }
 
     #[futures_test::test]
+    async fn non_ascii_header_values_do_not_panic_and_are_not_sent() {
+        let shell = FakeShell::default();
+        shell.provide_response(HttpResponse::ok().build());
+
+        let config = crate::Config::default()
+            .add_header("x-config-name", "Zoë")
+            .unwrap();
+        let client = Client::new_with_config(shell.clone(), config);
+
+        client
+            .get("https://example.com")
+            .header("content-disposition", "attachment; filename=\"résumé.pdf\"")
+            .header("x-trace-id", "abc123")
+            .await
+            .unwrap();
+
+        let reqs = shell.take_requests_received();
+        let names: Vec<&str> = reqs[0].headers.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["x-trace-id"],
+            "headers with a non-ASCII value must be omitted from the shell request"
+        );
+    }
+
+    #[futures_test::test]
     async fn recv_bytes_returns_body() {
         let shell = FakeShell::default();
         shell.provide_response(HttpResponse::ok().body("bytes").build());

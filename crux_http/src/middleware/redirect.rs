@@ -185,7 +185,7 @@ mod tests {
     #[futures_test::test]
     async fn non_ascii_location_header_returns_io_error() {
         // "é" encodes to UTF-8 bytes [0xC3, 0xA9].  Both are opaque bytes (>= 0x80)
-        // that HeaderValue::from_str accepts but to_str() rejects.  Our fix maps
+        // that HeaderValue::from_bytes accepts but to_str() rejects.  Our fix maps
         // that to_str() failure to HttpError::Io rather than silently looping.
         let shell = FakeShell::default();
         shell.provide_response(
