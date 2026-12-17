@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "crux_http"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "assert_fs",
  "assert_matches",

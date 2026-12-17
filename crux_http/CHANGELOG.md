@@ -8,6 +8,25 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.20.1](https://github.com/redbadger/crux/compare/crux_http-v0.20.0...crux_http-v0.20.1) - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- **A malformed URL doesn't panic in the core.** If you give a malformed URL to
+  `Http::get` or to one of the other URL methods, the request now resolves to
+  `HttpError::Url`. In 0.20.0, the core panicked.
+  ([#731](https://github.com/redbadger/crux/pull/731), fixes
+  [#730](https://github.com/redbadger/crux/issues/730))
+
+- **Header values that are not ASCII work with http 1.6 as they did with http 1.5.**
+  The `http = "1.5"` requirement of `crux_http` also accepts http 1.6, so a 0.20.0 app
+  can get http 1.6 without a change to its own manifest. http 1.6 rejects these values
+  in `HeaderValue::from_str`. Because of this, 0.20.0 dropped such a header from a shell
+  response, and the header builders panicked on such a value. Now a shell response
+  header keeps its value, and the header builders accept the value and don't panic. The
+  core still doesn't send a request header that is not ASCII to the shell, because the
+  HTTP clients in the shells reject it. ([#734](https://github.com/redbadger/crux/pull/734))
+
 ## [0.20.0](https://github.com/redbadger/crux/compare/crux_http-v0.19.0...crux_http-v0.20.0) - 2026-08-06
 
 ### Added
