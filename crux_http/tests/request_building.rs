@@ -72,3 +72,29 @@ fn json_sets_only_the_body() {
         "differs by the content-type header"
     );
 }
+
+#[test]
+fn header_with_a_non_ascii_value_is_omitted_from_the_request() {
+    // RFC 9110 permits bytes above 0x7F in a field value, so the builder accepts
+    // them. The HTTP clients in the shells reject them, so the core doesn't send
+    // the header.
+    let mut cmd: Command<Effect, Event> = Http::get(URL)
+        .header("content-disposition", "attachment; filename=\"résumé.pdf\"")
+        .build()
+        .then_send(Event::Done);
+
+    let request = cmd
+        .effects()
+        .next()
+        .expect("an HTTP request")
+        .expect_http()
+        .operation;
+
+    assert_eq!(request, HttpRequest::get(URL).build());
+}
+
+#[test]
+#[should_panic(expected = "invalid header value")]
+fn header_with_a_control_character_panics() {
+    let _ = Http::<Effect, Event>::get(URL).header("x-bad", "line\nbreak");
+}

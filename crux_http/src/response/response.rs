@@ -206,12 +206,8 @@ impl<Body> Response<Body> {
     /// assert_eq!(res.content_type(), Some(mime::APPLICATION_JSON));
     /// ```
     pub fn content_type(&self) -> Option<mime::Mime> {
-        self.headers
-            .get(http::header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()
+        let value = self.headers.get(http::header::CONTENT_TYPE)?;
+        std::str::from_utf8(value.as_bytes()).ok()?.parse().ok()
     }
 
     #[allow(clippy::missing_const_for_fn)]
@@ -587,6 +583,45 @@ mod tests {
         assert!(values.contains(&"a=1"));
         assert!(values.contains(&"b=2"));
     }
+
+    #[test]
+    fn non_ascii_header_values_reach_the_app() {
+        let disposition = "attachment; filename=\"résumé.pdf\"";
+        let content_type = "text/plain; name=\"résumé\"";
+        let http_response = HttpResponse::ok()
+            .header("content-disposition", disposition)
+            .header("content-type", content_type)
+            .build();
+
+        let raw = RawResponse::try_from(http_response).expect("the headers are valid");
+        let response = Response::<Vec<u8>>::new(raw).expect("a 200 is a Response");
+
+        assert_eq!(
+            response.header("content-disposition").unwrap().as_bytes(),
+            disposition.as_bytes()
+        );
+        assert_eq!(
+            response.content_type(),
+            Some(content_type.parse::<mime::Mime>().unwrap())
+        );
+    }
+
+    #[test]
+    fn non_ascii_header_value_survives_serde_roundtrip() {
+        let value = "attachment; filename=\"résumé.pdf\"";
+        let res: Response<Vec<u8>> = ResponseBuilder::ok()
+            .header("content-disposition", value)
+            .body(b"".to_vec())
+            .build();
+
+        let json = serde_json::to_string(&res).expect("should serialize");
+        let back: Response<Vec<u8>> = serde_json::from_str(&json).expect("should deserialize");
+
+        assert_eq!(
+            back.header("content-disposition").unwrap().as_bytes(),
+            value.as_bytes()
+        );
+    }
 }
 
 /// Custom serde for `http::StatusCode` (serialized as `u16`).
@@ -622,7 +657,7 @@ mod header_serde {
         for (name, value) in headers {
             map.entry(name.as_str())
                 .or_default()
-                .push(value.to_str().unwrap_or(""));
+                .push(std::str::from_utf8(value.as_bytes()).unwrap_or(""));
         }
         serializer.collect_map(map.iter())
     }
@@ -640,7 +675,7 @@ mod header_serde {
         for (name, values) in strs {
             let name = HeaderName::from_str(&name).map_err(D::Error::custom)?;
             for value in values {
-                let value = HeaderValue::from_str(&value).map_err(D::Error::custom)?;
+                let value = HeaderValue::from_bytes(value.as_bytes()).map_err(D::Error::custom)?;
                 headers.append(name.clone(), value);
             }
         }

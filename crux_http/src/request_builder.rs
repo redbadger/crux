@@ -74,14 +74,17 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     /// # Panics
-    /// Panics if the `RequestBuilder` has not been initialized, or if `value` is not a valid
-    /// header value.
+    /// Panics if the `RequestBuilder` has not been initialized, or if `value` contains
+    /// a control character (a byte below 0x20 other than tab, or 0x7F). Other bytes are
+    /// valid, including UTF-8 bytes above 0x7F. But the core doesn't send a header with a
+    /// value that is not ASCII to the shell.
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
-        let value = HeaderValue::from_str(value.as_ref()).expect("invalid header value");
+        let value =
+            HeaderValue::from_bytes(value.as_ref().as_bytes()).expect("invalid header value");
         self.req.as_mut().unwrap().insert_header(name, value);
         self
     }

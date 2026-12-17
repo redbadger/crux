@@ -155,12 +155,8 @@ impl RawResponse {
     /// ```
     #[must_use]
     pub fn content_type(&self) -> Option<mime::Mime> {
-        self.headers
-            .get(http::header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()
+        let value = self.headers.get(http::header::CONTENT_TYPE)?;
+        std::str::from_utf8(value.as_bytes()).ok()?.parse().ok()
     }
 
     /// Get the length of the body in bytes.
@@ -297,7 +293,7 @@ impl TryFrom<HttpResponse> for RawResponse {
         for header in header_fields {
             if let (Ok(name), Ok(value)) = (
                 HeaderName::from_bytes(header.name.as_bytes()),
-                HeaderValue::from_str(&header.value),
+                HeaderValue::from_bytes(header.value.as_bytes()),
             ) {
                 headers.append(name, value);
             }
@@ -377,6 +373,36 @@ mod tests {
         let raw = RawResponse::try_from(http_response).expect("599 is a valid status code");
         assert_eq!(raw.status().as_u16(), 599);
         assert!(raw.status().is_server_error());
+    }
+
+    #[test]
+    fn from_http_response_keeps_a_non_ascii_header_value() {
+        // The shell sends header values as UTF-8 strings. RFC 9110 permits bytes
+        // above 0x7F in a field value, so a UTF-8 filename must reach the app.
+        let value = "attachment; filename=\"résumé.pdf\"";
+        let http_response = HttpResponse::ok()
+            .header("content-disposition", value)
+            .build();
+
+        let raw = RawResponse::try_from(http_response).expect("200 is a valid status code");
+
+        let header = raw
+            .header("content-disposition")
+            .expect("the header must not be dropped");
+        assert_eq!(header.as_bytes(), value.as_bytes());
+    }
+
+    #[test]
+    fn from_http_response_drops_a_header_value_with_a_control_character() {
+        let http_response = HttpResponse::ok()
+            .header("x-bad", "line\nbreak")
+            .header("x-good", "value")
+            .build();
+
+        let raw = RawResponse::try_from(http_response).expect("200 is a valid status code");
+
+        assert!(raw.header("x-bad").is_none());
+        assert_eq!(raw.header("x-good").unwrap(), "value");
     }
 
     #[test]

@@ -266,11 +266,8 @@ impl HttpError {
     /// ```
     #[must_use]
     pub fn content_type(&self) -> Option<mime::Mime> {
-        self.header(http::header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()
+        let value = self.header(http::header::CONTENT_TYPE)?;
+        std::str::from_utf8(value.as_bytes()).ok()?.parse().ok()
     }
 
     /// Deserialize the error response body from JSON.
