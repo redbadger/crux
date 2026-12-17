@@ -146,7 +146,9 @@ jobs:
   # JS/TS web shells. Needs: Rust, wasm32 target, BoltFFI, Node.js, pnpm.
   # All examples have web-nextjs; only counter has web-react-router.
   web-js:
-    runs-on: ubuntu-latest
+    # `boltffi pack wasm` runs `tsc` from PATH. The ubuntu-24.04 image installs
+    # TypeScript globally, and the ubuntu-26.04 image does not.
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
