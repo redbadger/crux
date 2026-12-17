@@ -201,7 +201,7 @@ impl Request {
     /// ```
     #[deprecated(since = "0.16.0", note = "Use `insert_header` instead")]
     pub fn set_header(&mut self, key: impl http::header::IntoHeaderName, value: impl AsRef<str>) {
-        if let Ok(v) = HeaderValue::from_str(value.as_ref()) {
+        if let Ok(v) = HeaderValue::from_bytes(value.as_ref().as_bytes()) {
             self.insert_header(key, v);
         }
     }
@@ -263,19 +263,15 @@ impl Request {
     /// [`set_header`]: #method.set_header
     #[must_use]
     pub fn content_type(&self) -> Option<mime::Mime> {
-        self.headers
-            .get(http::header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()
+        let value = self.headers.get(http::header::CONTENT_TYPE)?;
+        std::str::from_utf8(value.as_bytes()).ok()?.parse().ok()
     }
 
     /// Set the request content type from a `Mime`.
     ///
     /// [Read more on MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_types)
     pub fn set_content_type(&mut self, mime: &mime::Mime) {
-        if let Ok(v) = HeaderValue::from_str(mime.as_ref()) {
+        if let Ok(v) = HeaderValue::from_bytes(mime.as_ref().as_bytes()) {
             self.headers.insert(http::header::CONTENT_TYPE, v);
         }
     }
@@ -307,7 +303,7 @@ impl Request {
     pub fn set_body(&mut self, body: impl Into<Body>) {
         let body = body.into();
         if let Some(mime) = body.mime()
-            && let Ok(v) = HeaderValue::from_str(mime.as_ref())
+            && let Ok(v) = HeaderValue::from_bytes(mime.as_ref().as_bytes())
         {
             self.headers.insert(http::header::CONTENT_TYPE, v);
         }
@@ -495,6 +491,30 @@ mod tests {
 
     fn get(url: &str) -> Request {
         Request::new(Method::GET, Url::parse(url).unwrap())
+    }
+
+    #[test]
+    fn set_content_type_accepts_a_non_ascii_parameter() {
+        let mime: mime::Mime = "text/plain; name=\"résumé\"".parse().unwrap();
+        let mut req = get("https://example.com");
+
+        req.set_content_type(&mime);
+
+        assert_eq!(
+            req.header(http::header::CONTENT_TYPE).unwrap().as_bytes(),
+            mime.as_ref().as_bytes()
+        );
+        assert_eq!(req.content_type(), Some(mime));
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn set_header_accepts_a_non_ascii_value() {
+        let mut req = get("https://example.com");
+
+        req.set_header("x-name", "Zoë");
+
+        assert_eq!(req.header("x-name").unwrap().as_bytes(), "Zoë".as_bytes());
     }
 
     #[test]
