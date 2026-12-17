@@ -62,7 +62,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -100,7 +100,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -127,7 +127,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -170,7 +170,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
 
@@ -231,7 +231,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
 
       - uses: mozilla-actions/sccache-action@v0.0.9
       - uses: taiki-e/install-action@just
@@ -266,7 +266,7 @@ jobs:
         run: rm ../../rust-toolchain.toml
         shell: bash
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
           components: clippy, rustfmt
@@ -312,7 +312,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-darwin,x86_64-apple-ios
           components: clippy, rustfmt
@@ -364,7 +364,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
