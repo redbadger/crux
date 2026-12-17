@@ -1,4 +1,4 @@
-import type { ClearTimer, NotifyAfter, TimerId } from "shared_types/app";
+import type { ClearTimer, NotifyAfter, TimerId } from "shared_types/crux_time";
 
 /// Live timeouts, so a `ClearTimer` can cancel the one it names — each paired with
 /// the `resolve` of the `NotifyAfter` promise it belongs to.

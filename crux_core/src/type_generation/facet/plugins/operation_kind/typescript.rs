@@ -6,7 +6,11 @@
 
 use std::io;
 
-use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext, typescript::write_doc};
+use facet_generate::generation::{
+    indent::{self, IndentWrite},
+    plugin::EmitContext,
+    typescript::write_doc,
+};
 
 use super::Matched;
 use crate::type_generation::facet::plugins::lower_camel;
@@ -47,28 +51,24 @@ fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
             "or `undefined` when the operation leaves that to the call site.",
         ],
     )?;
-    writeln!(
+    write!(
         w,
-        "export function {function}(effect: {effect}): OperationKind | undefined {{"
+        "export function {function}(effect: {effect}): OperationKind | undefined "
     )?;
-    w.indent();
-    writeln!(w, "switch (effect.kind) {{")?;
-    w.indent();
-    for variant in &m.variants {
-        let name = variant.name;
-        let kind = match variant.kind {
-            Some(crate::OperationKind::Notify) => r#""notify""#,
-            Some(crate::OperationKind::Request) => r#""request""#,
-            Some(crate::OperationKind::Stream) => r#""stream""#,
-            None => "undefined",
-        };
-        writeln!(w, r#"case "{name}": return {kind};"#)?;
-    }
-    writeln!(w, "default: return undefined;")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    indent::block(w, |w| {
+        write!(w, "switch (effect.kind) ")?;
+        indent::block(w, |w| {
+            for variant in &m.variants {
+                let name = variant.name;
+                let kind = match variant.kind {
+                    Some(crate::OperationKind::Notify) => r#""notify""#,
+                    Some(crate::OperationKind::Request) => r#""request""#,
+                    Some(crate::OperationKind::Stream) => r#""stream""#,
+                    None => "undefined",
+                };
+                writeln!(w, r#"case "{name}": return {kind};"#)?;
+            }
+            writeln!(w, "default: return undefined;")
+        })
+    })
 }

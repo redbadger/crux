@@ -213,14 +213,6 @@ fn single_with_facet_typegen() {
                 .register_type::<EffectFfi>()
                 .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
                     err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Request<EffectFfi>>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Requests<EffectFfi>>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
                 ))?;
             generator
                 .register_effect::<EffectFfi>()?
@@ -368,14 +360,6 @@ fn single_facet_typegen_with_new_name() {
                 })?;
             generator
                 .register_type::<MyEffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Request<MyEffectFfi>>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Requests<MyEffectFfi>>()
                 .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
                     err.to_string(),
                 ))?;
@@ -678,14 +662,6 @@ fn multiple_with_facet_typegen() {
                 })?;
             generator
                 .register_type::<EffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Request<EffectFfi>>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Requests<EffectFfi>>()
                 .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
                     err.to_string(),
                 ))?;
@@ -1068,14 +1044,6 @@ fn facet_typegen_with_namespace_attribute() {
                 })?;
             generator
                 .register_type::<EffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Request<EffectFfi>>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?
-                .register_type::<::crux_core::bridge::Requests<EffectFfi>>()
                 .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
                     err.to_string(),
                 ))?;

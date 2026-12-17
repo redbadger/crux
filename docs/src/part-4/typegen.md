@@ -146,7 +146,10 @@ The key steps are:
 
 1. **`TypeRegistry::new().register_app::<Counter>()?`**: discovers
    all types reachable from your `App` implementation (events, effects,
-   view model, and the operation types they reference).
+   view model, and the operation types they reference). `register_app` is
+   the one way to register an app and its effect. A `TypeRegistry` holds one
+   app, so a second call returns an error. `build()` also returns an error if
+   the registry holds an effect without an app, or more than one effect.
 2. **`.build()?`**: produces a `CodeGenerator` with the full type
    graph.
 3. **`.boltffi(BoltFfi::new()...)`**: tells type generation where
@@ -292,6 +295,146 @@ let typegen = TypeRegistry::new()
     .typescript_version("^7.1.0");
 ```
 
+## Capability types and namespaces
+
+A namespace gives each type one home, so two types with the same name cannot
+clash. Each namespace becomes one generated module. Namespaces matter when
+more than one app or effect uses the same types, for example a capability that
+several apps share. They also let two types with the same name generate, if
+each type is in a different namespace. For a capability that only one app
+uses, a namespace changes only the generated module that holds its types.
+
+The types of each capability are in a namespace named after the crate that
+defines them:
+
+| Crate       | Types                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `crux_core` | `RenderOperation`                                                                          |
+| `crux_http` | `HttpRequest`, `HttpResult`, `HttpResponse`, `HttpHeader` and `HttpError`                  |
+| `crux_kv`   | the operations, such as `GetValue`, and their outputs, such as `ValueResult` and `Value`   |
+| `crux_time` | the operations, such as `NotifyAfter`, and their outputs, such as `TimerId` and `Instant`  |
+
+Type generation makes one module for each namespace. Your own types stay in
+the module that `Config::builder` names. The generated `Effect`,
+`EffectHandler` and `Core` refer to the capability types in their own
+modules. A shell file that names a capability type must import its module:
+
+| Language   | Module of `crux_http`                          | What a shell file adds                                  |
+| ---------- | ---------------------------------------------- | ------------------------------------------------------- |
+| Swift      | the target `CruxHttp` in the generated package | `import CruxHttp`                                       |
+| Kotlin     | the package `<package>.crux_http`              | `import <package>.crux_http.HttpRequest`                |
+| TypeScript | the file `crux_http.ts`                        | `import { HttpRequest } from "shared_types/crux_http";` |
+| C#         | the namespace `<Namespace>.CruxHttp`           | `using <Namespace>.CruxHttp;`                           |
+
+The other capabilities follow the same rule: `CruxCore`, `CruxKv` and
+`CruxTime` in Swift and C#, and `crux_core`, `crux_kv` and `crux_time` in
+Kotlin and TypeScript. In TypeScript, the helper functions of a type are in
+the module of the type, for example `httpResultOk` in
+`shared_types/crux_http` and `valueBytes` in `shared_types/crux_kv`.
+
+Each capability type has one home, so effects in different namespaces can
+carry the same operation. Type generation rejects a type that is in two
+namespaces.
+
+### Namespaces for a custom capability
+
+A custom capability crate can put its types in a namespace of its own in the
+same way. A namespace is necessary if effects in more than one namespace carry
+the operations, for example if several apps share the capability. If only one
+app uses the capability, you do not need a namespace.
+
+Add `facet-generate-attrs` as a dependency of the crate. Then put the
+attribute on each operation and on each output:
+
+```rust,ignore
+// Rust
+use facet::Facet;
+use facet_generate_attrs as fg;
+
+/// Ask for the coordinates of the device.
+#[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize)]
+#[operation(request, output = LocationResult)]
+#[facet(fg::namespace = "my_location")]
+pub struct GetLocation;
+
+#[derive(Facet, Clone, Debug, Serialize, Deserialize)]
+#[repr(C)]
+#[facet(fg::namespace = "my_location")]
+pub enum LocationResult {
+    Ok(Location),
+    Err(LocationError),
+}
+```
+
+Type generation adds an operation and its output separately, so each one
+needs the attribute. The output does not get the namespace of its operation,
+because several operations can share one output. A type inside them, such as
+`Location`, gets the namespace of the type that holds it, unless it has its
+own.
+
+If a custom operation has no namespace, type generation puts the operation
+and its output in the namespace of the effect that carries it. If effects in
+two different namespaces carry the operation, type generation does not make a
+copy in each namespace. It fails with an error that names the type and the
+two namespaces. The message includes text such as this:
+
+```text
+`my_location::GetLocation` generates as "GetLocation" in two namespaces, "ROOT" and "Feature".
+```
+
+To fix the error, give the operation and its output a namespace of their own,
+as in the example above.
+
+### An event that holds the output of a custom capability
+
+An `Event` can hold the output of a custom capability. If the output has no
+namespace and the effect of the app has a namespace, the output can be in
+two namespaces: the namespace of the effect and the namespace of `Event`.
+Type generation then fails with an error that names the type and the two
+namespaces. Use one of these fixes:
+
+- Give the output a namespace of its own with
+  `#[facet(fg::namespace = "...")]`, as in the example above.
+- Put `Event` in the namespace of the effect.
+- Put the same `#[facet(fg::namespace = "...")]` on the field of `Event`
+  that holds the output.
+
+The types of `crux_core`, `crux_http`, `crux_kv` and `crux_time` have their
+own namespaces, so they do not cause this error.
+
+### An effect in a namespace
+
+An app can put its `Effect`, `Event`, `ViewModel` and operations in a
+namespace, for example to keep them together in one module:
+
+```rust,ignore
+// Rust
+#[effect(facet_typegen)]
+#[facet(fg::namespace = "Feature")]
+pub enum Effect {
+    Render(RenderOperation),
+    Http(HttpRequest),
+}
+```
+
+`Request` and `Requests` are always in the root module, and the module of a
+namespace cannot refer to the root module. Thus type generation puts the
+generated API in two modules:
+
+| Module          | Generated API                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `Feature`       | `OperationKind`, `EffectSink`, `EffectHandler` and `EffectDispatcher` with `dispatch(effect, id)`  |
+| the root module | `Request`, `Requests`, `dispatch(request)`, `CoreBridge`, `Core` and `FfiBridge`                   |
+
+A shell implements `Feature.EffectHandler` (in Swift) and constructs the
+`Core` of the root module. For an effect in the root namespace, the two
+modules are one module.
+
+In Swift, a type cannot have the name of the module of the effect. The root
+module refers to the effect as `Feature.Effect`, and a type `Feature` would
+capture that name. Type generation rejects such a type with an error that
+names it.
+
 ## Operation kinds and the effect handler API
 
 A shell holding a `Request { id, effect }` has to know two things that
@@ -317,12 +460,24 @@ Next to the generated `Effect`, you get:
 The `resolve` you hand the dispatcher is your own
 `(requestId, bytes) -> ()` callback around the core's `resolve` FFI.
 
+The dispatcher has two entry points. `dispatch(effect, id)` takes the
+effect and the id of a request. `dispatch(request)` takes a whole
+`Request` and calls `dispatch(effect, id)`. `Request` is always in the
+root module, but the effect can be in a namespace (see
+[An effect in a namespace](#an-effect-in-a-namespace)). Thus
+`dispatch(request)` is in the module of `Request`: an extension in Swift,
+an extension function in Kotlin and an extension method in C#.
+TypeScript has no extension methods, so `dispatch` has an overload that
+takes any value with the `id` and the `effect` of a request.
+
 Each `EffectHandler` method carries the doc comment of its operation type. A
 capability states its contract with the shell in that doc (for example, what
 each value of the output means), so you read it where you implement the method.
 
 Here is what that looks like for an effect with one variant of each
-kind, plus a `Legacy` operation that declares nothing.
+kind, plus a `Legacy` operation that declares nothing. The generated code
+names each capability type through its module (see
+[Capability types and namespaces](#capability-types-and-namespaces)).
 
 **Swift**
 
@@ -340,8 +495,8 @@ public struct EffectSink<Item>: Sendable {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 public protocol EffectHandler: Sendable {
-    func render(_ operation: RenderOperation)
-    func http(_ operation: HttpRequest) async -> HttpResult
+    func render(_ operation: CruxCore.RenderOperation)
+    func http(_ operation: CruxHttp.HttpRequest) async -> CruxHttp.HttpResult
     func subscribe(_ operation: Subscribe, into sink: EffectSink<Message>)
     func legacy(_ operation: LegacyOperation, requestId: UInt32,
                 resolve: @escaping @Sendable ([UInt8]) -> Void)
@@ -349,13 +504,19 @@ public protocol EffectHandler: Sendable {
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 extension EffectHandler {
-    public func render(_ operation: RenderOperation) {}
+    public func render(_ operation: CruxCore.RenderOperation) {}
 }
 
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 public struct EffectDispatcher: Sendable {
     public init(handler: any EffectHandler,
                 resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void)
+    public func dispatch(_ effect: Effect, id: UInt32)
+}
+
+// In the module of `Request`
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+extension EffectDispatcher {
     public func dispatch(_ request: Request)
 }
 ```
@@ -378,9 +539,15 @@ interface EffectHandler {
 }
 
 class EffectDispatcher(handler: EffectHandler, resolve: (UInt, ByteArray) -> Unit) {
-    suspend fun dispatch(request: Request)
+    suspend fun dispatch(effect: Effect, id: UInt)
 }
+
+// In the package of `Request`
+suspend fun EffectDispatcher.dispatch(request: Request)
 ```
+
+A file in another package that calls `dispatch(request)` imports the
+extension function as `<package>.dispatch`.
 
 `dispatch` is `suspend`, because a request's handler method may be. Give
 each request its own coroutine if one of them can take a while (a timer,
@@ -396,8 +563,8 @@ export function effectOperationKind(effect: Effect): OperationKind | undefined;
 export interface EffectSink<T> { send(item: T): void }
 
 export interface EffectHandler {
-    render?(operation: RenderOperation): void;
-    http(operation: HttpRequest): Promise<HttpResult>;
+    render?(operation: CruxCore.RenderOperation): void;
+    http(operation: CruxHttp.HttpRequest): Promise<CruxHttp.HttpResult>;
     subscribe(operation: Subscribe, sink: EffectSink<Message>): void;
     legacy(operation: LegacyOperation, requestId: uint32,
            resolve: (bytes: Uint8Array) => void): void;
@@ -406,7 +573,8 @@ export interface EffectHandler {
 export class EffectDispatcher {
     constructor(handler: EffectHandler,
                 resolve: (id: uint32, bytes: Uint8Array) => void);
-    public dispatch(request: Request): void;
+    public dispatch(request: { readonly id: uint32; readonly effect: Effect }): void;
+    public dispatch(effect: Effect, id: uint32): void;
 }
 ```
 
@@ -427,8 +595,8 @@ public interface IEffectSink<in T> { void Send(T item); }
 
 public interface IEffectHandler
 {
-    void Render(RenderOperation operation) { }
-    Task<HttpResult> Http(HttpRequest operation);
+    void Render(CruxCore.RenderOperation operation) { }
+    Task<CruxHttp.HttpResult> Http(CruxHttp.HttpRequest operation);
     void Subscribe(Subscribe operation, IEffectSink<Message> sink);
     void Legacy(LegacyOperation operation, uint requestId, Action<byte[]> resolve);
 }
@@ -436,7 +604,13 @@ public interface IEffectHandler
 public sealed class EffectDispatcher
 {
     public EffectDispatcher(IEffectHandler handler, Action<uint, byte[]> resolve);
-    public void Dispatch(Request request);
+    public void Dispatch(Effect effect, uint id);
+}
+
+// In the namespace of `Request`
+public static class EffectDispatcherExtensions
+{
+    public static void Dispatch(this EffectDispatcher dispatcher, Request request);
 }
 ```
 
@@ -453,7 +627,8 @@ around it. That loop is the same in every Crux app:
    and process the new requests that it returns.
 
 Type generation knows every type in this loop, so it generates the
-loop as a `Core` class, next to the handler API.
+loop as a `Core` class. `Core` names `Request` and `Requests`, so it is in
+the root module, with `Request`.
 
 ![The layers of a shell that uses the generated Core. The UI reads the view from Core and sends events to it. Core sends the serialized event through FfiBridge and the CoreFfi bindings from BoltFFI to the Rust core, and gets the requests back. Core handles Render itself and gives the other requests to the generated EffectDispatcher. The dispatcher calls the shell's own EffectHandler, and resolves each request through the bridge. A legend shows which boxes are generated.](./generated_core.svg)
 
@@ -777,9 +952,10 @@ larger one.
   which is sound because the Rust bridge guards its state with mutexes.
   The generated `FfiBridge` carries that declaration; write it yourself
   only on an adapter of your own.
-- `OperationKind`, `EffectSink`, `EffectHandler`, `EffectDispatcher`,
-  `Core`, `CoreBridge` and `FfiBridge` (and their C# `I`-prefixed forms)
-  are reserved names.
+- `OperationKind`, `EffectSink`, `EffectHandler` and `EffectDispatcher`
+  (and their C# `I`-prefixed forms) are reserved names in the namespace of
+  the effect. `Core`, `CoreBridge`, `ICoreBridge`, `FfiBridge` and the C#
+  `EffectDispatcherExtensions` are reserved names in the root namespace.
   `TypeRegistry::build` fails if one of your shared types or effect
   variants claims one.
 - `CodeGenerator::without_core()` turns off `Core` and `CoreBridge`, and
@@ -797,4 +973,4 @@ larger one.
   and TypeScript, and every shell then has to alias one of them at the
   import. The bundled capabilities avoid this with verb+noun names such as
   `SetValue`, and your own operations are worth naming the same way.
-- Facet type generation requires `facet_generate` 0.22.6 or later.
+- Facet type generation requires `facet_generate` 0.23.0 or later.

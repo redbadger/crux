@@ -31,6 +31,7 @@
 
 use crux_core::macros::Operation;
 use facet::Facet;
+use facet_generate_attrs as fg;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{Duration, Instant, TimerId};
@@ -38,6 +39,7 @@ use crate::protocol::{Duration, Instant, TimerId};
 /// Ask for the current wall-clock time.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(request, output = Instant)]
+#[facet(fg::namespace = "crux_time")]
 pub struct Now;
 
 /// Ask to be notified when `instant` has arrived, answering with `id`.
@@ -46,6 +48,7 @@ pub struct Now;
 /// arrives first, the shell can still answer, and the core ignores the answer.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(request, output = TimerId)]
+#[facet(fg::namespace = "crux_time")]
 pub struct NotifyAt {
     pub id: TimerId,
     pub instant: Instant,
@@ -57,6 +60,7 @@ pub struct NotifyAt {
 /// arrives first, the shell can still answer, and the core ignores the answer.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(request, output = TimerId)]
+#[facet(fg::namespace = "crux_time")]
 pub struct NotifyAfter {
     pub id: TimerId,
     pub duration: Duration,
@@ -71,6 +75,7 @@ pub struct NotifyAfter {
 /// and can stop the timer then.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(stream, output = TimerId)]
+#[facet(fg::namespace = "crux_time")]
 pub struct NotifyEvery {
     pub id: TimerId,
     pub period: Duration,
@@ -90,6 +95,7 @@ pub struct NotifyEvery {
 /// error, and the shell can ignore that error.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(request, output = TimerId)]
+#[facet(fg::namespace = "crux_time")]
 pub struct ClearTimer {
     pub id: TimerId,
 }

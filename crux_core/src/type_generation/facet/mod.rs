@@ -115,6 +115,8 @@ mod app;
 mod boltffi;
 mod effects;
 mod plugins;
+#[cfg(test)]
+mod tests;
 
 use std::{
     fs::{self, File},
@@ -142,8 +144,11 @@ use thiserror::Error;
 pub use self::app::AppMeta;
 pub use self::boltffi::{BoltFfi, CSharpFfi, KotlinFfi, SwiftFfi, TypeScriptFfi};
 pub use self::effects::{EffectBuilder, EffectMeta, EffectVariantMeta};
-use self::plugins::{CorePlugin, EffectHandlerPlugin, FFI_BRIDGE_FILE, OperationKindPlugin};
-use crate::App;
+use self::plugins::{
+    CSHARP_DISPATCH_EXTENSIONS, CorePlugin, EffectHandlerPlugin, FFI_BRIDGE_FILE,
+    OperationKindPlugin, RootEffect,
+};
+use crate::{App, EffectFFI};
 
 #[derive(Error, Debug)]
 pub enum TypeGenError {
@@ -171,10 +176,16 @@ impl From<facet_generate::generation::GenerationError> for TypeGenError {
     }
 }
 
+/// Registers the types of an effect enum, and records the metadata of the effect.
+///
+/// `#[effect(facet_typegen)]` implements this trait for the effect enum, and
+/// [`TypeRegistry::register_app`] calls it. Do not call `register_types` yourself.
+/// Register the app with [`TypeRegistry::register_app`] instead.
 pub trait Export {
     /// Register types with the type registry.
     /// # Errors
     /// Returns a [`TypeGenError`] if the type generation fails.
+    #[doc(hidden)]
     fn register_types(registry: &mut TypeRegistry) -> Result<&mut TypeRegistry, TypeGenError>;
 }
 
@@ -184,19 +195,27 @@ impl Export for () {
     }
 }
 
-/// Names the generated shell API claims in the primary effect's namespace.
-/// A registered type in that namespace using one of these would be silently
-/// shadowed, so [`TypeRegistry::build`] rejects it instead.
-const RESERVED_TYPE_NAMES: &[&str] = &[
+/// Names that the generated handler API uses in the namespace of the app's
+/// effect. A registered type with one of these names in that namespace would
+/// be silently shadowed, so [`TypeRegistry::build`] rejects it instead.
+const EFFECT_TYPE_NAMES: &[&str] = &[
     "OperationKind",
     "EffectHandler",
     "IEffectHandler",
     "EffectSink",
     "IEffectSink",
     "EffectDispatcher",
+];
+
+/// Names that the generated `Core` and its bridge use in the namespace of
+/// `Request`, which is ROOT. [`TypeRegistry::build`] rejects a registered type
+/// with one of these names in that namespace.
+const REQUEST_TYPE_NAMES: &[&str] = &[
     "Core",
     "CoreBridge",
     "ICoreBridge",
+    // The C# class of the `Dispatch(request)` extension method.
+    CSHARP_DISPATCH_EXTENSIONS,
     // Only emitted when `boltffi` is configured, but reserved unconditionally:
     // whether a shared type clashes should not depend on how the shell is
     // wired up. The type is named like the file it is written into.
@@ -212,6 +231,12 @@ pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
     app: Option<AppMeta>,
+    /// The registry name of the FFI enum of the app's effect, which
+    /// [`register_app`](TypeRegistry::register_app) records.
+    effect: Option<QualifiedTypeName>,
+    /// The registry name of the `Request` that carries the app's effect, which
+    /// [`register_app`](TypeRegistry::register_app) records.
+    request: Option<QualifiedTypeName>,
     /// The namespace in which [`register_type`](TypeRegistry::register_type) adds a type, if
     /// it is not ROOT. See [`TypeRegistry::register_in_namespace_of`].
     namespace: Option<Namespace>,
@@ -221,6 +246,8 @@ pub struct CodeGenerator {
     registry: Registry,
     effects: Arc<[EffectMeta]>,
     app: Option<AppMeta>,
+    /// The app's effect and its `Request`, or `None` if no app is registered.
+    root_effect: Option<RootEffect>,
     handlers: bool,
     core: bool,
     boltffi: Option<BoltFfi>,
@@ -237,45 +264,66 @@ impl TypeRegistry {
             builder: RegistryBuilder::new(),
             effects: Vec::new(),
             app: None,
+            effect: None,
+            request: None,
             namespace: None,
         }
     }
 
-    /// Register all the types used in app `A` to be shared with the Shell.
+    /// Registers all the types of app `A` that the shell uses.
     ///
-    /// Do this before calling [`CodeGenerator::swift`] or [`CodeGenerator::typescript`].
-    /// This method would normally be called in a build.rs file of a sister crate responsible for
-    /// creating "foreign language" type definitions for the FFI boundary.
-    /// See the section on
-    /// [creating the shared types crate](https://redbadger.github.io/crux/getting_started/core.html#create-the-shared-types-crate)
-    /// in the Crux book for more information.
-    /// The `Event` and `ViewModel` of the first app registered are also
-    /// recorded as an [`AppMeta`], which is what the generated `Core` names in
-    /// its signatures.
+    /// This method is the one way to register an app and its effect. It registers the `Event`,
+    /// the `ViewModel` and the effect of `A`, the operations of the effect and their outputs,
+    /// and the `Request` and `Requests` types of the bridge. It also records the `Event` and
+    /// the `ViewModel` as an [`AppMeta`]. The generated `Core` names them in its signatures.
+    ///
+    /// A `TypeRegistry` holds one app. To generate the types of a second app, use a second
+    /// `TypeRegistry`.
+    ///
+    /// Call this method before [`build`](Self::build). Usually, the codegen binary of the
+    /// shared crate calls it. See
+    /// [Type generation](https://redbadger.github.io/crux/part-4/typegen.html) in the Crux
+    /// book.
     ///
     /// # Errors
-    /// Returns a [`TypeGenError`] if the type registration fails.
+    /// Returns a [`TypeGenError`] if the registry already holds an app, or if the type
+    /// registration fails.
     pub fn register_app<'a, A: App>(&mut self) -> Result<&mut Self, TypeGenError>
     where
-        A::Effect: Export,
+        A::Effect: Export + EffectFFI,
+        <A::Effect as EffectFFI>::Ffi: Facet<'a>,
         A::Event: Facet<'a>,
         A::ViewModel: Facet<'a> + 'static,
     {
+        // The generated `Core` and the bridge types have fixed names, so one set of generated
+        // types can serve only one app.
+        if self.app.is_some() {
+            return Err(TypeGenError::Generation(format!(
+                "a TypeRegistry holds one app, but `{}` is the second app registered. \
+                 Use a second TypeRegistry to generate the types of a second app.",
+                std::any::type_name::<A>()
+            )));
+        }
+
         A::Effect::register_types(self).map_err(|e| TypeGenError::Generation(e.to_string()))?;
+
+        // Reflection gives each generic type one set of type arguments, so the registry can
+        // hold only one `Request<_>`: the one of the app's effect.
+        self.register_type::<crate::bridge::Request<<A::Effect as EffectFFI>::Ffi>>()?
+            .register_type::<crate::bridge::Requests<<A::Effect as EffectFFI>::Ffi>>()?;
+        self.effect = Some(self.named_type::<<A::Effect as EffectFFI>::Ffi>("effect")?);
+        self.request = Some(
+            self.named_type::<crate::bridge::Request<<A::Effect as EffectFFI>::Ffi>>("request")?,
+        );
 
         self.register_type::<A::Event>()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?
             .register_type::<A::ViewModel>()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?;
 
-        // The generated `Core` uses fixed names, so — like the handler API,
-        // which is emitted for the first registered effect — the first app
-        // registered is the one it is generated for.
-        if self.app.is_none() {
-            let event = self.named_type::<A::Event>("event")?;
-            let view_model = self.named_type::<A::ViewModel>("view model")?;
-            self.app = Some(AppMeta { event, view_model });
-        }
+        let event = self.named_type::<A::Event>("event")?;
+        let view_model = self.named_type::<A::ViewModel>("view model")?;
+        self.app = Some(AppMeta { event, view_model });
 
         Ok(self)
     }
@@ -345,8 +393,20 @@ impl TypeRegistry {
     ///
     /// `#[effect(facet_typegen)]` calls this method to register each operation and its output.
     /// You do not need to call it yourself. Each type has one namespace in the registry. `E`
-    /// refers to its operations from its own namespace, so the operations and their outputs
-    /// must be in that namespace too. A type with its own `#[facet(fg::namespace)]` keeps it.
+    /// refers to its operations from its own namespace, so an operation or an output with no
+    /// namespace of its own goes into that namespace too.
+    ///
+    /// A type with its own `#[facet(fg::namespace)]` keeps it. The capability crates use this:
+    /// `RenderOperation` is in the `crux_core` namespace, and the operations and outputs of
+    /// `crux_http`, `crux_kv` and `crux_time` are each in a namespace named after their crate.
+    /// Each of these types then has one home, so effects in different namespaces can carry the
+    /// same operation. Each language generates one module for each namespace, and a shell
+    /// imports the module of each capability that it uses.
+    ///
+    /// A custom capability crate can do the same. Put `#[facet(fg::namespace = "...")]` on each
+    /// operation and on each output, because the registry adds an operation and its output
+    /// separately. A type inside them, for example the type of a field, gets the namespace of
+    /// the type that holds it.
     ///
     /// # Errors
     /// Returns a [`TypeGenError`] if `E` is not a named type, or if `register` fails.
@@ -376,8 +436,11 @@ impl TypeRegistry {
     /// enum `E`: the [`OperationKind`](crate::OperationKind) each variant declares
     /// and the type its request resolves with.
     ///
-    /// Called by `#[effect(facet_typegen)]`; you should not need to call it
-    /// yourself. Register `E` with [`register_type`](Self::register_type)
+    /// `#[effect(facet_typegen)]` calls this method. Do not call it yourself: register the
+    /// app with [`register_app`](Self::register_app). If an effect is recorded but no app is
+    /// registered, [`build`](Self::build) returns an error.
+    ///
+    /// Register `E` with [`register_type`](Self::register_type)
     /// first, so that any `#[facet(rename)]` on it is already known.
     ///
     /// ```rust,ignore
@@ -390,6 +453,7 @@ impl TypeRegistry {
     ///
     /// # Errors
     /// Returns a [`TypeGenError`] if `E` is not a named type.
+    #[doc(hidden)]
     pub fn register_effect<'a, E: Facet<'a>>(&mut self) -> Result<EffectBuilder<'_>, TypeGenError> {
         let format = self.builder.format_of::<E>().map_err(|e| {
             TypeGenError::Generation(format!(
@@ -410,23 +474,49 @@ impl TypeRegistry {
 
     /// Builds the type registry and returns a [`CodeGenerator`] instance.
     /// # Errors
-    /// Returns a [`TypeGenError`] if the type registration fails, or if a
-    /// registered type or effect variant claims a name that is already taken.
+    /// Returns a [`TypeGenError`] if the type registration fails, if an effect
+    /// is registered without [`register_app`](Self::register_app), if more than
+    /// one effect is registered, or if a registered type or effect variant
+    /// claims a name that is already taken.
     pub fn build(&mut self) -> Result<CodeGenerator, TypeGenError> {
-        let builder = std::mem::take(&mut self.builder);
+        if let Some(effect) = self.effects.first()
+            && self.effect.is_none()
+        {
+            return Err(TypeGenError::Generation(format!(
+                "the effect `{}` is registered, but no app is. \
+                 Register the app that uses the effect with `TypeRegistry::register_app`.",
+                effect.effect
+            )));
+        }
+        if let [first, second, ..] = self.effects.as_slice() {
+            return Err(TypeGenError::Generation(format!(
+                "a TypeRegistry holds one effect, but the effects `{}` and `{}` are registered. \
+                 Register only the effect of the app, with `TypeRegistry::register_app`.",
+                first.effect, second.effect
+            )));
+        }
         let effects: Arc<[EffectMeta]> = std::mem::take(&mut self.effects).into();
+
+        let builder = std::mem::take(&mut self.builder);
         let registry = builder
             .build()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?;
 
+        let root_effect = root_effect(
+            &registry,
+            &effects,
+            self.effect.as_ref(),
+            self.request.as_ref(),
+        );
         if !effects.is_empty() {
-            validate_names(&registry, &effects)?;
+            validate_names(&registry, &effects, root_effect.as_ref())?;
         }
 
         Ok(CodeGenerator {
             registry,
             effects,
             app: self.app.clone(),
+            root_effect,
             handlers: true,
             core: true,
             typescript_version: DEFAULT_TYPESCRIPT_VERSION.to_string(),
@@ -435,17 +525,51 @@ impl TypeRegistry {
     }
 }
 
+/// The app's effect and its `Request`, from the registry names that
+/// [`TypeRegistry::register_app`] records. Returns `None` if a name is missing,
+/// or if no metadata is recorded for the effect.
+fn root_effect(
+    registry: &Registry,
+    effects: &[EffectMeta],
+    effect: Option<&QualifiedTypeName>,
+    request: Option<&QualifiedTypeName>,
+) -> Option<RootEffect> {
+    let effect = effect?;
+    let request = request?;
+    if !effects.iter().any(|meta| &meta.effect == effect) {
+        return None;
+    }
+    let facet_generate::reflection::format::ContainerFormat::Enum(variants, _, _) =
+        registry.get(effect)?
+    else {
+        return None;
+    };
+    Some(RootEffect {
+        name: effect.clone(),
+        variants: variants.clone(),
+        request: request.clone(),
+    })
+}
+
 /// Rejects registered types and effect variants that would collide with the
 /// generated effect handler API.
-fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
+fn validate_names(
+    registry: &Registry,
+    effects: &[EffectMeta],
+    root_effect: Option<&RootEffect>,
+) -> Result<(), TypeGenError> {
     let Some(primary) = effects.first() else {
         return Ok(());
     };
 
     for name in registry.keys() {
-        if name.namespace == primary.effect.namespace
-            && RESERVED_TYPE_NAMES.contains(&name.name.as_str())
-        {
+        let claimed = (name.namespace == primary.effect.namespace
+            && EFFECT_TYPE_NAMES.contains(&name.name.as_str()))
+            || root_effect.is_some_and(|root_effect| {
+                name.namespace == root_effect.request.namespace
+                    && REQUEST_TYPE_NAMES.contains(&name.name.as_str())
+            });
+        if claimed {
             return Err(TypeGenError::Generation(format!(
                 "`{}` is generated for the shell API, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`.",
                 name.name
@@ -632,6 +756,20 @@ impl Default for TypeRegistry {
     }
 }
 
+#[cfg(test)]
+impl TypeRegistry {
+    /// Records the metadata of the effect enum `E` as the root effect, but registers no app.
+    ///
+    /// Tests use this method to make an effect by hand, with names that
+    /// `#[effect(facet_typegen)]` does not make, and to give it to the plugins.
+    pub(crate) fn register_root_effect<'a, E: Facet<'a>>(
+        &mut self,
+    ) -> Result<EffectBuilder<'_>, TypeGenError> {
+        self.effect = Some(self.named_type::<E>("effect")?);
+        self.register_effect::<E>()
+    }
+}
+
 impl CodeGenerator {
     /// Generates types for Swift
     /// e.g.
@@ -660,7 +798,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -710,7 +848,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -752,7 +890,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -812,7 +950,7 @@ impl CodeGenerator {
             .plugin(BincodePlugin)
             .plugin(OperationKindPlugin::new(&self.effects));
         if self.handlers {
-            installer = installer.plugin(EffectHandlerPlugin::new(&self.effects));
+            installer = installer.plugin(self.handler_plugin());
             if let Some(core) = self.core_plugin() {
                 installer = installer.plugin(core);
             }
@@ -860,7 +998,7 @@ impl CodeGenerator {
         &self.effects
     }
 
-    /// The `Event` and `ViewModel` of the first registered app, or `None` if no
+    /// The `Event` and `ViewModel` of the registered app, or `None` if no
     /// app was registered.
     #[must_use]
     pub const fn app(&self) -> Option<&AppMeta> {
@@ -953,10 +1091,10 @@ impl CodeGenerator {
             Some("`without_effect_handlers()` turns the generated `Core` off")
         } else if !self.core {
             Some("`without_core()` turns the generated `Core` off")
-        } else if self.app.is_none() {
+        } else if self.app.is_none() || self.root_effect.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
         } else if !self.emits_core() {
-            Some("the first registered effect has no render variant, so no `Core` is generated")
+            Some("the effect of the app has no render variant, so no `Core` is generated")
         } else {
             None
         };
@@ -976,17 +1114,28 @@ impl CodeGenerator {
             .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
     }
 
-    /// The plugin that emits `CoreBridge` and `Core`, if it should be emitted
-    /// at all.
+    /// The plugin that emits the handler API.
+    fn handler_plugin(&self) -> EffectHandlerPlugin {
+        EffectHandlerPlugin::new(&self.effects, self.root_effect.clone())
+    }
+
+    /// The plugin that emits `CoreBridge` and `Core`.
     ///
-    /// `Core` is built on the dispatcher and names the app's `Event` and
-    /// `ViewModel`, so it needs the handler API and a registered app.
+    /// `Core` wraps the effect dispatcher and is emitted into the module where
+    /// `Request` is defined. Returns `None` if either the app or the `Request`
+    /// definition site is undefined, or if the handlers or `Core` are turned
+    /// off.
     fn core_plugin(&self) -> Option<CorePlugin> {
         if !(self.handlers && self.core) {
             return None;
         }
-        self.app
-            .clone()
-            .map(|app| CorePlugin::new(&self.effects, app, self.boltffi.clone()))
+        let app = self.app.clone()?;
+        let root_effect = self.root_effect.clone()?;
+        Some(CorePlugin::new(
+            &self.effects,
+            root_effect,
+            app,
+            self.boltffi.clone(),
+        ))
     }
 }

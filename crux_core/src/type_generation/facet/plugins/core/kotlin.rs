@@ -5,13 +5,16 @@ use std::io;
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        indent::IndentWrite,
-        kotlin::{render_type, variant_class_name, write_doc},
+        indent::{self, IndentWrite},
+        kotlin::{Kotlin, render_type, variant_class_name, write_doc},
     },
     reflection::format::Format,
 };
 
-use super::{super::Matched, AppMeta, BoltFfi, render};
+use super::{
+    super::{Matched, qualify_for_namespace},
+    AppMeta, BoltFfi, render,
+};
 
 /// `app` names the event and view model in the emitter's spelling, as the
 /// formats in `m` are.
@@ -27,6 +30,11 @@ pub(super) fn emit(
     // beside the module, which is what naming the Kotlin bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.kotlin_ffi().is_some());
     emit_core(w, m, app, config, bridged)
+}
+
+/// Returns `name`, a type of the handler API, in the form used by the `Core`.
+fn handler_api(m: &Matched<'_>, config: &CodeGeneratorConfig, name: &str) -> String {
+    qualify_for_namespace::<Kotlin>(name, m.namespace, config, render_type)
 }
 
 /// `FfiBridge`, the `CoreBridge` over `BoltFFI`'s class, for its own file in the
@@ -45,26 +53,25 @@ pub(super) fn ffi_bridge(class: &str, config: &CodeGeneratorConfig) -> io::Resul
                 "releases the core it wraps.",
             ],
         )?;
-        writeln!(
+        write!(
             w,
-            "class FfiBridge(private val ffi: {class} = {class}()) : CoreBridge, AutoCloseable {{"
+            "class FfiBridge(private val ffi: {class} = {class}()) : CoreBridge, AutoCloseable "
         )?;
-        w.indent();
-        writeln!(
-            w,
-            "override fun update(event: ByteArray): ByteArray = ffi.update(event)"
-        )?;
-        writeln!(w)?;
-        writeln!(
-            w,
-            "override fun resolve(id: UInt, output: ByteArray): ByteArray = ffi.resolve(id, output)"
-        )?;
-        writeln!(w)?;
-        writeln!(w, "override fun view(): ByteArray = ffi.view()")?;
-        writeln!(w)?;
-        writeln!(w, "override fun close() = ffi.close()")?;
-        w.unindent();
-        writeln!(w, "}}")
+        indent::block(w, |w| {
+            writeln!(
+                w,
+                "override fun update(event: ByteArray): ByteArray = ffi.update(event)"
+            )?;
+            writeln!(w)?;
+            writeln!(
+                w,
+                "override fun resolve(id: UInt, output: ByteArray): ByteArray = ffi.resolve(id, output)"
+            )?;
+            writeln!(w)?;
+            writeln!(w, "override fun view(): ByteArray = ffi.view()")?;
+            writeln!(w)?;
+            writeln!(w, "override fun close() = ffi.close()")
+        })
     })
 }
 
@@ -77,20 +84,17 @@ fn emit_bridge(w: &mut dyn IndentWrite) -> io::Result<()> {
             "Rust crate exports, or with a fake for tests.",
         ],
     )?;
-    writeln!(w, "interface CoreBridge {{")?;
-    w.indent();
-    writeln!(w, "fun update(event: ByteArray): ByteArray")?;
-    writeln!(w, "fun resolve(id: UInt, output: ByteArray): ByteArray")?;
-    writeln!(w, "fun view(): ByteArray")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+    write!(w, "interface CoreBridge ")?;
+    indent::block(w, |w| {
+        writeln!(w, "fun update(event: ByteArray): ByteArray")?;
+        writeln!(w, "fun resolve(id: UInt, output: ByteArray): ByteArray")?;
+        writeln!(w, "fun view(): ByteArray")
+    })
 }
 
 /// The secondary constructor that builds the generated `FfiBridge`, so a shell
 /// that uses the `BoltFFI` bindings never names a bridge at all.
-fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str) -> io::Result<()> {
+fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str, handler: &str) -> io::Result<()> {
     writeln!(w)?;
     write_doc(
         w,
@@ -101,7 +105,7 @@ fn emit_ffi_constructor(w: &mut dyn IndentWrite, class: &str) -> io::Result<()> 
     )?;
     writeln!(
         w,
-        "constructor(handler: EffectHandler, scope: CoroutineScope) : this(FfiBridge(), handler, scope)"
+        "constructor(handler: {handler}, scope: CoroutineScope) : this(FfiBridge(), handler, scope)"
     )
 }
 
@@ -116,7 +120,9 @@ fn emit_core(
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
     let render_class = variant_class_name(render.name);
-    let effect = m.name;
+    let effect = handler_api(m, config, m.name);
+    let handler = handler_api(m, config, "EffectHandler");
+    let dispatcher = handler_api(m, config, "EffectDispatcher");
     let event = render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = render_type(&Format::TypeName(app.view_model.clone()), config);
 
@@ -135,77 +141,66 @@ fn emit_core(
         ],
     )?;
     writeln!(w, "class Core(")?;
-    w.indent();
-    writeln!(w, "private val bridge: CoreBridge,")?;
-    writeln!(w, "handler: EffectHandler,")?;
-    writeln!(w, "private val scope: CoroutineScope,")?;
-    w.unindent();
-    writeln!(w, ") {{")?;
-    w.indent();
-    writeln!(
-        w,
-        "private val _view = MutableStateFlow({view_model}.bincodeDeserialize(bridge.view()))"
-    )?;
-    write_doc(
-        w,
-        &[&format!("The view model as of the last `{}`.", render.name)],
-    )?;
-    writeln!(w, "val view: StateFlow<{view_model}> = _view.asStateFlow()")?;
-    writeln!(
-        w,
-        "private val dispatcher = EffectDispatcher(handler) {{ id, bytes ->"
-    )?;
-    w.indent();
-    writeln!(w, "scope.launch {{ process(bridge.resolve(id, bytes)) }}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
+    indent::indent(w, |w| {
+        writeln!(w, "private val bridge: CoreBridge,")?;
+        writeln!(w, "handler: {handler},")?;
+        writeln!(w, "private val scope: CoroutineScope,")
+    })?;
+    write!(w, ") ")?;
+    indent::block(w, |w| {
+        writeln!(
+            w,
+            "private val _view = MutableStateFlow({view_model}.bincodeDeserialize(bridge.view()))"
+        )?;
+        write_doc(
+            w,
+            &[&format!("The view model as of the last `{}`.", render.name)],
+        )?;
+        writeln!(w, "val view: StateFlow<{view_model}> = _view.asStateFlow()")?;
+        write!(w, "private val dispatcher = {dispatcher}(handler) ")?;
+        indent::lambda(w, "id, bytes ->", |w| {
+            writeln!(w, "scope.launch {{ process(bridge.resolve(id, bytes)) }}")
+        })?;
+        writeln!(w)?;
 
-    if let Some(ffi) = ffi {
-        emit_ffi_constructor(w, ffi.class_name())?;
-    }
+        if let Some(ffi) = ffi {
+            emit_ffi_constructor(w, ffi.class_name(), &handler)?;
+        }
 
-    writeln!(w)?;
-    write_doc(
-        w,
-        &["Send an event to the core and run the loop it starts."],
-    )?;
-    writeln!(w, "fun update(event: {event}) {{")?;
-    w.indent();
-    writeln!(w, "process(bridge.update(event.bincodeSerialize()))")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    write_doc(
-        w,
-        &["Serialized requests, as returned by the bridge or pushed by middleware."],
-    )?;
-    writeln!(w, "fun process(bytes: ByteArray) {{")?;
-    w.indent();
-    writeln!(w, "if (bytes.isEmpty()) return")?;
-    writeln!(w, "process(Requests.bincodeDeserialize(bytes).value)")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w)?;
-    writeln!(w, "fun process(requests: List<Request>) {{")?;
-    w.indent();
-    writeln!(w, "for (request in requests) {{")?;
-    w.indent();
-    writeln!(w, "if (request.effect is {effect}.{render_class}) {{")?;
-    w.indent();
-    writeln!(
-        w,
-        "_view.value = {view_model}.bincodeDeserialize(bridge.view())"
-    )?;
-    writeln!(w, "continue")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    writeln!(w, "scope.launch {{ dispatcher.dispatch(request) }}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-    w.unindent();
-    writeln!(w, "}}")?;
-
-    Ok(())
+        writeln!(w)?;
+        write_doc(
+            w,
+            &["Send an event to the core and run the loop it starts."],
+        )?;
+        write!(w, "fun update(event: {event}) ")?;
+        indent::block(w, |w| {
+            writeln!(w, "process(bridge.update(event.bincodeSerialize()))")
+        })?;
+        writeln!(w)?;
+        write_doc(
+            w,
+            &["Serialized requests, as returned by the bridge or pushed by middleware."],
+        )?;
+        write!(w, "fun process(bytes: ByteArray) ")?;
+        indent::block(w, |w| {
+            writeln!(w, "if (bytes.isEmpty()) return")?;
+            writeln!(w, "process(Requests.bincodeDeserialize(bytes).value)")
+        })?;
+        writeln!(w)?;
+        write!(w, "fun process(requests: List<Request>) ")?;
+        indent::block(w, |w| {
+            write!(w, "for (request in requests) ")?;
+            indent::block(w, |w| {
+                write!(w, "if (request.effect is {effect}.{render_class}) ")?;
+                indent::block(w, |w| {
+                    writeln!(
+                        w,
+                        "_view.value = {view_model}.bincodeDeserialize(bridge.view())"
+                    )?;
+                    writeln!(w, "continue")
+                })?;
+                writeln!(w, "scope.launch {{ dispatcher.dispatch(request) }}")
+            })
+        })
+    })
 }

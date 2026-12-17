@@ -8,20 +8,17 @@
 import "./wasm-getrandom";
 
 import type {
-  ClearTimer,
   EffectHandler,
   EffectSink,
-  GetValue,
   Message,
-  NotifyAfter,
   Publish,
-  SetValue,
   Subscribe,
-  TimerId,
-  ValueResult,
   ViewModel,
 } from "shared_types/app";
-import { Core, valueBytes, valueNone, valueResultOk } from "shared_types/app";
+import type { GetValue, SetValue, ValueResult } from "shared_types/crux_kv";
+import type { ClearTimer, NotifyAfter, TimerId } from "shared_types/crux_time";
+import { Core } from "shared_types/app";
+import { valueBytes, valueNone, valueResultOk } from "shared_types/crux_kv";
 import { RefObject } from "react";
 
 export type SyncMessage = {

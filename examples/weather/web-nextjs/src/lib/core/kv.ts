@@ -1,5 +1,5 @@
-import type { GetValue, SetValue, ValueResult } from "shared_types/app";
-import { valueBytes, valueResultOk } from "shared_types/app";
+import type { GetValue, SetValue, ValueResult } from "shared_types/crux_kv";
+import { valueBytes, valueResultOk } from "shared_types/crux_kv";
 
 export async function get(operation: GetValue): Promise<ValueResult> {
   console.debug("kv get:", operation.key);

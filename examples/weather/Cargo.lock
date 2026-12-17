@@ -534,6 +534,7 @@ dependencies = [
  "crossbeam-channel",
  "crux_macros",
  "facet",
+ "facet-generate-attrs",
  "facet_generate",
  "futures",
  "heck",
@@ -573,6 +574,7 @@ dependencies = [
  "anyhow",
  "crux_core",
  "facet",
+ "facet-generate-attrs",
  "serde",
  "serde_bytes",
  "thiserror 2.0.21",
@@ -596,6 +598,7 @@ version = "0.19.0"
 dependencies = [
  "crux_core",
  "facet",
+ "facet-generate-attrs",
  "futures",
  "serde",
  "thiserror 2.0.21",
