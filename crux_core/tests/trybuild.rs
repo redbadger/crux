@@ -1,6 +1,7 @@
-//! Compile-time checks on the operation kind an operation declares.
+//! Compile-time checks on the operation kind an operation declares, and on the
+//! errors of the `#[event]` attribute macro.
 //!
-//! The `fail/` cases in this suite are post-monomorphisation constant
+//! The operation `fail/` cases in this suite are post-monomorphisation constant
 //! evaluation failures, which only surface once the offending instantiation is
 //! codegen'd. `trybuild` builds each case with `cargo build`, so they do.
 //!
