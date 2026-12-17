@@ -64,7 +64,7 @@ pub use crate::Http;
 #[must_use]
 pub struct RequestBuilder<Effect, Event, ExpectBody = Vec<u8>> {
     /// Holds the state of the request.
-    req: Option<Request>,
+    req: Result<Request>,
     effect: PhantomData<Effect>,
     event: PhantomData<fn() -> Event>,
     expectation: Box<dyn ResponseExpectation<Body = ExpectBody> + Send>,
@@ -77,7 +77,19 @@ where
 {
     pub(crate) fn new(method: Method, url: Url) -> Self {
         Self {
-            req: Some(Request::new(method, url)),
+            req: Ok(Request::new(method, url)),
+            effect: PhantomData,
+            event: PhantomData,
+            expectation: Box::new(ExpectBytes),
+        }
+    }
+
+    pub(crate) fn from_url(method: Method, url: &str) -> Self {
+        Self {
+            req: match url.parse::<Url>() {
+                Ok(url) => Ok(Request::new(method, url)),
+                Err(error) => Err(HttpError::from(error)),
+            },
             effect: PhantomData,
             event: PhantomData,
             expectation: Box::new(ExpectBytes),
@@ -111,15 +123,16 @@ where
     /// ```
     ///
     /// # Panics
-    /// Panics if `value` is not a valid header value, or if the `RequestBuilder` has
-    /// not been initialized.
+    /// Panics if `value` is not a valid header value.
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
-        let value = HeaderValue::from_str(value.as_ref()).expect("invalid header value");
-        self.req.as_mut().unwrap().insert_header(name, value);
+        if let Ok(req) = self.req.as_mut() {
+            let value = HeaderValue::from_str(value.as_ref()).expect("invalid header value");
+            req.insert_header(name, value);
+        }
         self
     }
 
@@ -140,12 +153,10 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
     pub fn content_type(mut self, content_type: impl Into<Mime>) -> Self {
-        self.req
-            .as_mut()
-            .unwrap()
-            .set_content_type(&content_type.into());
+        if let Ok(req) = self.req.as_mut() {
+            req.set_content_type(&content_type.into());
+        }
         self
     }
 
@@ -171,9 +182,10 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
     pub fn body(mut self, body: impl Into<Body>) -> Self {
-        self.req.as_mut().unwrap().set_body(body);
+        if let Ok(req) = self.req.as_mut() {
+            req.set_body(body);
+        }
         self
     }
 
@@ -211,6 +223,9 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     pub fn body_json(self, json: &impl Serialize) -> Result<Self> {
+        if self.req.is_err() {
+            return Ok(self);
+        }
         Ok(self.body(Body::from_json(json)?))
     }
 
@@ -298,6 +313,9 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     pub fn body_form(self, form: &impl Serialize) -> Result<Self> {
+        if self.req.is_err() {
+            return Ok(self);
+        }
         Ok(self.body(Body::from_form(form)?))
     }
 
@@ -329,9 +347,10 @@ where
     ///
     /// # Errors
     /// Returns an error if the query string could not be serialized.
-    #[allow(clippy::missing_panics_doc)]
     pub fn query(mut self, query: &impl Serialize) -> std::result::Result<Self, HttpError> {
-        self.req.as_mut().unwrap().set_query(query)?;
+        if let Ok(req) = self.req.as_mut() {
+            req.set_query(query)?;
+        }
 
         Ok(self)
     }
@@ -377,26 +396,25 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     ///
-    #[allow(clippy::missing_panics_doc)]
     pub fn middleware(mut self, middleware: impl Middleware) -> Self {
-        self.req.as_mut().unwrap().middleware(middleware);
+        if let Ok(req) = self.req.as_mut() {
+            req.middleware(middleware);
+        }
         self
     }
 
     /// Return the constructed `Request` in a [`crux_core::command::RequestBuilder`].
     ///
-    #[allow(clippy::missing_panics_doc)]
     #[must_use]
     pub fn build(
         self,
     ) -> command::RequestBuilder<Effect, Event, impl Future<Output = Result<Response<ExpectBody>>>>
     {
-        let req = self.req.expect("RequestBuilder::build called twice");
+        let req = self.req;
 
         command::RequestBuilder::new(|ctx| async move {
-            let operation = req
-                .into_protocol_request()
-                .expect("should be able to convert request to protocol request");
+            let req = req?;
+            let operation = req.into_protocol_request()?;
 
             let result = Command::request_from_shell(operation)
                 .into_future(ctx)

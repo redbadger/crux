@@ -77,9 +77,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -97,7 +97,7 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     pub fn get(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::GET, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::GET, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP HEAD request to the provided `url`.
@@ -106,9 +106,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -124,7 +124,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn head(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::HEAD, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::HEAD, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP POST request to the provided `url`.
@@ -133,9 +133,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -152,7 +152,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn post(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::POST, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::POST, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP PUT request to the provided `url`.
@@ -161,9 +161,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -180,7 +180,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn put(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::PUT, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::PUT, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP DELETE request to the provided `url`.
@@ -189,9 +189,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -207,7 +207,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn delete(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::DELETE, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::DELETE, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP PATCH request to the provided `url`.
@@ -216,9 +216,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -235,7 +235,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn patch(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::PATCH, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::PATCH, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP OPTIONS request to the provided `url`.
@@ -244,9 +244,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -262,7 +262,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn options(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::OPTIONS, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::OPTIONS, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP TRACE request to the provided `url`.
@@ -271,9 +271,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -289,7 +289,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn trace(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::TRACE, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::TRACE, url.as_ref())
     }
 
     /// Instruct the Shell to perform a HTTP CONNECT request to the provided `url`.
@@ -298,9 +298,9 @@ where
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// This will panic if a malformed URL is passed.
+    /// The returned command resolves to [`HttpError::Url`] if `url` is not a valid URL.
     ///
     /// # Examples
     ///
@@ -316,7 +316,7 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     pub fn connect(url: impl AsRef<str>) -> command::RequestBuilder<Effect, Event> {
-        command::RequestBuilder::new(Method::CONNECT, url.as_ref().parse().unwrap())
+        command::RequestBuilder::from_url(Method::CONNECT, url.as_ref())
     }
 
     /// Instruct the Shell to perform an HTTP request to the provided `url`.
@@ -324,10 +324,6 @@ where
     /// The request can be configured via associated functions on the returned
     /// [`RequestBuilder`] and then converted to a [`Command`](crux_core::Command)
     /// with [`RequestBuilder::build`].
-    ///
-    /// # Panics
-    ///
-    /// This will panic if a malformed URL is passed.
     ///
     /// # Examples
     ///
