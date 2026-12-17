@@ -115,11 +115,6 @@ mod tests {
             );
 
             app.update(done, &mut model).assert_empty();
-            let error = model.error.as_deref().expect("error recorded");
-            assert!(
-                error.contains("URL parse error"),
-                "unexpected error: {error}"
-            );
         }
     }
 

@@ -153,7 +153,6 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
     pub fn content_type(mut self, content_type: impl Into<Mime>) -> Self {
         if let Ok(req) = self.req.as_mut() {
             req.set_content_type(&content_type.into());
@@ -183,7 +182,6 @@ where
     ///     .build()
     ///     .then_send(Event::ReceiveResponse);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
     pub fn body(mut self, body: impl Into<Body>) -> Self {
         if let Ok(req) = self.req.as_mut() {
             req.set_body(body);
@@ -349,7 +347,6 @@ where
     ///
     /// # Errors
     /// Returns an error if the query string could not be serialized.
-    #[allow(clippy::missing_panics_doc)]
     pub fn query(mut self, query: &impl Serialize) -> std::result::Result<Self, HttpError> {
         if let Ok(req) = self.req.as_mut() {
             req.set_query(query)?;
@@ -399,7 +396,6 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     ///
-    #[allow(clippy::missing_panics_doc)]
     pub fn middleware(mut self, middleware: impl Middleware) -> Self {
         if let Ok(req) = self.req.as_mut() {
             req.middleware(middleware);
@@ -409,7 +405,6 @@ where
 
     /// Return the constructed `Request` in a [`crux_core::command::RequestBuilder`].
     ///
-    #[allow(clippy::missing_panics_doc)]
     #[must_use]
     pub fn build(
         self,
