@@ -34,16 +34,21 @@ impl Config {
     /// Default: No extra headers.
     ///
     /// # Errors
-    /// Returns an error if `value` contains a control character (a byte below 0x20
-    /// other than tab, or 0x7F). Other bytes are valid, including UTF-8 bytes above
-    /// 0x7F.
+    /// Returns [`HttpError::InvalidHeaderValue`] if `value` contains a control character
+    /// (a byte below 0x20 other than tab, or 0x7F).
+    ///
+    /// This method accepts a value with bytes above 0x7F, but `crux_http` doesn't send
+    /// it. Each request that uses this config then fails with
+    /// [`HttpError::InvalidHeaderValue`], unless the request sets its own value for the
+    /// header.
     pub fn add_header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Result<Self> {
-        let value = HeaderValue::from_bytes(value.as_ref().as_bytes())
-            .map_err(|e| HttpError::Io(e.to_string()))?;
+        let value = HeaderValue::from_bytes(value.as_ref().as_bytes()).map_err(|_| {
+            HttpError::InvalidHeaderValue("the value contains a control character".to_string())
+        })?;
         self.headers.append(name, value);
         Ok(self)
     }
@@ -95,8 +100,8 @@ mod tests {
         // HeaderValue::from_bytes rejects control characters (other than tab).
         let result = Config::default().add_header("x-bad", "val\x00ue");
         assert!(
-            matches!(result, Err(HttpError::Io(_))),
-            "invalid header value must return HttpError::Io"
+            matches!(result, Err(HttpError::InvalidHeaderValue(_))),
+            "invalid header value must return HttpError::InvalidHeaderValue"
         );
     }
 }

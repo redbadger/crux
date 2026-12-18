@@ -75,8 +75,14 @@ where
     /// ```
     /// # Panics
     /// Panics if the `RequestBuilder` has not been initialized, or if `value` contains
-    /// a control character (a byte below 0x20 other than tab, or 0x7F). Other bytes are
-    /// valid, including UTF-8 bytes above 0x7F.
+    /// a control character (a byte below 0x20 other than tab, or 0x7F).
+    ///
+    /// # Errors
+    /// This method accepts a value with bytes above 0x7F, but `crux_http` doesn't send
+    /// it. The request fails with [`HttpError::InvalidHeaderValue`] instead, and the
+    /// shell doesn't receive it.
+    ///
+    /// [`HttpError::InvalidHeaderValue`]: crate::HttpError::InvalidHeaderValue
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
