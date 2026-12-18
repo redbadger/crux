@@ -14,14 +14,14 @@ mod shared {
         Render(RenderOperation),
     }
 
-    /// The command has to be bound to *some* event; nothing here reads it.
+    /// The command has to be bound to *some* event. Only the test for a request that fails reads it.
     pub enum Event {
-        Done(#[expect(dead_code)] crux_http::Result<crux_http::Response<Vec<u8>>>),
+        Done(crux_http::Result<crux_http::Response<Vec<u8>>>),
     }
 }
 
 use crux_core::Command;
-use crux_http::{command::Http, protocol::HttpRequest};
+use crux_http::{HttpError, command::Http, protocol::HttpRequest};
 use shared::{Effect, Event};
 
 const URL: &str = "https://example.com/posts";
@@ -74,27 +74,53 @@ fn json_sets_only_the_body() {
 }
 
 #[test]
-fn header_with_a_non_ascii_value_is_omitted_from_the_request() {
-    // RFC 9110 permits bytes above 0x7F in a field value, so the builder accepts
-    // them. The HTTP clients in the shells reject them, so the core doesn't send
-    // the header.
+fn header_with_a_non_ascii_value_fails_the_request() {
+    // The builder accepts bytes above 0x7F. RFC 9110 recommends that a sender uses
+    // only visible ASCII, SP and HTAB, and the HTTP clients in the shells reject other
+    // bytes or send them in a different encoding. So the request fails, and the shell
+    // doesn't receive it.
     let mut cmd: Command<Effect, Event> = Http::get(URL)
         .header("content-disposition", "attachment; filename=\"résumé.pdf\"")
         .build()
         .then_send(Event::Done);
 
-    let request = cmd
-        .effects()
-        .next()
-        .expect("an HTTP request")
-        .expect_http()
-        .operation;
+    assert!(
+        cmd.effects().next().is_none(),
+        "the shell must not receive the request"
+    );
 
-    assert_eq!(request, HttpRequest::get(URL).build());
+    let Event::Done(result) = cmd.events().next().expect("an event with the error");
+    let error = result.expect_err("a value that is not ASCII must fail the request");
+    let HttpError::InvalidHeaderValue(message) = &error else {
+        panic!("expected InvalidHeaderValue, got {error:?}");
+    };
+    assert!(
+        message.contains("`content-disposition`"),
+        "the error must name the header"
+    );
 }
 
 #[test]
-#[should_panic(expected = "invalid header value")]
-fn header_with_a_control_character_panics() {
-    let _ = Http::<Effect, Event>::get(URL).header("x-bad", "line\nbreak");
+fn header_with_a_control_character_fails_the_request() {
+    // `header` doesn't panic. A header value often comes from data, so the app gets
+    // an error that it can handle.
+    let mut cmd: Command<Effect, Event> = Http::get(URL)
+        .header("x-bad", "line\nbreak")
+        .header("x-trace-id", "abc123")
+        .build()
+        .then_send(Event::Done);
+
+    assert!(
+        cmd.effects().next().is_none(),
+        "the shell must not receive the request"
+    );
+
+    let Event::Done(result) = cmd.events().next().expect("an event with the error");
+    let error = result.expect_err("a control character must fail the request");
+    assert_eq!(
+        error,
+        HttpError::InvalidHeaderValue(
+            "`x-bad` has a byte that is not visible ASCII, space or horizontal tab".to_string()
+        )
+    );
 }

@@ -69,8 +69,9 @@ the request was built with `.expect_json::<T>()`, so an error envelope that does
 
 `HttpError::Http` is raised for a rejection and nothing else, so `code().is_some()` is the
 test for "the server said no". The crate's own failures have their own variants:
-`Json` (a body that wouldn't deserialize), `BodyAlreadyTaken` (you read the body twice),
-`InvalidStatusCode` (the shell sent a status that isn't valid HTTP). So do the shell's
+`InvalidHeaderValue` (a request header value with a byte that isn't visible ASCII, space
+or tab), `Json` (a body that wouldn't deserialize), `BodyAlreadyTaken` (you read the body
+twice), `InvalidStatusCode` (the shell sent a status that isn't valid HTTP). So do the shell's
 transport failures (`Url`, `Io`, `Timeout`). None of them carry a status, because no server
 chose one.
 
