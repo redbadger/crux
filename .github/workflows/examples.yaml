@@ -5,16 +5,17 @@
 # cover every example x shell combination for that platform.
 #
 # Matrix shape (the full lists are in the `changes` job):
-#   shared            8 entries (all 7 examples x shared + counter/tui)
-#   web-trunk         6 entries (5 examples x web-leptos + counter/web-yew)
+#   shared            9 entries (7 examples x shared, counter/tui,
+#                     counter-account/app)
+#   web-trunk         7 entries (6 examples x web-leptos + counter/web-yew)
 #   web-dioxus        1 entry   (counter only)
-#   web-js            8 entries (all 7 examples x web-nextjs + counter/web-react-router)
+#   web-js            8 entries (7 examples x web-nextjs + counter/web-react-router)
 #   tauri             1 entry   (counter only)
 #   windows           1 entry   (counter only)
 #   windows-justfiles 1 entry   (counter, no shell: any change in counter selects it)
 #   windows-tauri     1 entry   (counter only)
 #   windows-android   1 entry   (counter only)
-#   apple             6 entries (6 examples, shell is always "apple")
+#   apple             7 entries (7 examples, shell is always "apple")
 #   android           6 entries (6 examples, shell is always "Android")
 #
 # On a push to master, every entry runs. On a pull request, the `changes` job
@@ -23,8 +24,8 @@
 #     root crate, Cargo.lock, lib.just or .github/) selects every entry.
 #   - A change in examples/<example>/<shell>/ selects only that shell of that
 #     example.
-#   - Any other change in examples/<example>/ (for example shared/) selects
-#     every shell of that example.
+#   - Any other change in examples/<example>/ (for example shared/, or app/ in
+#     counter-account) selects every shell of that example.
 # A job with no entries left is skipped.
 #
 # Each matrix entry runs: just <shell>/ci  (working dir: examples/<example>)
@@ -87,6 +88,7 @@ jobs:
                 { "example": "counter", "shell": "tui" },
                 { "example": "counter-tutorial", "shell": "shared" },
                 { "example": "counter-http", "shell": "shared" },
+                { "example": "counter-account", "shell": "app" },
                 { "example": "counter-middleware", "shell": "shared" },
                 { "example": "counter-routing", "shell": "shared" },
                 { "example": "notes", "shell": "shared" },
@@ -96,6 +98,7 @@ jobs:
                 { "example": "counter", "shell": "web-leptos" },
                 { "example": "counter", "shell": "web-yew" },
                 { "example": "counter-http", "shell": "web-leptos" },
+                { "example": "counter-account", "shell": "web-leptos" },
                 { "example": "counter-middleware", "shell": "web-leptos" },
                 { "example": "counter-routing", "shell": "web-leptos" },
                 { "example": "weather", "shell": "web-leptos" }
@@ -132,6 +135,7 @@ jobs:
                 { "example": "counter", "shell": "apple" },
                 { "example": "counter-tutorial", "shell": "apple" },
                 { "example": "counter-http", "shell": "apple" },
+                { "example": "counter-account", "shell": "apple" },
                 { "example": "counter-middleware", "shell": "apple" },
                 { "example": "counter-routing", "shell": "apple" },
                 { "example": "weather", "shell": "apple" }
@@ -203,7 +207,8 @@ jobs:
           ' | tee -a "$GITHUB_OUTPUT"
 
   # Rust-only shells (shared + tui). Needs: Rust, wasm32 target, clippy, nextest.
-  # All examples have a "shared" shell; only counter has "tui".
+  # Every example has a "shared" shell, except counter-account, which calls its
+  # core crate "app". Only counter has "tui".
   shared:
     needs: changes
     if: needs.changes.outputs.shared != '[]'
@@ -243,7 +248,7 @@ jobs:
         run: just ${{ matrix.shell }}/ci
 
   # WASM shells built with trunk (Leptos, Yew). Needs: Rust, wasm32 target, trunk.
-  # All examples have web-leptos; only counter has web-yew.
+  # Most examples have web-leptos; only counter has web-yew.
   web-trunk:
     needs: changes
     if: needs.changes.outputs.web-trunk != '[]'
@@ -322,7 +327,8 @@ jobs:
         run: just web-dioxus/ci
 
   # JS/TS web shells. Needs: Rust, wasm32 target, BoltFFI, Node.js, TypeScript, pnpm.
-  # All examples have web-nextjs; only counter has web-react-router.
+  # Every example but counter-account has web-nextjs; only counter has
+  # web-react-router.
   web-js:
     needs: changes
     if: needs.changes.outputs.web-js != '[]'
