@@ -459,9 +459,12 @@ mod client_tests {
     #[futures_test::test]
     async fn a_non_ascii_config_header_value_fails_the_request() {
         let shell = FakeShell::default();
-        let config = crate::Config::default()
-            .add_header("x-config-name", "Zoë")
-            .expect("add_header accepts bytes above 0x7F");
+        // `add_header` rejects this value, but the `headers` field is public.
+        let mut config = crate::Config::default();
+        config.headers.insert(
+            "x-config-name",
+            http::HeaderValue::from_bytes("Zoë".as_bytes()).unwrap(),
+        );
         let client = Client::new_with_config(shell.clone(), config);
 
         let error = client
