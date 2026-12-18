@@ -342,11 +342,9 @@ impl ProtocolRequestBuilder for Request {
                     // reject other bytes (`OkHttp`) or send them in a different encoding
                     // (fetch). `to_str` accepts only those bytes, so the request fails if
                     // a value has a different byte.
-                    let value = value.to_str().map_err(|_| {
-                        HttpError::InvalidHeaderValue(format!(
-                            "`{name}` has a byte that is not visible ASCII, space or horizontal tab"
-                        ))
-                    })?;
+                    let value = value
+                        .to_str()
+                        .map_err(|_| HttpError::invalid_header_value(name))?;
                     Ok(HttpHeader {
                         name: name.to_string(),
                         value: value.to_string(),

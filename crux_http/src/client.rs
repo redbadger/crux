@@ -457,6 +457,40 @@ mod client_tests {
     }
 
     #[futures_test::test]
+    async fn a_control_character_in_a_request_header_value_fails_the_request() {
+        let shell = FakeShell::default();
+        let client = Client::new(shell.clone());
+
+        let error = client
+            .get("https://example.com")
+            .header("x-bad", "line\nbreak")
+            .await
+            .expect_err("a control character must fail the request");
+
+        assert_eq!(
+            error,
+            HttpError::InvalidHeaderValue(
+                "`x-bad` has a byte that is not visible ASCII, space or horizontal tab".to_string()
+            )
+        );
+        assert!(
+            shell.take_requests_received().is_empty(),
+            "the shell must not receive the request"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "`x-bad` has a byte that is not visible ASCII")]
+    fn build_panics_after_an_invalid_header_value() {
+        let client = Client::new(FakeShell::default());
+
+        let _ = client
+            .get("https://example.com")
+            .header("x-bad", "line\nbreak")
+            .build();
+    }
+
+    #[futures_test::test]
     async fn a_non_ascii_config_header_value_fails_the_request() {
         let shell = FakeShell::default();
         // `add_header` rejects this value, but the `headers` field is public.

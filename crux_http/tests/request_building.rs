@@ -101,7 +101,26 @@ fn header_with_a_non_ascii_value_fails_the_request() {
 }
 
 #[test]
-#[should_panic(expected = "invalid header value")]
-fn header_with_a_control_character_panics() {
-    let _ = Http::<Effect, Event>::get(URL).header("x-bad", "line\nbreak");
+fn header_with_a_control_character_fails_the_request() {
+    // `header` doesn't panic. A header value often comes from data, so the app gets
+    // an error that it can handle.
+    let mut cmd: Command<Effect, Event> = Http::get(URL)
+        .header("x-bad", "line\nbreak")
+        .header("x-trace-id", "abc123")
+        .build()
+        .then_send(Event::Done);
+
+    assert!(
+        cmd.effects().next().is_none(),
+        "the shell must not receive the request"
+    );
+
+    let Event::Done(result) = cmd.events().next().expect("an event with the error");
+    let error = result.expect_err("a control character must fail the request");
+    assert_eq!(
+        error,
+        HttpError::InvalidHeaderValue(
+            "`x-bad` has a byte that is not visible ASCII, space or horizontal tab".to_string()
+        )
+    );
 }

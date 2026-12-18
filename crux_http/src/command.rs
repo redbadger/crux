@@ -122,23 +122,24 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     ///
-    /// # Panics
-    /// Panics if `value` contains a control character (a byte below 0x20 other than
-    /// tab, or 0x7F).
-    ///
     /// # Errors
-    /// This method accepts a value with bytes above 0x7F, but `crux_http` doesn't send
-    /// it. The request fails with [`HttpError::InvalidHeaderValue`] instead, and the
-    /// shell doesn't receive it.
+    /// If `value` has a byte that is not visible ASCII, space (SP) or horizontal tab
+    /// (HTAB), the request fails with [`HttpError::InvalidHeaderValue`]. The shell
+    /// doesn't receive the request.
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
         if let Ok(req) = self.req.as_mut() {
-            let value =
-                HeaderValue::from_bytes(value.as_ref().as_bytes()).expect("invalid header value");
-            req.insert_header(name, value);
+            // `from_bytes` rejects a control character. `into_protocol_request` rejects
+            // a byte above 0x7F when the request is sent.
+            match HeaderValue::from_bytes(value.as_ref().as_bytes()) {
+                Ok(value) => {
+                    req.insert_header(name, value);
+                }
+                Err(_) => self.req = Err(HttpError::invalid_header_value(name)),
+            }
         }
         self
     }

@@ -168,6 +168,23 @@ pub enum HttpError {
 }
 
 impl HttpError {
+    /// The error for a request header value that `crux_http` doesn't send.
+    ///
+    /// The message names the header but doesn't contain the value, because the value
+    /// can be a secret.
+    pub(crate) fn invalid_header_value(name: impl http::header::IntoHeaderName) -> Self {
+        // `IntoHeaderName` doesn't give access to the name, so put it in a map to get
+        // a `HeaderName`.
+        let mut headers = http::HeaderMap::new();
+        headers.insert(name, http::HeaderValue::from_static(""));
+        let name = headers.keys().next().map_or("", http::HeaderName::as_str);
+        Self::InvalidHeaderValue(format!(
+            "`{name}` has a byte that is not visible ASCII, space or horizontal tab"
+        ))
+    }
+}
+
+impl HttpError {
     /// The status the server rejected the request with.
     ///
     /// `Some` if and only if this error *is* a rejection — nothing else in the crate carries
