@@ -6,41 +6,92 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.21.0](https://github.com/redbadger/crux/compare/crux_http-v0.20.0...crux_http-v0.21.0) - 2026-09-06
+## [0.21.0-rc0](https://github.com/redbadger/crux/compare/crux_http-v0.20.0...crux_http-v0.21.0-rc0) - 2026-12-16
 
-### Added
+### 💥 Breaking Changes
+
+- **The `typegen` feature is removed**, together with the serde-based type
+  generation in `crux_core` 0.21. Enable this crate's `facet_typegen` feature
+  instead. The types that it sends over the bridge already derive `Facet`. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html).
+
+- **The types of `crux_http` are in the `crux_http` namespace.** `HttpRequest`,
+  `HttpResult`, `HttpResponse`, `HttpHeader` and `HttpError` are in this
+  namespace. Type generation makes one module for each namespace, so a shell
+  file that names one of these types must import the module:
+
+  - Swift: the target `CruxHttp`.
+  - Kotlin: the package `<package>.crux_http`.
+  - TypeScript: `shared_types/crux_http`.
+  - C#: the namespace `<Namespace>.CruxHttp`.
+
+  Nothing changes on the wire. See
+  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html)
+  ([#714](https://github.com/redbadger/crux/pull/714)).
+
+### 🚀 Features
 
 - **The doc of `HttpRequest` says what the shell answers with.** `Ok` carries
   every response that arrives, whatever its status. `Err` means that no
   response arrived, and is `Url`, `Timeout` or `Io`. The generated
   `EffectHandler` shows this doc on the method for the operation.
 
-- **`TryFrom<HttpResponse> for Response<Vec<u8>>`** — turn a shell's protocol-level
-  response into the `Response` an app sees, with the same semantics a `crux_http`
-  request gives it.
+- **`TryFrom<HttpResponse> for Response<Vec<u8>>`.** This conversion turns a
+  shell's protocol-level response into the `Response` that an app sees, with the
+  same semantics that a `crux_http` request gives it.
 
-  This is the conversion `Http` requests already performed internally, where a 4xx or
-  5xx becomes `HttpError::Http` carrying the server's own message. It was
-  `pub(crate)`, so an app-defined `Operation` answering with `HttpResult` — an upload
-  the shell performs, say, whose body the core never held — had no way to reach it and
-  had to re-interpret status codes itself. Now such an effect can hand its result
-  straight through and its callers handle a rejection exactly as they handle one from
-  `Effect::Http`.
+  `Http` requests already use this conversion internally. It makes a 4xx or 5xx
+  into `HttpError::Http`, which carries the server's own message. The conversion
+  was `pub(crate)`, so an app-defined `Operation` that answers with `HttpResult`
+  could not use it, and had to interpret status codes itself. An example is an
+  upload that the shell performs, with a body that the core didn't hold. Now such
+  an effect can pass its result through, and its callers handle a rejection
+  exactly as they handle one from `Effect::Http`.
 
-### 💥 Breaking Changes
+### 🐛 Bug Fixes
 
-- **The `typegen` feature is removed**, together with the serde-based type
-  generation in `crux_core` 0.21. Enable this crate's `facet_typegen` feature
-  instead; the types it sends over the bridge already derive `Facet`. See
-  [Type generation](https://redbadger.github.io/crux/part-4/typegen.html).
+- **A malformed URL doesn't panic in the core.** If you give a malformed URL to
+  `Http::get` or to one of the other URL methods, the request now resolves to
+  `HttpError::Url`. In 0.20, the core panicked
+  ([#731](https://github.com/redbadger/crux/pull/731), fixes
+  [#730](https://github.com/redbadger/crux/issues/730)).
+
+- **Header values that are not ASCII work with http 1.6 as they did with http
+  1.5.** The `http = "1.5"` requirement also accepts http 1.6, and http 1.6
+  rejects these values in `HeaderValue::from_str`. Because of this, 0.20 dropped
+  such a header from a shell response, and the header builders panicked on such
+  a value. Now a shell response header keeps its value, the header builders
+  don't panic, and `content_type()` reads the value. The core still doesn't send
+  a request header that is not ASCII to the shell, because the HTTP clients in
+  the shells reject it ([#734](https://github.com/redbadger/crux/pull/734)).
 
 ### ⚙️ Miscellaneous Tasks
 
 - **`HttpRequest` declares `OperationKind::Request`.** It now sets
-  `Operation::KIND` and implements `crux_core::operation::Request`, which says what has
-  always been true: an HTTP request is answered exactly once, with an `HttpResult`.
-  Sending one with `notify_shell` or `stream_from_shell` is a compile error from this
-  release. No API change, and nothing changes on the wire.
+  `Operation::KIND` and implements `crux_core::operation::Request`. This states
+  what was always true: the shell answers an HTTP request exactly once, with an
+  `HttpResult`. From this release, if you send one with `notify_shell` or
+  `stream_from_shell`, you get a compile error. The API does not change, and
+  nothing changes on the wire.
+
+## [0.20.1](https://github.com/redbadger/crux/compare/crux_http-v0.20.0...crux_http-v0.20.1) - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- **A malformed URL doesn't panic in the core.** If you give a malformed URL to
+  `Http::get` or to one of the other URL methods, the request now resolves to
+  `HttpError::Url`. In 0.20.0, the core panicked.
+  ([#731](https://github.com/redbadger/crux/pull/731), fixes
+  [#730](https://github.com/redbadger/crux/issues/730))
+
+- **Header values that are not ASCII work with http 1.6 as they did with http 1.5.**
+  The `http = "1.5"` requirement of `crux_http` also accepts http 1.6, so a 0.20.0 app
+  can get http 1.6 without a change to its own manifest. http 1.6 rejects these values
+  in `HeaderValue::from_str`. Because of this, 0.20.0 dropped such a header from a shell
+  response, and the header builders panicked on such a value. Now a shell response
+  header keeps its value, and the header builders accept the value and don't panic. The
+  core still doesn't send a request header that is not ASCII to the shell, because the
+  HTTP clients in the shells reject it. ([#734](https://github.com/redbadger/crux/pull/734))
 
 ## [0.20.0](https://github.com/redbadger/crux/compare/crux_http-v0.19.0...crux_http-v0.20.0) - 2026-08-06
 
