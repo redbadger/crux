@@ -25,6 +25,39 @@ pub struct EffectMeta {
     pub variants: Vec<EffectVariantMeta>,
 }
 
+impl EffectMeta {
+    /// SPIKE: nested effects. Every path from this effect to a render
+    /// variant, through the nested effects at any depth, in declaration order.
+    ///
+    /// A path is the list of Rust variant identifiers from this effect down to
+    /// the render variant. The render variant of this effect gives `["Render"]`,
+    /// and the render variant of a child in the variant `Account` gives
+    /// `["Account", "Render"]`. The generated `Core` treats each path as a
+    /// render.
+    ///
+    /// `effects` must hold the metadata of the nested effects. The `Export` of
+    /// a host records them in the same registry, so the effects of one
+    /// [`CodeGenerator`](super::CodeGenerator) always do. A nested effect
+    /// with no metadata in `effects` gives no paths.
+    #[must_use]
+    pub fn render_paths<'a>(&'a self, effects: &'a [Self]) -> Vec<Vec<&'a str>> {
+        let mut paths = Vec::new();
+        for variant in &self.variants {
+            if variant.render {
+                paths.push(vec![variant.ident.as_str()]);
+            } else if let Some(child) = &variant.nested
+                && let Some(child) = effects.iter().find(|effect| &effect.effect == child)
+            {
+                for mut path in child.render_paths(effects) {
+                    path.insert(0, variant.ident.as_str());
+                    paths.push(path);
+                }
+            }
+        }
+        paths
+    }
+}
+
 /// One variant of an effect enum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectVariantMeta {
@@ -50,6 +83,10 @@ pub struct EffectVariantMeta {
     /// The generated `EffectHandler` writes it on the method for this
     /// variant, so that a shell author sees the operation's contract there.
     pub doc: Vec<String>,
+    /// SPIKE: nested effects. The registry name of the child effect's FFI enum,
+    /// if the variant is marked `#[effect(nested)]`. A nested variant has no
+    /// kind and no output of its own.
+    pub nested: Option<QualifiedTypeName>,
 }
 
 /// Records the variants of one effect enum.
@@ -60,16 +97,25 @@ pub struct EffectVariantMeta {
 pub struct EffectBuilder<'a> {
     registry: &'a mut TypeRegistry,
     meta: EffectMeta,
+    /// SPIKE: nested effects. The doc comment of each variant of the effect's
+    /// FFI enum, by index. A nested variant has no operation type to take its
+    /// doc from, so it takes the doc of the variant.
+    variant_docs: Vec<Vec<String>>,
 }
 
 impl<'a> EffectBuilder<'a> {
-    pub(super) const fn new(registry: &'a mut TypeRegistry, effect: QualifiedTypeName) -> Self {
+    pub(super) const fn new(
+        registry: &'a mut TypeRegistry,
+        effect: QualifiedTypeName,
+        variant_docs: Vec<Vec<String>>,
+    ) -> Self {
         Self {
             registry,
             meta: EffectMeta {
                 effect,
                 variants: Vec::new(),
             },
+            variant_docs,
         }
     }
 
@@ -110,6 +156,58 @@ impl<'a> EffectBuilder<'a> {
             output,
             render: TypeId::of::<Op>() == TypeId::of::<crate::render::RenderOperation>(),
             doc: Doc::from(Op::SHAPE).comments().to_vec(),
+            nested: None,
+        });
+
+        Ok(self)
+    }
+
+    /// SPIKE: nested effects. Record one variant that holds the child effect
+    /// whose FFI enum is `ChildFfi`, under the Rust identifier `ident`.
+    ///
+    /// The variant carries the doc comment of the variant itself, because the
+    /// FFI enum of the child has no doc comment.
+    ///
+    /// # Errors
+    /// Returns a [`TypeGenError`] if `ChildFfi` is not a named type, or if it
+    /// is in the namespace of this effect. A nested effect needs a namespace
+    /// of its own, because the plugins emit the handler API once in each
+    /// namespace.
+    pub fn nested<'facet, ChildFfi>(mut self, ident: &str) -> Result<Self, TypeGenError>
+    where
+        ChildFfi: Facet<'facet>,
+    {
+        let format = self.registry.builder.format_of::<ChildFfi>().map_err(|e| {
+            TypeGenError::Generation(format!(
+                "couldn't reflect the nested effect {}: {e}",
+                std::any::type_name::<ChildFfi>()
+            ))
+        })?;
+        let Format::TypeName(name) = format else {
+            return Err(TypeGenError::Generation(format!(
+                "nested effect {} is not a named type",
+                std::any::type_name::<ChildFfi>()
+            )));
+        };
+        if name.namespace == self.meta.effect.namespace {
+            return Err(TypeGenError::Generation(format!(
+                "the nested effect `{}` in variant `{ident}` is in the namespace `{}` of its host `{}`. \
+                 A nested effect needs its own namespace: put its types in one with \
+                 `#[facet(facet_generate_attrs::namespace = \"...\")]`.",
+                name.name, name.namespace, self.meta.effect.name
+            )));
+        }
+
+        let index = self.meta.variants.len();
+        let doc = self.variant_docs.get(index).cloned().unwrap_or_default();
+        self.meta.variants.push(EffectVariantMeta {
+            index,
+            ident: ident.to_string(),
+            kind: None,
+            output: None,
+            render: false,
+            doc,
+            nested: Some(name),
         });
 
         Ok(self)
