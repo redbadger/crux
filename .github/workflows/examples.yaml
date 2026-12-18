@@ -62,7 +62,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -100,7 +100,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -127,7 +127,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -146,7 +146,9 @@ jobs:
   # JS/TS web shells. Needs: Rust, wasm32 target, BoltFFI, Node.js, pnpm.
   # All examples have web-nextjs; only counter has web-react-router.
   web-js:
-    runs-on: ubuntu-latest
+    # `boltffi pack wasm` runs `tsc` from PATH. The ubuntu-24.04 image installs
+    # TypeScript globally, and the ubuntu-26.04 image does not.
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
@@ -170,7 +172,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: wasm32-unknown-unknown
 
@@ -231,7 +233,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
 
       - uses: mozilla-actions/sccache-action@v0.0.9
       - uses: taiki-e/install-action@just
@@ -266,7 +268,7 @@ jobs:
         run: rm ../../rust-toolchain.toml
         shell: bash
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
           components: clippy, rustfmt
@@ -312,7 +314,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-darwin,x86_64-apple-ios
           components: clippy, rustfmt
@@ -364,7 +366,7 @@ jobs:
       - name: Remove rust-toolchain.toml
         run: rm ../../rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
@@ -377,6 +379,10 @@ jobs:
           java-version: 17
 
       - uses: android-actions/setup-android@v3
+        with:
+          # The obsolete `tools` package (part of the action's default) was
+          # removed from Google's SDK repository, so installing it now fails.
+          packages: platform-tools
 
       - name: Install BoltFFI CLI
         run: cargo install boltffi_cli --version '=0.29.3' --locked

@@ -31,7 +31,7 @@ jobs:
           # so we don't add tooling for all targets
           rm rust-toolchain.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97
         with:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown

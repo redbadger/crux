@@ -325,6 +325,8 @@ impl ProtocolRequestBuilder for Request {
             headers: self
                 .iter()
                 .filter_map(|(name, value)| {
+                    // The HTTP clients in the shells (OkHttp, fetch) reject a header
+                    // value that is not ASCII, so the core doesn't send one.
                     value.to_str().ok().map(|v| HttpHeader {
                         name: name.to_string(),
                         value: v.to_string(),
@@ -672,26 +674,29 @@ mod tests {
 
         let mut req = Request::new(Method::GET, Url::parse("https://example.com").unwrap());
 
-        // ASCII value — must be forwarded.
+        // ASCII value: must be forwarded.
         req.insert_header("x-trace-id", HeaderValue::from_static("abc123"));
 
-        // Opaque bytes (>= 0x80): HeaderValue::from_bytes accepts them, but to_str() fails.
-        // This can arise when headers are set via HeaderValue::from_bytes, e.g. in middleware.
+        // UTF-8 bytes above 0x7F. The builders accept them, but the HTTP clients in
+        // the shells reject them.
+        let utf8 =
+            HeaderValue::from_bytes("attachment; filename=\"résumé.pdf\"".as_bytes()).unwrap();
+        req.insert_header("content-disposition", utf8);
+
+        // Opaque bytes (>= 0x80) that are not UTF-8. This can occur when middleware
+        // sets headers with HeaderValue::from_bytes.
         let opaque = HeaderValue::from_bytes(b"\x80binary\xff").unwrap();
         req.insert_header("x-opaque", opaque);
 
         let protocol_req = req.into_protocol_request().expect("must not fail");
 
-        let has_trace = protocol_req
-            .headers
-            .iter()
-            .any(|h| h.name == "x-trace-id" && h.value == "abc123");
-        let has_opaque = protocol_req.headers.iter().any(|h| h.name == "x-opaque");
-
-        assert!(has_trace, "ASCII header must be forwarded to the shell");
-        assert!(
-            !has_opaque,
-            "header with non-ASCII value must be silently omitted"
+        assert_eq!(
+            protocol_req.headers,
+            [HttpHeader {
+                name: "x-trace-id".to_string(),
+                value: "abc123".to_string(),
+            }],
+            "only the ASCII header must be forwarded to the shell"
         );
     }
 }
