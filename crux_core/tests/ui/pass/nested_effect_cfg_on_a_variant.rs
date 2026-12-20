@@ -40,13 +40,16 @@ pub enum Effect {
     Count(Count),
 }
 
-/// Every nested variant is removed.
+/// Every nested variant is removed. One also has the type of its app.
 #[effect(facet_typegen)]
 pub enum Alone {
     Render(RenderOperation),
     #[cfg(any())]
     #[effect(nested)]
     Missing(missing::Effect),
+    #[cfg(any())]
+    #[effect(nested(app = missing::App))]
+    MissingApp(missing::Effect),
 }
 
 fn main() {

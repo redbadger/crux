@@ -9,7 +9,8 @@
 // `#[derive(Facet)]` generates `unsafe` methods.
 #![allow(clippy::unsafe_derive_deserialize)]
 
-/// The packaged app: an account manager. It is a full `App`.
+/// The packaged app: an account manager. It is a full `App`, with no
+/// namespace attributes. The host gives it the namespace `Account`.
 mod account {
     #![allow(clippy::unsafe_derive_deserialize)]
 
@@ -25,11 +26,9 @@ mod account {
     /// Ask the shell for an access token.
     #[derive(Operation, Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[operation(request, output = String)]
-    #[facet(facet_generate_attrs::namespace = "Account")]
     pub struct GetToken;
 
     #[effect(facet_typegen)]
-    #[facet(facet_generate_attrs::namespace = "Account")]
     pub enum Effect {
         Http(HttpRequest),
         GetToken(GetToken),
@@ -38,7 +37,6 @@ mod account {
 
     #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[repr(C)]
-    #[facet(facet_generate_attrs::namespace = "Account")]
     pub enum Event {
         SignIn,
         TokenReceived(String),
@@ -50,7 +48,6 @@ mod account {
     }
 
     #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[facet(facet_generate_attrs::namespace = "Account")]
     pub struct ViewModel {
         pub token: Option<String>,
     }
@@ -99,7 +96,7 @@ mod host {
     pub enum Effect {
         Render(RenderOperation),
         Http(HttpRequest),
-        #[effect(nested)]
+        #[effect(nested(app = account::App))]
         Account(account::Effect),
     }
 
@@ -411,11 +408,9 @@ mod two_levels {
         /// Ask the shell for the URL of the user's avatar.
         #[derive(Operation, Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[operation(request, output = String)]
-        #[facet(facet_generate_attrs::namespace = "Profile")]
         pub struct GetAvatar;
 
         #[effect(facet_typegen)]
-        #[facet(facet_generate_attrs::namespace = "Profile")]
         pub enum Effect {
             Render(RenderOperation),
             GetAvatar(GetAvatar),
@@ -423,7 +418,6 @@ mod two_levels {
 
         #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[repr(C)]
-        #[facet(facet_generate_attrs::namespace = "Profile")]
         pub enum Event {
             Load,
             AvatarReceived(String),
@@ -435,7 +429,6 @@ mod two_levels {
         }
 
         #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[facet(facet_generate_attrs::namespace = "Profile")]
         pub struct ViewModel {
             pub avatar: Option<String>,
         }
@@ -483,20 +476,17 @@ mod two_levels {
         /// Ask the shell for an access token.
         #[derive(Operation, Facet, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[operation(request, output = String)]
-        #[facet(facet_generate_attrs::namespace = "Account")]
         pub struct GetToken;
 
         #[effect(facet_typegen)]
-        #[facet(facet_generate_attrs::namespace = "Account")]
         pub enum Effect {
             GetToken(GetToken),
-            #[effect(nested)]
+            #[effect(nested(app = profile::App))]
             Profile(profile::Effect),
         }
 
         #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[repr(C)]
-        #[facet(facet_generate_attrs::namespace = "Account")]
         pub enum Event {
             Profile(profile::Event),
         }
@@ -507,7 +497,6 @@ mod two_levels {
         }
 
         #[derive(Facet, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[facet(facet_generate_attrs::namespace = "Account")]
         pub struct ViewModel {
             pub profile: profile::ViewModel,
         }
@@ -554,7 +543,7 @@ mod two_levels {
         pub enum Effect {
             Render(RenderOperation),
             Http(HttpRequest),
-            #[effect(nested)]
+            #[effect(nested(app = account::App))]
             Account(account::Effect),
         }
 

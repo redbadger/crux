@@ -1,0 +1,28 @@
+error[E0271]: type mismatch resolving `<App as App>::Effect == Effect`
+  --> tests/ui/fail/nested_wrong_app.rs:43:27
+   |
+43 |     #[effect(nested(app = account::App))]
+   |                           ^^^^^^^^^^^^ type mismatch resolving `<App as App>::Effect == Effect`
+   |
+note: expected this to be `profile::Effect`
+  --> tests/ui/fail/nested_wrong_app.rs:21:23
+   |
+21 |         type Effect = Effect;
+   |                       ^^^^^^
+   = note: `account::Effect` and `profile::Effect` have similar names, but are actually distinct types
+note: `account::Effect` is defined in module `crate::account` of the current crate
+  --> tests/ui/fail/nested_wrong_app.rs:9:5
+   |
+ 9 |     #[effect]
+   |     ^^^^^^^^^
+note: `profile::Effect` is defined in module `crate::profile` of the current crate
+  --> tests/ui/fail/nested_wrong_app.rs:34:5
+   |
+34 |     #[effect]
+   |     ^^^^^^^^^
+note: required by a bound in `the_variant_must_hold_the_effect_of_the_nested_app`
+  --> tests/ui/fail/nested_wrong_app.rs:40:1
+   |
+40 | #[effect]
+   | ^^^^^^^^^ required by this bound in `the_variant_must_hold_the_effect_of_the_nested_app`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

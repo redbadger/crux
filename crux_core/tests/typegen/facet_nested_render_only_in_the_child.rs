@@ -13,8 +13,10 @@ use super::toolchain::swift_build;
 mod account {
     use crux_core::{macros::effect, render::RenderOperation};
 
+    /// A child effect with no namespace of its own. The bare
+    /// `#[effect(nested)]` of the host puts it in `Account`, the name of the
+    /// variant.
     #[effect(facet_typegen)]
-    #[facet(facet_generate_attrs::namespace = "Account")]
     pub enum Effect {
         Render(RenderOperation),
     }
