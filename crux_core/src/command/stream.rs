@@ -3,7 +3,8 @@
 //!
 //! Commands implement [`Stream`], yielding effect requests and events as they
 //! become available. This is useful for testing, manual orchestration, and
-//! advanced command composition.
+//! advanced command composition. Requests and streams whose waits have ended are
+//! discarded; notifications and events are retained.
 
 use std::future::Future;
 use std::task::{Context, Poll};
@@ -77,12 +78,18 @@ where
     type Item = CommandOutput<Effect, Event>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_with_context(cx).map(|output| {
-            output.map(|output| match output {
-                CommandOutput::Effect(effect) => CommandOutput::Effect(effect.into_effect()),
-                CommandOutput::Event(event) => CommandOutput::Event(event),
-            })
-        })
+        loop {
+            match std::task::ready!(self.poll_next_with_context(cx)) {
+                Some(CommandOutput::Effect(effect)) if effect.is_pending() => {
+                    return Poll::Ready(Some(CommandOutput::Effect(effect.into_effect())));
+                }
+                Some(CommandOutput::Effect(_)) => {}
+                Some(CommandOutput::Event(event)) => {
+                    return Poll::Ready(Some(CommandOutput::Event(event)));
+                }
+                None => return Poll::Ready(None),
+            }
+        }
     }
 }
 

@@ -466,9 +466,12 @@ where
             && self.tasks.is_empty()
     }
 
-    /// Run the effect state machine until it settles and return an iterator over the effects
+    /// Run the effect state machine until it settles and return an iterator over the effects.
+    /// Requests and streams whose waits have ended are discarded; notifications are retained.
     pub fn effects(&mut self) -> impl Iterator<Item = Effect> + '_ {
-        self.effects_with_context().map(CommandEffect::into_effect)
+        self.effects_with_context()
+            .filter(CommandEffect::is_pending)
+            .map(CommandEffect::into_effect)
     }
 
     /// Run the effect state machine until it settles and return an iterator over the events

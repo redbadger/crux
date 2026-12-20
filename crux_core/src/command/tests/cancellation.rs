@@ -31,6 +31,59 @@ enum Event {
     Ping,
 }
 
+fn command_with_abandoned_wait(stream: bool) -> Command<Effect, Event> {
+    use futures::{FutureExt as _, future::poll_fn};
+    use std::task::Poll;
+
+    Command::new(move |ctx| async move {
+        let mut wait = if stream {
+            ctx.stream_from_shell(Op::Basic)
+                .into_future()
+                .map(|_| ())
+                .left_future()
+        } else {
+            ctx.request_from_shell(Op::Basic).map(|_| ()).right_future()
+        };
+        poll_fn(|cx| {
+            assert!(wait.poll_unpin(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(wait);
+        ctx.notify_shell(Op::Basic);
+        ctx.send_event(Event::Ping);
+    })
+}
+
+#[test]
+fn effects_discards_abandoned_waits_and_preserves_notifications() {
+    for stream in [false, true] {
+        let mut command = command_with_abandoned_wait(stream);
+        let effects: Vec<_> = command.effects().collect();
+        assert_eq!(effects.len(), 1);
+        let Effect::Op(request) = &effects[0];
+        assert_eq!(request.handle.kind(), crate::OperationKind::Notify);
+        assert_eq!(command.events().collect::<Vec<_>>(), [Event::Ping]);
+        assert!(command.is_done());
+    }
+}
+
+#[test]
+fn stream_discards_abandoned_waits_and_preserves_other_outputs() {
+    use crate::command::CommandOutput;
+
+    for stream in [false, true] {
+        let outputs =
+            futures::executor::block_on(command_with_abandoned_wait(stream).collect::<Vec<_>>());
+        assert_eq!(outputs.len(), 2);
+        assert!(matches!(outputs[0], CommandOutput::Event(Event::Ping)));
+        let CommandOutput::Effect(Effect::Op(request)) = &outputs[1] else {
+            panic!("expected notification");
+        };
+        assert_eq!(request.handle.kind(), crate::OperationKind::Notify);
+    }
+}
+
 #[test]
 fn context_spawn_returns_a_joinable_task() {
     let mut cmd = Command::new(|ctx| async move {
