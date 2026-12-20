@@ -326,7 +326,7 @@ impl TypeRegistry {
             )));
         }
 
-        A::Effect::register_types(self).map_err(|e| TypeGenError::Generation(e.to_string()))?;
+        A::Effect::register_types(self)?;
 
         // Reflection gives each generic type one set of type arguments, so the registry can
         // hold only one `Request<_>`: the one of the app's effect.
@@ -337,10 +337,8 @@ impl TypeRegistry {
             self.named_type::<crate::bridge::Request<<A::Effect as EffectFFI>::Ffi>>("request")?,
         );
 
-        self.register_type::<A::Event>()
-            .map_err(|e| TypeGenError::Generation(e.to_string()))?
-            .register_type::<A::ViewModel>()
-            .map_err(|e| TypeGenError::Generation(e.to_string()))?;
+        self.register_type::<A::Event>()?
+            .register_type::<A::ViewModel>()?;
 
         let event = self.named_type::<A::Event>("event")?;
         let view_model = self.named_type::<A::ViewModel>("view model")?;
@@ -400,9 +398,8 @@ impl TypeRegistry {
         };
         self.builder = added.map_err(|e| {
             TypeGenError::Generation(format!(
-                "couldn't register type {}: {e} {}",
-                std::any::type_name::<T>(),
-                T::SHAPE.type_identifier
+                "couldn't register type {}: {e}",
+                std::any::type_name::<T>()
             ))
         })?;
 

@@ -10,6 +10,11 @@ and this project adheres to
 
 ### 🐛 Bug Fixes
 
+- **A type generation error now has one `type generation failed:` prefix and
+  doesn't end with a type name.** `TypeRegistry::register_app` and the code of
+  `#[effect]` wrapped an error that already had the prefix, so the prefix
+  repeated. The message of `register_type` also ended with the name of the type
+  again ([#739](https://github.com/redbadger/crux/issues/739)).
 - **`crux_core::macros` is now available whenever the `crux_macros` feature is on.**
   The re-export depended on the `default` feature. A crate that set
   `default-features = false` and enabled `crux_macros` did not get the module.
