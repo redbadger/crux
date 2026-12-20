@@ -3,8 +3,8 @@ use std::fs;
 use crux_core::{
     OperationKind,
     type_generation::facet::{
-        BoltFfi, Config, DEFAULT_TYPESCRIPT_VERSION, Export, Format, PackageLocation, TypeGenError,
-        TypeRegistry,
+        BoltFfi, Config, DEFAULT_BOLTFFI_RUNTIME_VERSION, DEFAULT_TYPESCRIPT_VERSION, Export,
+        Format, PackageLocation, TypeGenError, TypeRegistry,
     },
 };
 
@@ -473,6 +473,32 @@ fn typescript_version_sets_the_dev_dependency() {
     let json: serde_json::Value =
         serde_json::from_str(&manifest).expect("package.json should be valid JSON");
     assert_eq!(json["devDependencies"]["typescript"], "~6.0.3");
+    // Without `BoltFfi`, the package does not depend on the runtime.
+    assert!(json.get("dependencies").is_none());
+}
+
+/// An empty runtime version would make `pnpm install` take any runtime, so
+/// type generation rejects it before it writes anything.
+#[test]
+fn an_empty_boltffi_runtime_version_is_rejected() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    let error = generator()
+        .boltffi(
+            BoltFfi::new()
+                .typescript("shared", PackageLocation::Path("../pkg".into()))
+                .typescript_runtime(" "),
+        )
+        .typescript(&Config::builder("shared_types", dir.path()).build())
+        .expect_err("should reject the empty version");
+
+    let TypeGenError::Generation(message) = error else {
+        panic!("expected a generation error, got {error:?}");
+    };
+    assert!(
+        message.contains("@boltffi/runtime"),
+        "unexpected message: {message}"
+    );
+    assert!(!dir.path().join("package.json").exists());
 }
 
 /// `typescript()` fails unless `tsc` accepts the module, so success means
@@ -758,7 +784,19 @@ fn generates_typescript_ffi_bridge() {
 
     let manifest =
         fs::read_to_string(types.join("package.json")).expect("should write a package.json");
-    assert_generated(&manifest, &[r#""shared": "file:../pkg""#]);
+    let json: serde_json::Value =
+        serde_json::from_str(&manifest).expect("package.json should be valid JSON");
+    assert_eq!(json["dependencies"]["shared"], "file:../pkg");
+    assert_eq!(
+        json["dependencies"]["@boltffi/runtime"], DEFAULT_BOLTFFI_RUNTIME_VERSION,
+        "the runtime should be a direct dependency at the exact version"
+    );
+    assert!(
+        types
+            .join("node_modules/@boltffi/runtime/package.json")
+            .exists(),
+        "pnpm should install the runtime"
+    );
 
     let source =
         fs::read_to_string(types.join("shared_types.ts")).expect("should write a TS module");

@@ -38,8 +38,8 @@ use crate::{
     // the fixture has to use the real one too.
     render::RenderOperation,
     type_generation::facet::{
-        AppMeta, BoltFfi, EffectMeta, EffectVariantMeta, ExternalPackage, PackageLocation,
-        TypeRegistry,
+        AppMeta, BoltFfi, DEFAULT_BOLTFFI_RUNTIME_VERSION, EffectMeta, EffectVariantMeta,
+        ExternalPackage, PackageLocation, TypeRegistry,
     },
 };
 
@@ -867,7 +867,10 @@ fn typescript_has_no_companion_and_imports_the_package() {
     );
     assert_eq!(
         EmitterPlugin::<TypeScript>::manifest_dependencies(&plugin),
-        vec![r#""shared": "file:../pkg""#.to_string()]
+        vec![
+            r#""shared": "file:../pkg""#.to_string(),
+            format!(r#""@boltffi/runtime": "{DEFAULT_BOLTFFI_RUNTIME_VERSION}""#),
+        ]
     );
 }
 

@@ -826,6 +826,15 @@ Three consequences for the build:
   [React](../part-1/shell/web/react.md)), so the app depends on both
   generated packages with `link:`. `pnpm install` can then run before
   either package exists.
+
+  The generated `package.json` also depends on `@boltffi/runtime`, at
+  the exact version that Crux is tested with
+  (`DEFAULT_BOLTFFI_RUNTIME_VERSION`). The package
+  that `boltffi pack wasm` writes accepts any version of the runtime. A
+  runtime with a different wasm ABI fails when the module loads, so the
+  direct dependency makes `pnpm install` take the correct one. If your
+  app links a different version of `boltffi`, set the same version with
+  `BoltFfi::typescript_runtime("x.y.z")`.
 - **C#.** `FfiBridge.cs` is compiled into the generated project, so that
   project needs the assembly `CoreFfi` lives in (the NuGet package
   `boltffi pack csharp` builds), even when both share a namespace. The
