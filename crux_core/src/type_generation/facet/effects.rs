@@ -192,8 +192,9 @@ impl<'a> EffectBuilder<'a> {
         if name.namespace == self.meta.effect.namespace {
             return Err(TypeGenError::Generation(format!(
                 "the nested effect `{}` in variant `{ident}` is in the namespace `{}` of its host `{}`. \
-                 A nested effect needs its own namespace: put its types in one with \
-                 `#[facet(facet_generate_attrs::namespace = \"...\")]`.",
+                 A nested effect needs its own namespace. Give it a different one with \
+                 `#[effect(nested(namespace = \"...\"))]` on the variant. If the child effect \
+                 has its own `fg::namespace` attribute, change that attribute too.",
                 name.name, name.namespace, self.meta.effect.name
             )));
         }

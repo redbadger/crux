@@ -92,19 +92,22 @@ mod facet_nested_effect;
 mod facet_nested_render_only_in_the_child;
 
 /// SPIKE: nested effects. A child effect in the namespace of its host, with a
-/// different name (`AccountEffect` beside `Effect` in ROOT). The plugins emit
-/// the handler API once in each namespace, so the child would get none.
+/// different name (`AccountEffect` beside `Effect` in `App`), because the
+/// variant gives the child the namespace of the host. The plugins emit the
+/// handler API once in each namespace, so the child would get none.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_effect_in_the_host_namespace;
 
 /// SPIKE: nested effects. A grandchild in the namespace of the host: the host
-/// in ROOT holds `Account`, which holds `ProfileEffect` in ROOT. Each child is
-/// in a namespace other than its direct host's, but two effects share ROOT.
+/// in `App` holds `Account`, which gives `ProfileEffect` the namespace `App`.
+/// Each child is in a namespace other than its direct host's, but two effects
+/// share `App`. Also a grandchild whose own attribute puts it in ROOT.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_grandchild_in_the_host_namespace;
 
 /// SPIKE: nested effects. Two levels of nesting: the host holds `Account`,
-/// which holds `Profile`. Each of the three effects has a render variant.
+/// which holds `Profile`. Each of the three effects has a render variant, and
+/// each child gets the namespace of its variant.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_effect_two_levels;
 
@@ -125,7 +128,8 @@ mod toolchain;
 #[cfg(feature = "facet_typegen")]
 mod facet_register_error;
 
-/// SPIKE: nested effects. A child effect in the same namespace as its host.
-/// Both FFI enums are called `Effect` in the registry.
+/// SPIKE: nested effects. A child effect in the same namespace as its host,
+/// where both FFI enums are called `Effect` in the registry. Also two children
+/// in one namespace.
 #[cfg(feature = "facet_typegen")]
 mod facet_nested_effect_in_the_same_namespace;

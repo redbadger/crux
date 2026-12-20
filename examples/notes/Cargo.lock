@@ -626,9 +626,9 @@ dependencies = [
 
 [[package]]
 name = "facet_generate"
-version = "0.23.1"
+version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "230055f397e525b5707979fe5f07f4934b3f642473d6c3fd6ed7f64a2a103bc6"
+checksum = "ec5c4f5bcf6a3d1370317784fdc137436f222de3631dd5f6f107086d201a7382"
 dependencies = [
  "derive_builder",
  "facet",

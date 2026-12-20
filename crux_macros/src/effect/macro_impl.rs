@@ -1,24 +1,137 @@
 use heck::ToSnakeCase;
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Ident, ItemEnum, Type};
+use syn::{Ident, ItemEnum, LitStr, Token, Type, parse::ParseStream};
 
 #[derive(Clone)]
 struct Effect {
     ident: Ident,
     /// The operation type, or for a nested variant, the child effect type.
     operation: Type,
-    /// SPIKE: nested effects. The variant is marked `#[effect(nested)]` and holds
-    /// a child effect enum, not a `Request<Op>`.
-    nested: bool,
+    /// SPIKE: nested effects. The arguments of `#[effect(nested)]`, if the
+    /// variant has it. A nested variant holds a child effect enum, not a
+    /// `Request<Op>`.
+    nested: Option<Nested>,
 }
 
-/// Whether `attr` is `#[effect(nested)]`.
-fn is_nested_attr(attr: &syn::Attribute) -> bool {
-    attr.path().is_ident("effect")
-        && attr
-            .parse_args::<Ident>()
-            .is_ok_and(|arg| arg == format_ident!("nested"))
+impl Effect {
+    const fn is_nested(&self) -> bool {
+        self.nested.is_some()
+    }
+}
+
+/// SPIKE: nested effects. The arguments of `#[effect(nested)]` on a variant.
+#[derive(Clone)]
+struct Nested {
+    /// The child app, from `app = <type>`. Its `Event` and `ViewModel` go in
+    /// the namespace of the child effect.
+    app: Option<Type>,
+    /// The namespace of the child effect, from `namespace = "..."`. The default
+    /// is the name of the variant.
+    namespace: LitStr,
+}
+
+/// SPIKE: nested effects. Parses the `#[effect(...)]` attribute of a variant,
+/// if it has one.
+///
+/// The forms are `nested`, `nested(app = <type>)`, `nested(namespace = "...")`
+/// and `nested(app = <type>, namespace = "...")`.
+///
+/// # Errors
+/// Returns a `syn::Error` if the attribute is not one of these forms, or if a
+/// variant has more than one `#[effect(...)]` attribute.
+fn parse_variant_attrs(variant: &syn::Variant) -> syn::Result<Option<Nested>> {
+    let mut nested = None;
+    for attr in variant
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("effect"))
+    {
+        if nested.is_some() {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "a variant can have only one `#[effect(...)]` attribute",
+            ));
+        }
+        let syn::Meta::List(list) = &attr.meta else {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "expected `#[effect(nested)]` or `#[effect(nested(...))]`",
+            ));
+        };
+        nested = Some(list.parse_args_with(|input: ParseStream| parse_nested(input, variant))?);
+    }
+    Ok(nested)
+}
+
+/// SPIKE: nested effects. Parses `nested` or `nested(...)`, the arguments of the
+/// `#[effect(...)]` attribute of `variant`.
+fn parse_nested(input: ParseStream, variant: &syn::Variant) -> syn::Result<Nested> {
+    let keyword: Ident = input.parse().map_err(|e| {
+        syn::Error::new(
+            e.span(),
+            "expected `nested` (the only argument of `#[effect(...)]` on a variant)",
+        )
+    })?;
+    if keyword != "nested" {
+        return Err(syn::Error::new_spanned(
+            &keyword,
+            format!(
+                "unknown argument `{keyword}`: `#[effect(...)]` on a variant takes only `nested`"
+            ),
+        ));
+    }
+
+    let mut app = None;
+    let mut namespace = None;
+    if !input.is_empty() {
+        let content;
+        syn::parenthesized!(content in input);
+        while !content.is_empty() {
+            let key: Ident = content.parse()?;
+            if key == "app" {
+                if app.is_some() {
+                    return Err(syn::Error::new_spanned(&key, "duplicate argument `app`"));
+                }
+                app = Some(parse_value::<Type>(&content, "app = <type>")?);
+            } else if key == "namespace" {
+                if namespace.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        &key,
+                        "duplicate argument `namespace`",
+                    ));
+                }
+                namespace = Some(parse_value::<LitStr>(&content, "namespace = \"...\"")?);
+            } else {
+                return Err(syn::Error::new_spanned(
+                    &key,
+                    format!(
+                        "unknown argument `{key}`: `nested(...)` takes `app = <type>` and `namespace = \"...\"`"
+                    ),
+                ));
+            }
+            if content.is_empty() {
+                break;
+            }
+            content.parse::<Token![,]>()?;
+        }
+    }
+    if !input.is_empty() {
+        return Err(input.error("unexpected input after `nested`"));
+    }
+
+    let namespace =
+        namespace.unwrap_or_else(|| LitStr::new(&variant.ident.to_string(), variant.ident.span()));
+    Ok(Nested { app, namespace })
+}
+
+/// SPIKE: nested effects. Parses `= <value>` after a key of `nested(...)`.
+/// `form` is the form of the argument, for the error message.
+fn parse_value<T: syn::parse::Parse>(input: ParseStream, form: &str) -> syn::Result<T> {
+    input
+        .parse::<Token![=]>()
+        .and_then(|_| input.parse::<T>())
+        .map_err(|e| syn::Error::new(e.span(), format!("expected `{form}`")))
 }
 
 /// The request id carries the effect's variant index in 8 bits.
@@ -50,6 +163,18 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     let typegen_kind: TypegenKind = args.into();
     let enum_ident_str = enum_ident.to_string();
 
+    // SPIKE: nested effects. The `#[effect(nested(...))]` arguments of each
+    // variant, in declaration order.
+    let nested_args = match input
+        .variants
+        .iter()
+        .map(parse_variant_attrs)
+        .collect::<syn::Result<Vec<_>>>()
+    {
+        Ok(nested_args) => nested_args,
+        Err(error) => return error.to_compile_error(),
+    };
+
     // Separate facet attributes from other attributes
     let (facet_attrs, non_facet_attrs): (Vec<_>, Vec<_>) =
         attrs.iter().partition(|attr| attr.path().is_ident("facet"));
@@ -58,10 +183,11 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     ffi_enum.ident = format_ident!("{}Ffi", enum_ident);
     ffi_enum.attrs = vec![];
     // SPIKE: nested effects. A nested variant carries the child's FFI enum.
-    for variant in &mut ffi_enum.variants {
-        let nested = variant.attrs.iter().any(is_nested_attr);
-        variant.attrs.retain(|attr| !is_nested_attr(attr));
-        if nested && let Some(field) = variant.fields.iter_mut().next() {
+    for (variant, nested) in ffi_enum.variants.iter_mut().zip(&nested_args) {
+        variant.attrs.retain(|attr| !attr.path().is_ident("effect"));
+        if nested.is_some()
+            && let Some(field) = variant.fields.iter_mut().next()
+        {
             let child = field.ty.clone();
             field.ty = syn::parse_quote!(<#child as ::crux_core::EffectFFI>::Ffi);
         }
@@ -99,31 +225,34 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
     let variant_count = u16::try_from(input.variants.len()).expect("variant count checked above");
 
-    let effects = input.variants.into_iter().map(|variant| {
-        let ident = variant.ident;
-        let nested = variant.attrs.iter().any(is_nested_attr);
-        let operation = variant
-            .fields
-            .into_iter()
-            .next()
-            .expect("each variant is expected to be a tuple with one field")
-            .ty;
-        Effect {
-            ident,
-            operation,
-            nested,
-        }
-    });
+    let effects = input
+        .variants
+        .into_iter()
+        .zip(nested_args)
+        .map(|(variant, nested)| {
+            let ident = variant.ident;
+            let operation = variant
+                .fields
+                .into_iter()
+                .next()
+                .expect("each variant is expected to be a tuple with one field")
+                .ty;
+            Effect {
+                ident,
+                operation,
+                nested,
+            }
+        });
     let effects = effects.collect::<Vec<_>>();
-    let has_nested = effects.iter().any(|effect| effect.nested);
+    let has_nested = effects.iter().any(Effect::is_nested);
     let own_effects = effects
         .iter()
-        .filter(|effect| !effect.nested)
+        .filter(|effect| !effect.is_nested())
         .cloned()
         .collect::<Vec<_>>();
     let nested_effects = effects
         .iter()
-        .filter(|effect| effect.nested)
+        .filter(|effect| effect.is_nested())
         .cloned()
         .collect::<Vec<_>>();
     let effects = effects.into_iter();
@@ -140,7 +269,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     let effect_variants = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
         let operation = &effect.operation;
-        if effect.nested {
+        if effect.is_nested() {
             return quote! {
                 #effect_ident(#operation)
             };
@@ -152,7 +281,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
     let match_arms = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
-        if effect.nested {
+        if effect.is_nested() {
             return quote! {
                 #enum_ident::#effect_ident(effect) => {
                     let (ffi, resolve) = ::crux_core::EffectFFI::serialize::<T>(effect);
@@ -168,7 +297,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     let from_impls = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
         let operation = &effect.operation;
-        if effect.nested {
+        if effect.is_nested() {
             // SPIKE: nested effects. No `From<Request<Op>>` for the child's
             // operations, so that the host and the child can both carry one.
             // A render request of the child stays in this variant. The shell's
@@ -216,7 +345,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             }
         });
         // SPIKE: nested effects. The helpers return the child effect.
-        let carried = if effect.nested {
+        let carried = if effect.is_nested() {
             quote! { #operation }
         } else {
             quote! { ::crux_core::Request<#operation> }
@@ -280,7 +409,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             Span::call_site(),
         );
         let resolve_fn = Ident::new(&format!("resolve_{effect_ident_snake}"), Span::call_site());
-        if effect.nested {
+        if effect.is_nested() {
             // SPIKE: nested effects. Return the child effect. A test then uses
             // the child's own helpers on it. `resolve_` makes no sense here.
             return quote! {
@@ -323,7 +452,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         );
         let resolve_fn = Ident::new(&format!("resolve_{effect_ident_snake}"), Span::call_site());
         let no_more_msg = format!("expected {effect_ident_str} effect but no more effects remain");
-        if effect.nested {
+        if effect.is_nested() {
             return quote! {
                 #[track_caller]
                 fn #expect_fn(&mut self) -> #operation {
@@ -458,6 +587,46 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                     let generator = <#operation>::register_types_facet(generator)?;
                 }
             });
+            // SPIKE: nested effects. Pin the types of each child to its namespace,
+            // then the types of the children of the child, at every depth.
+            // `TypeRegistry::register_app` calls `pin_types` before it registers
+            // anything, so the pins come before any registration can reach the
+            // pinned types.
+            let nested_pins = nested_effects.iter().map(|effect| {
+                let child = &effect.operation;
+                let Some(Nested { app, namespace }) = &effect.nested else {
+                    unreachable!("the nested effects all have arguments");
+                };
+                let app_pins = app.as_ref().map(|app| {
+                    quote! {
+                        generator.pin_in_namespace::<<#app as ::crux_core::App>::Event>(#namespace, ::core::any::type_name::<<#app as ::crux_core::App>::Event>())?;
+                        generator.pin_in_namespace::<<#app as ::crux_core::App>::ViewModel>(#namespace, ::core::any::type_name::<<#app as ::crux_core::App>::ViewModel>())?;
+                    }
+                });
+                quote! {
+                    // The message of an error names the child effect, which the user wrote,
+                    // not its FFI enum.
+                    generator.pin_in_namespace::<<#child as ::crux_core::EffectFFI>::Ffi>(#namespace, ::core::any::type_name::<#child>())?;
+                    #app_pins
+                    <#child as ::crux_core::type_generation::facet::Export>::pin_types(generator)?;
+                }
+            });
+            let pin_types = has_nested.then(|| {
+                quote! {
+                    fn pin_types(
+                        generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
+                    ) -> Result<&mut ::crux_core::type_generation::facet::TypeRegistry, ::crux_core::type_generation::facet::TypeGenError> {
+                        #(#nested_pins)*
+                        Ok(generator)
+                    }
+                }
+            });
+            // A direct call of `register_types`, with no `register_app`, pins too.
+            let call_pin_types = has_nested.then(|| {
+                quote! {
+                    let generator = Self::pin_types(generator)?;
+                }
+            });
             // SPIKE: nested effects. Each child registers its own types, in its own
             // namespace, before the host's FFI enum refers to them.
             let nested_gen = nested_effects.iter().map(|effect| {
@@ -469,7 +638,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             let effect_variants_meta = effects.clone().map(|effect| {
                 let ident_str = effect.ident.to_string();
                 let operation = &effect.operation;
-                if effect.nested {
+                if effect.is_nested() {
                     return quote! {
                         .nested::<<#operation as ::crux_core::EffectFFI>::Ffi>(#ident_str)?
                     };
@@ -482,10 +651,13 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             quote! {
                 #[cfg(feature = "facet_typegen")]
                 impl ::crux_core::type_generation::facet::Export for #enum_ident {
+                    #pin_types
+
                     fn register_types(
                         generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
                     ) -> Result<&mut ::crux_core::type_generation::facet::TypeRegistry, ::crux_core::type_generation::facet::TypeGenError> {
                         use ::crux_core::capability::Operation;
+                        #call_pin_types
                         // Each operation and its output go in the namespace of the effect,
                         // which refers to them.
                         let generator = generator.register_in_namespace_of::<#ffi_enum_ident>(|generator| {
@@ -562,6 +734,25 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
+    // SPIKE: nested effects. With `nested(app = A)`, the variant must hold the
+    // effect of `A`. Otherwise the pins would put the types of a different app in
+    // the namespace of the child effect.
+    let app_checks = ordered.iter().filter_map(|effect| {
+        let app = effect.nested.as_ref()?.app.as_ref()?;
+        let child = &effect.operation;
+        Some(quote! {
+            const _: () = {
+                fn the_variant_must_hold_the_effect_of_the_nested_app<A, E>()
+                where
+                    A: ::crux_core::App<Effect = E>,
+                {
+                }
+                let _ = the_variant_must_hold_the_effect_of_the_nested_app::<#app, #child>;
+            };
+        })
+    });
+    let app_checks = app_checks.collect::<Vec<_>>();
+
     let attrs = if non_facet_attrs.is_empty() {
         quote! {}
     } else {
@@ -586,6 +777,8 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         impl crux_core::Effect for #enum_ident {}
 
         #effect_ffi_derive
+
+        #(#app_checks)*
 
         #(#from_impls)*
 
@@ -617,7 +810,7 @@ fn nested_effect_ffi_impl(
     for effect in effects {
         let ident = &effect.ident;
         let name = ident.to_string();
-        if effect.nested {
+        if effect.is_nested() {
             let child = &effect.operation;
             let count = quote! { <#child as ::crux_core::EffectFFI>::VARIANT_COUNT };
             index_arms.push(quote! {

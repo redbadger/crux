@@ -24,10 +24,13 @@ pub enum Event {
 #[derive(Facet)]
 pub struct ViewModel;
 
+/// The host's effect is in the namespace `App`, and the variant gives the
+/// child the same namespace.
 #[effect(facet_typegen)]
+#[facet(facet_generate_attrs::namespace = "App")]
 pub enum Effect {
     Render(RenderOperation),
-    #[effect(nested)]
+    #[effect(nested(namespace = "App"))]
     Account(child::AccountEffect),
 }
 
@@ -56,9 +59,11 @@ fn is_rejected() {
         panic!("expected the registry to reject a nested effect in the host's namespace");
     };
     assert!(
-        error
-            .to_string()
-            .contains("A nested effect needs its own namespace"),
+        error.to_string().contains(
+            "the nested effect `AccountEffect` in variant `Account` is in the namespace `App` of its host `Effect`. \
+             A nested effect needs its own namespace. Give it a different one with \
+             `#[effect(nested(namespace = \"...\"))]` on the variant."
+        ),
         "unexpected error: {error}"
     );
 }

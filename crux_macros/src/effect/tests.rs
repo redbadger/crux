@@ -1236,6 +1236,21 @@ fn nested_with_facet_typegen() {
     }
     #[cfg(feature = "facet_typegen")]
     impl ::crux_core::type_generation::facet::Export for Effect {
+        fn pin_types(
+            generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
+        ) -> Result<
+            &mut ::crux_core::type_generation::facet::TypeRegistry,
+            ::crux_core::type_generation::facet::TypeGenError,
+        > {
+            generator
+                .pin_in_namespace::<
+                    <account::Effect as ::crux_core::EffectFFI>::Ffi,
+                >("Account", ::core::any::type_name::<account::Effect>())?;
+            <account::Effect as ::crux_core::type_generation::facet::Export>::pin_types(
+                generator,
+            )?;
+            Ok(generator)
+        }
         fn register_types(
             generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
         ) -> Result<
@@ -1243,6 +1258,7 @@ fn nested_with_facet_typegen() {
             ::crux_core::type_generation::facet::TypeGenError,
         > {
             use ::crux_core::capability::Operation;
+            let generator = Self::pin_types(generator)?;
             let generator = generator
                 .register_in_namespace_of::<
                     EffectFfi,
@@ -1262,5 +1278,175 @@ fn nested_with_facet_typegen() {
             Ok(generator)
         }
     }
+    "#);
+}
+
+/// The part of `text` from the first `start` to the next `end`, without `end`.
+fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).expect("should contain the start");
+    let to = text[from..].find(end).expect("should contain the end");
+    &text[from..from + to]
+}
+
+/// SPIKE: nested effects. With `nested(app = ..., namespace = ...)`, the macro
+/// checks that the variant holds the effect of the app. In `pin_types`, it
+/// pins the FFI enum of the child effect, and the `Event` and the `ViewModel`
+/// of the app, to the namespace. Then it calls `pin_types` of the child.
+#[test]
+fn nested_with_app_and_namespace() {
+    let args = Some(format_ident!("facet_typegen"));
+    let input = parse_quote! {
+        pub enum Effect {
+            Render(RenderOperation),
+            #[effect(nested(app = account::App, namespace = "Auth"))]
+            Account(account::Effect),
+        }
+    };
+
+    let actual = pretty_print(&effect_impl(args, input));
+
+    insta::assert_snapshot!(section(&actual, "const _: () = {\n    fn", "impl From<"), @"
+    const _: () = {
+        fn the_variant_must_hold_the_effect_of_the_nested_app<A, E>()
+        where
+            A: ::crux_core::App<Effect = E>,
+        {}
+        let _ = the_variant_must_hold_the_effect_of_the_nested_app::<
+            account::App,
+            account::Effect,
+        >;
+    };
+    ");
+    insta::assert_snapshot!(
+        section(&actual, "    fn pin_types(", "    fn register_types("),
+        @r#"
+    fn pin_types(
+        generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
+    ) -> Result<
+        &mut ::crux_core::type_generation::facet::TypeRegistry,
+        ::crux_core::type_generation::facet::TypeGenError,
+    > {
+        generator
+            .pin_in_namespace::<
+                <account::Effect as ::crux_core::EffectFFI>::Ffi,
+            >("Auth", ::core::any::type_name::<account::Effect>())?;
+        generator
+            .pin_in_namespace::<
+                <account::App as ::crux_core::App>::Event,
+            >(
+                "Auth",
+                ::core::any::type_name::<<account::App as ::crux_core::App>::Event>(),
+            )?;
+        generator
+            .pin_in_namespace::<
+                <account::App as ::crux_core::App>::ViewModel,
+            >(
+                "Auth",
+                ::core::any::type_name::<<account::App as ::crux_core::App>::ViewModel>(),
+            )?;
+        <account::Effect as ::crux_core::type_generation::facet::Export>::pin_types(
+            generator,
+        )?;
+        Ok(generator)
+    }
+    "#
+    );
+}
+
+/// SPIKE: nested effects. With only `namespace`, the macro pins only the FFI
+/// enum of the child effect, and emits no check of an app.
+#[test]
+fn nested_with_namespace_only() {
+    let args = Some(format_ident!("facet_typegen"));
+    let input = parse_quote! {
+        pub enum Effect {
+            Render(RenderOperation),
+            #[effect(nested(namespace = "Auth"))]
+            Account(account::Effect),
+        }
+    };
+
+    let actual = pretty_print(&effect_impl(args, input));
+
+    insta::assert_snapshot!(
+        section(&actual, "    fn pin_types(", "    fn register_types("),
+        @r#"
+    fn pin_types(
+        generator: &mut ::crux_core::type_generation::facet::TypeRegistry,
+    ) -> Result<
+        &mut ::crux_core::type_generation::facet::TypeRegistry,
+        ::crux_core::type_generation::facet::TypeGenError,
+    > {
+        generator
+            .pin_in_namespace::<
+                <account::Effect as ::crux_core::EffectFFI>::Ffi,
+            >("Auth", ::core::any::type_name::<account::Effect>())?;
+        <account::Effect as ::crux_core::type_generation::facet::Export>::pin_types(
+            generator,
+        )?;
+        Ok(generator)
+    }
+    "#
+    );
+    assert!(!actual.contains("the_variant_must_hold_the_effect_of_the_nested_app"));
+    assert!(!actual.contains("::crux_core::App"));
+}
+
+/// SPIKE: nested effects. The compile error for a malformed `#[effect(...)]`
+/// on the `Account` variant, written as `attr`.
+fn nested_error(attr: &proc_macro2::TokenStream) -> String {
+    let input = syn::parse2(quote::quote! {
+        pub enum Effect {
+            Render(RenderOperation),
+            #attr
+            Account(account::Effect),
+        }
+    })
+    .expect("should parse");
+    effect_impl(Some(format_ident!("facet_typegen")), input).to_string()
+}
+
+#[test]
+fn nested_parse_errors() {
+    use quote::quote;
+
+    let errors = [
+        quote! { #[effect] },
+        quote! { #[effect(nest)] },
+        quote! { #[effect()] },
+        quote! { #[effect(nested(ap = account::App))] },
+        quote! { #[effect(nested(app))] },
+        quote! { #[effect(nested(namespace = Auth))] },
+        quote! { #[effect(nested(app = account::App, app = account::App))] },
+        quote! { #[effect(nested(namespace = "A", namespace = "B"))] },
+        quote! { #[effect(nested(app = account::App) extra)] },
+        quote! { #[effect(nested)] #[effect(nested)] },
+    ]
+    .into_iter()
+    .map(|attr| format!("{attr}\n  {}", nested_error(&attr)))
+    .collect::<Vec<_>>()
+    .join("\n");
+
+    insta::assert_snapshot!(errors, @r#"
+    # [effect]
+      :: core :: compile_error ! { "expected `#[effect(nested)]` or `#[effect(nested(...))]`" }
+    # [effect (nest)]
+      :: core :: compile_error ! { "unknown argument `nest`: `#[effect(...)]` on a variant takes only `nested`" }
+    # [effect ()]
+      :: core :: compile_error ! { "expected `nested` (the only argument of `#[effect(...)]` on a variant)" }
+    # [effect (nested (ap = account :: App))]
+      :: core :: compile_error ! { "unknown argument `ap`: `nested(...)` takes `app = <type>` and `namespace = \"...\"`" }
+    # [effect (nested (app))]
+      :: core :: compile_error ! { "expected `app = <type>`" }
+    # [effect (nested (namespace = Auth))]
+      :: core :: compile_error ! { "expected `namespace = \"...\"`" }
+    # [effect (nested (app = account :: App , app = account :: App))]
+      :: core :: compile_error ! { "duplicate argument `app`" }
+    # [effect (nested (namespace = "A" , namespace = "B"))]
+      :: core :: compile_error ! { "duplicate argument `namespace`" }
+    # [effect (nested (app = account :: App) extra)]
+      :: core :: compile_error ! { "unexpected input after `nested`" }
+    # [effect (nested)] # [effect (nested)]
+      :: core :: compile_error ! { "a variant can have only one `#[effect(...)]` attribute" }
     "#);
 }
