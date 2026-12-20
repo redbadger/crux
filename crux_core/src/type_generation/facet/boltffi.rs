@@ -15,8 +15,14 @@
 
 use facet_generate::generation::PackageLocation;
 
+use super::DEFAULT_BOLTFFI_RUNTIME_VERSION;
+
 /// The class `BoltFFI` exports when nothing else is said.
 const DEFAULT_CLASS: &str = "CoreFfi";
+
+/// The npm package of the `BoltFFI` runtime. The package that
+/// `boltffi pack wasm` writes has a dependency on it.
+const RUNTIME_PACKAGE: &str = "@boltffi/runtime";
 
 /// Which `BoltFFI` bindings the generated `FfiBridge` should call, per language.
 ///
@@ -29,6 +35,7 @@ pub struct BoltFfi {
     swift: Option<SwiftFfi>,
     kotlin: Option<KotlinFfi>,
     typescript: Option<TypeScriptFfi>,
+    typescript_runtime: Option<String>,
     csharp: Option<CSharpFfi>,
 }
 
@@ -128,6 +135,9 @@ impl BoltFfi {
 
     /// Bridge TypeScript to `CoreFfi` from the npm package `package`, which is
     /// added to the generated package's dependencies.
+    ///
+    /// The generated package also depends on `@boltffi/runtime`, at the
+    /// version that [`typescript_runtime`](Self::typescript_runtime) sets.
     #[must_use]
     pub fn typescript(self, package: &str, location: PackageLocation) -> Self {
         self.typescript_package(package, location, None)
@@ -147,6 +157,32 @@ impl BoltFfi {
             location,
             version: version.map(ToString::to_string),
         });
+        self
+    }
+
+    /// Sets the version of `@boltffi/runtime` that the generated TypeScript
+    /// package depends on.
+    ///
+    /// The default is [`DEFAULT_BOLTFFI_RUNTIME_VERSION`]. The runtime must
+    /// have the same wasm ABI as the `boltffi` crate that your app links. If
+    /// your app links a different version of `boltffi`, set the same version
+    /// here. Use an exact version, not a range, because a range can install a
+    /// runtime with a different ABI. The wasm module then fails to load with
+    /// `BoltFFI ABI version mismatch`.
+    ///
+    /// This setting has an effect only if [`typescript`](Self::typescript) or
+    /// [`typescript_package`](Self::typescript_package) names a package.
+    ///
+    /// ```rust
+    /// # use crux_core::type_generation::facet::{BoltFfi, PackageLocation};
+    /// let ffi = BoltFfi::new()
+    ///     .typescript("shared", PackageLocation::Path("../pkg".to_string()))
+    ///     .typescript_runtime("0.32.0");
+    /// assert_eq!(ffi.typescript_runtime_version(), "0.32.0");
+    /// ```
+    #[must_use]
+    pub fn typescript_runtime(mut self, version: &str) -> Self {
+        self.typescript_runtime = Some(version.to_string());
         self
     }
 
@@ -194,6 +230,33 @@ impl BoltFfi {
     #[must_use]
     pub const fn csharp_ffi(&self) -> Option<&CSharpFfi> {
         self.csharp.as_ref()
+    }
+
+    /// The version of `@boltffi/runtime` for the generated TypeScript package,
+    /// defaulting to [`DEFAULT_BOLTFFI_RUNTIME_VERSION`].
+    #[must_use]
+    pub fn typescript_runtime_version(&self) -> &str {
+        self.typescript_runtime
+            .as_deref()
+            .unwrap_or(DEFAULT_BOLTFFI_RUNTIME_VERSION)
+    }
+
+    /// The `package.json` dependency pairs that the generated TypeScript
+    /// package needs: the package that holds the bindings, and
+    /// `@boltffi/runtime`. Returns an empty list if TypeScript was not named.
+    #[must_use]
+    pub(crate) fn typescript_manifest_dependencies(&self) -> Vec<String> {
+        self.typescript_ffi()
+            .map(|ts| {
+                vec![
+                    ts.manifest_dependency(),
+                    format!(
+                        r#""{RUNTIME_PACKAGE}": "{}""#,
+                        self.typescript_runtime_version()
+                    ),
+                ]
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -287,6 +350,64 @@ mod tests {
                 .manifest_dependency(),
             r#""shared": "^1.2.3""#
         );
+    }
+
+    #[test]
+    fn a_typescript_package_also_depends_on_the_runtime() {
+        let ffi = BoltFfi::new().typescript("shared", PackageLocation::Path("../pkg".to_string()));
+
+        assert_eq!(
+            ffi.typescript_manifest_dependencies(),
+            vec![
+                r#""shared": "file:../pkg""#.to_string(),
+                format!(r#""@boltffi/runtime": "{DEFAULT_BOLTFFI_RUNTIME_VERSION}""#),
+            ]
+        );
+    }
+
+    /// The package that `boltffi pack wasm` publishes accepts any runtime too,
+    /// so a published package gets the same dependency as a path.
+    #[test]
+    fn a_published_typescript_package_also_depends_on_the_runtime() {
+        let ffi = BoltFfi::new()
+            .typescript_runtime("0.32.0")
+            .typescript_package(
+                "shared",
+                PackageLocation::Url("https://npmjs.com/shared".to_string()),
+                Some("^1.2.3"),
+            );
+
+        assert_eq!(
+            ffi.typescript_manifest_dependencies(),
+            vec![
+                r#""shared": "^1.2.3""#.to_string(),
+                r#""@boltffi/runtime": "0.32.0""#.to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_runtime_is_not_a_dependency_without_typescript() {
+        let ffi = BoltFfi::new().swift("Shared").typescript_runtime("0.32.0");
+
+        assert_eq!(ffi.typescript_manifest_dependencies(), Vec::<String>::new());
+    }
+
+    /// `crux_core` does not link `boltffi`, so the test reads the version that
+    /// the repository pins in `lib.just`. An upgrade of `boltffi` must also
+    /// change the default runtime version.
+    #[test]
+    fn the_default_runtime_is_the_boltffi_version_of_the_repository() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../lib.just");
+        let lib = std::fs::read_to_string(path).expect("should read lib.just");
+        let pinned = lib
+            .lines()
+            .find_map(|line| line.strip_prefix("boltffi_version := "))
+            .expect("lib.just should set boltffi_version")
+            .trim()
+            .trim_matches('"');
+
+        assert_eq!(DEFAULT_BOLTFFI_RUNTIME_VERSION, pinned);
     }
 
     /// An unnamed language keeps today's output, so the absence has to survive

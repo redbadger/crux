@@ -360,8 +360,7 @@ impl EmitterPlugin<TypeScript> for CorePlugin {
 
     fn manifest_dependencies(&self) -> Vec<String> {
         self.ffi()
-            .and_then(BoltFfi::typescript_ffi)
-            .map(|ts| vec![ts.manifest_dependency()])
+            .map(BoltFfi::typescript_manifest_dependencies)
             .unwrap_or_default()
     }
 }

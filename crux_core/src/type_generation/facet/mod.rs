@@ -227,6 +227,27 @@ const REQUEST_TYPE_NAMES: &[&str] = &[
 /// with [`CodeGenerator::typescript_version`].
 pub const DEFAULT_TYPESCRIPT_VERSION: &str = "^7.0.2";
 
+/// The version of `@boltffi/runtime` in the generated TypeScript package.
+///
+/// [`CodeGenerator::typescript`] adds this dependency to the `package.json`
+/// when [`BoltFfi`] names a TypeScript package. An app can set a different
+/// version with [`BoltFfi::typescript_runtime`].
+///
+/// `boltffi pack wasm` writes the wasm package with `@boltffi/runtime` at
+/// `*`. Without this dependency, an install of the generated package takes
+/// the newest runtime. If that runtime has a different `WASM_ABI_VERSION`
+/// from the `boltffi` crate that built the wasm, the module fails to load.
+///
+/// This version must be the version of `boltffi` that Crux pins and tests
+/// with (`boltffi_version` in `lib.just`). The test
+/// `the_default_runtime_is_the_boltffi_version_of_the_repository` and
+/// `just check-versions` fail if the two are different, so change both in
+/// the same upgrade. The dependency can go when `boltffi pack` writes an
+/// exact runtime version that always matches the crate.
+///
+/// Upstream issue: <https://github.com/boltffi/boltffi/issues/1125>
+pub const DEFAULT_BOLTFFI_RUNTIME_VERSION: &str = "0.32.1";
+
 pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
@@ -928,13 +949,33 @@ impl CodeGenerator {
     /// `pnpm install` (for example a frozen install on CI), and
     /// `tsc --build` always emits the modules again.
     ///
+    /// If [`BoltFfi`] names a TypeScript package, the `package.json` also
+    /// depends on that package and on `@boltffi/runtime`, at
+    /// [`DEFAULT_BOLTFFI_RUNTIME_VERSION`] or the version that
+    /// [`BoltFfi::typescript_runtime`] sets. The package that `boltffi pack
+    /// wasm` writes accepts any version of the runtime. The direct dependency
+    /// makes the package manager install a runtime with the same wasm ABI as
+    /// the `boltffi` crate.
+    ///
     /// # Errors
     /// Errors that can occur during type generation, including
     /// [`TypeGenError::CommandFailed`] if `pnpm install` fails or `tsc`
-    /// rejects the generated package.
+    /// rejects the generated package. If the version that
+    /// [`BoltFfi::typescript_runtime`] sets is empty or has only whitespace,
+    /// this function returns [`TypeGenError::Generation`] before it writes
+    /// anything.
     pub fn typescript(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating TypeScript types");
         self.check_boltffi()?;
+        if let Some(boltffi) = &self.boltffi
+            && boltffi.typescript_ffi().is_some()
+            && boltffi.typescript_runtime_version().trim().is_empty()
+        {
+            return Err(TypeGenError::Generation(
+                "`BoltFfi::typescript_runtime` sets an empty version of `@boltffi/runtime`"
+                    .to_string(),
+            ));
+        }
         fs::create_dir_all(&config.out_dir)?;
         let output_dir = &config.out_dir;
 
