@@ -88,3 +88,7 @@ mod facet_capability_crates;
 /// `CRUX_REQUIRE_SHELL_TOOLCHAINS` is set.
 #[cfg(feature = "facet_typegen")]
 mod toolchain;
+
+/// An error from `register_app` has one `type generation failed:` prefix.
+#[cfg(feature = "facet_typegen")]
+mod facet_register_error;

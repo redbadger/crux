@@ -45,10 +45,8 @@ pub trait Operation: Send + 'static {
         <Self as Operation>::Output: facet::Facet<'a> + for<'de> serde::de::Deserialize<'de>,
     {
         generator
-            .register_type::<Self>()
-            .map_err(|e| TypeGenError::Generation(e.to_string()))?
-            .register_type::<Self::Output>()
-            .map_err(|e| TypeGenError::Generation(e.to_string()))?;
+            .register_type::<Self>()?
+            .register_type::<Self::Output>()?;
 
         Ok(generator)
     }

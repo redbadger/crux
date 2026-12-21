@@ -351,8 +351,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 let operation = &effect.operation;
 
                 quote! {
-                    let generator = <#operation>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?;
+                    let generator = <#operation>::register_types_facet(generator)?;
                 }
             });
             let effect_variants_meta = effects.map(|effect| {
@@ -376,9 +375,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                             #(#effect_gen)*
                             Ok(generator)
                         })?;
-                        generator
-                            .register_type::<#ffi_enum_ident>()
-                            .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(err.to_string()))?;
+                        generator.register_type::<#ffi_enum_ident>()?;
                         // `TypeRegistry::register_app` registers `Request` and `Requests`,
                         // because a registry can hold them for only one effect.
 

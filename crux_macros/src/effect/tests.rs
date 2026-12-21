@@ -203,17 +203,10 @@ fn single_with_facet_typegen() {
                 .register_in_namespace_of::<
                     EffectFfi,
                 >(|generator| {
-                    let generator = <RenderOperation>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                            err.to_string(),
-                        ))?;
+                    let generator = <RenderOperation>::register_types_facet(generator)?;
                     Ok(generator)
                 })?;
-            generator
-                .register_type::<EffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?;
+            generator.register_type::<EffectFfi>()?;
             generator
                 .register_effect::<EffectFfi>()?
                 .variant::<RenderOperation>("Render")?
@@ -352,17 +345,10 @@ fn single_facet_typegen_with_new_name() {
                 .register_in_namespace_of::<
                     MyEffectFfi,
                 >(|generator| {
-                    let generator = <RenderOperation>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                            err.to_string(),
-                        ))?;
+                    let generator = <RenderOperation>::register_types_facet(generator)?;
                     Ok(generator)
                 })?;
-            generator
-                .register_type::<MyEffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?;
+            generator.register_type::<MyEffectFfi>()?;
             generator
                 .register_effect::<MyEffectFfi>()?
                 .variant::<RenderOperation>("Render")?
@@ -650,21 +636,11 @@ fn multiple_with_facet_typegen() {
                 .register_in_namespace_of::<
                     EffectFfi,
                 >(|generator| {
-                    let generator = <RenderOperation>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                            err.to_string(),
-                        ))?;
-                    let generator = <HttpRequest>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                            err.to_string(),
-                        ))?;
+                    let generator = <RenderOperation>::register_types_facet(generator)?;
+                    let generator = <HttpRequest>::register_types_facet(generator)?;
                     Ok(generator)
                 })?;
-            generator
-                .register_type::<EffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?;
+            generator.register_type::<EffectFfi>()?;
             generator
                 .register_effect::<EffectFfi>()?
                 .variant::<RenderOperation>("Render")?
@@ -1036,17 +1012,10 @@ fn facet_typegen_with_namespace_attribute() {
                 .register_in_namespace_of::<
                     EffectFfi,
                 >(|generator| {
-                    let generator = <RenderOperation>::register_types_facet(generator)
-                        .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                            err.to_string(),
-                        ))?;
+                    let generator = <RenderOperation>::register_types_facet(generator)?;
                     Ok(generator)
                 })?;
-            generator
-                .register_type::<EffectFfi>()
-                .map_err(|err| ::crux_core::type_generation::facet::TypeGenError::Generation(
-                    err.to_string(),
-                ))?;
+            generator.register_type::<EffectFfi>()?;
             generator
                 .register_effect::<EffectFfi>()?
                 .variant::<RenderOperation>("Render")?
