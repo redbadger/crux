@@ -90,10 +90,11 @@ check-versions:
     $(grep -rHoE "$docs_exclude" '^boltffi[[:space:]]*=[[:space:]]*"=[0-9]+\.[0-9]+\.[0-9]+"' docs/src || true)
     $(grep -HoE '^boltffi_version[[:space:]]*:=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' examples/counter/windows/Justfile || true)
     $(grep -E -A2 -H '"boltffi",[[:space:]]*"boltffi_cli"' renovate.json | grep -E 'allowedVersions' || true)
+    $(grep -HoE 'DEFAULT_BOLTFFI_RUNTIME_VERSION[^=]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' crux_core/src/type_generation/facet/mod.rs || true)
     PINS
 
-    if [ "$checked" -lt 29 ]; then
-        echo "  {{ style("error") }}✗ only found $checked BoltFFI pins, expected at least 29, has a pin site moved or been renamed?{{ NORMAL }}"
+    if [ "$checked" -lt 30 ]; then
+        echo "  {{ style("error") }}✗ only found $checked BoltFFI pins, expected at least 30, has a pin site moved or been renamed?{{ NORMAL }}"
         status=1
     fi
 

@@ -13,6 +13,15 @@ and this project adheres to
 - **`crux_core::macros` is now available whenever the `crux_macros` feature is on.**
   The re-export depended on the `default` feature. A crate that set
   `default-features = false` and enabled `crux_macros` did not get the module.
+- **The generated TypeScript package now depends on `@boltffi/runtime` at an
+  exact version.** The package that `boltffi pack wasm` writes accepts any
+  version of the runtime, so `pnpm install` took the newest one. When
+  `@boltffi/runtime` 0.33.0 was published, the wasm module of an app on
+  `boltffi` 0.32.1 failed to load with "BoltFFI ABI version mismatch". If
+  `BoltFfi` names a TypeScript package, type generation now adds
+  `@boltffi/runtime` at `DEFAULT_BOLTFFI_RUNTIME_VERSION` (0.32.1). If your
+  app links a different version of `boltffi`, set the same version with
+  `BoltFfi::typescript_runtime`.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 
