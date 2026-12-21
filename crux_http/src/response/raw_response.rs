@@ -377,8 +377,9 @@ mod tests {
 
     #[test]
     fn from_http_response_keeps_a_non_ascii_header_value() {
-        // The shell sends header values as UTF-8 strings. RFC 9110 permits bytes
-        // above 0x7F in a field value, so a UTF-8 filename must reach the app.
+        // The shell sends header values as UTF-8 strings. RFC 9110 (section 5.5)
+        // recommends that a recipient treats bytes above 0x7F (obs-text) as opaque data. So the app
+        // gets the bytes of a UTF-8 filename unchanged.
         let value = "attachment; filename=\"résumé.pdf\"";
         let http_response = HttpResponse::ok()
             .header("content-disposition", value)

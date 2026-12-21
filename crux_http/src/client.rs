@@ -145,9 +145,7 @@ impl Client {
 
         let next = Next::new(&mw_stack, &|request, client| {
             Box::pin(async move {
-                let request = request
-                    .into_protocol_request()
-                    .expect("Failed to create request");
+                let request = request.into_protocol_request()?;
                 match client.effect_sender.send(request).await {
                     HttpResult::Ok(response) => response.try_into(),
                     HttpResult::Err(e) => Err(e),
@@ -363,6 +361,7 @@ impl Client {
 #[cfg(test)]
 mod client_tests {
     use super::Client;
+    use crate::HttpError;
     use crate::protocol::{HttpRequest, HttpResponse};
     use crate::testing::FakeShell;
 
@@ -433,28 +432,90 @@ mod client_tests {
     }
 
     #[futures_test::test]
-    async fn non_ascii_header_values_do_not_panic_and_are_not_sent() {
+    async fn a_non_ascii_request_header_value_fails_the_request() {
         let shell = FakeShell::default();
-        shell.provide_response(HttpResponse::ok().build());
+        let client = Client::new(shell.clone());
 
-        let config = crate::Config::default()
-            .add_header("x-config-name", "Zoë")
-            .unwrap();
-        let client = Client::new_with_config(shell.clone(), config);
-
-        client
+        let error = client
             .get("https://example.com")
             .header("content-disposition", "attachment; filename=\"résumé.pdf\"")
             .header("x-trace-id", "abc123")
             .await
-            .unwrap();
+            .expect_err("a value that is not ASCII must fail the request");
 
-        let reqs = shell.take_requests_received();
-        let names: Vec<&str> = reqs[0].headers.iter().map(|h| h.name.as_str()).collect();
+        let HttpError::InvalidHeaderValue(message) = &error else {
+            panic!("expected InvalidHeaderValue, got {error:?}");
+        };
+        assert!(
+            message.contains("`content-disposition`"),
+            "the error must name the header"
+        );
+        assert!(
+            shell.take_requests_received().is_empty(),
+            "the shell must not receive the request"
+        );
+    }
+
+    #[futures_test::test]
+    async fn a_control_character_in_a_request_header_value_fails_the_request() {
+        let shell = FakeShell::default();
+        let client = Client::new(shell.clone());
+
+        let error = client
+            .get("https://example.com")
+            .header("x-bad", "line\nbreak")
+            .await
+            .expect_err("a control character must fail the request");
+
         assert_eq!(
-            names,
-            ["x-trace-id"],
-            "headers with a non-ASCII value must be omitted from the shell request"
+            error,
+            HttpError::InvalidHeaderValue(
+                "`x-bad` has a byte that is not visible ASCII, space or horizontal tab".to_string()
+            )
+        );
+        assert!(
+            shell.take_requests_received().is_empty(),
+            "the shell must not receive the request"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "`x-bad` has a byte that is not visible ASCII")]
+    fn build_panics_after_an_invalid_header_value() {
+        let client = Client::new(FakeShell::default());
+
+        let _ = client
+            .get("https://example.com")
+            .header("x-bad", "line\nbreak")
+            .build();
+    }
+
+    #[futures_test::test]
+    async fn a_non_ascii_config_header_value_fails_the_request() {
+        let shell = FakeShell::default();
+        // `add_header` rejects this value, but the `headers` field is public.
+        let mut config = crate::Config::default();
+        config.headers.insert(
+            "x-config-name",
+            http::HeaderValue::from_bytes("Zoë".as_bytes()).unwrap(),
+        );
+        let client = Client::new_with_config(shell.clone(), config);
+
+        let error = client
+            .get("https://example.com")
+            .await
+            .expect_err("a value that is not ASCII must fail the request");
+
+        let HttpError::InvalidHeaderValue(message) = &error else {
+            panic!("expected InvalidHeaderValue, got {error:?}");
+        };
+        assert!(
+            message.contains("`x-config-name`"),
+            "the error must name the header"
+        );
+        assert!(
+            shell.take_requests_received().is_empty(),
+            "the shell must not receive the request"
         );
     }
 

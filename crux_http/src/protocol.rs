@@ -42,7 +42,10 @@ pub struct HttpHeader {
 /// Pass them to your underlying HTTP client as-is — it will apply its own rules.
 ///
 /// For the ergonomic Rust-side builder that *does* validate header values (and panics
-/// on invalid input), see [`crate::command::RequestBuilder`].
+/// on invalid input), see [`crate::command::RequestBuilder`]. A request from that
+/// builder has only header values with visible ASCII, SP and HTAB. If a value has other
+/// bytes, the request fails with [`HttpError::InvalidHeaderValue`] in the core, and the
+/// shell doesn't receive it.
 #[derive(facet::Facet, Serialize, Deserialize, Default, Clone, PartialEq, Eq, Builder)]
 #[builder(
     custom_constructor,
@@ -333,15 +336,21 @@ impl ProtocolRequestBuilder for Request {
             url: self.url().to_string(),
             headers: self
                 .iter()
-                .filter_map(|(name, value)| {
-                    // The HTTP clients in the shells (OkHttp, fetch) reject a header
-                    // value that is not ASCII, so the core doesn't send one.
-                    value.to_str().ok().map(|v| HttpHeader {
+                .map(|(name, value)| {
+                    // RFC 9110 (section 5.5) recommends that a sender uses only visible
+                    // ASCII, SP and HTAB in a field value. The HTTP clients in the shells
+                    // reject other bytes (`OkHttp`) or send them in a different encoding
+                    // (fetch). `to_str` accepts only those bytes, so the request fails if
+                    // a value has a different byte.
+                    let value = value
+                        .to_str()
+                        .map_err(|_| HttpError::invalid_header_value(name))?;
+                    Ok(HttpHeader {
                         name: name.to_string(),
-                        value: v.to_string(),
+                        value: value.to_string(),
                     })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             body,
         })
     }
@@ -676,36 +685,75 @@ mod tests {
         assert_eq!(parsed["name"], "widget");
     }
 
-    #[test]
-    fn non_ascii_header_values_are_omitted_from_protocol_request() {
-        use crate::{Request, Url, protocol::ProtocolRequestBuilder};
+    fn request_with_header(name: &'static str, value: &[u8]) -> Request {
+        use crate::Url;
         use http::{HeaderValue, Method};
 
         let mut req = Request::new(Method::GET, Url::parse("https://example.com").unwrap());
-
-        // ASCII value: must be forwarded.
         req.insert_header("x-trace-id", HeaderValue::from_static("abc123"));
+        req.insert_header(name, HeaderValue::from_bytes(value).unwrap());
+        req
+    }
 
-        // UTF-8 bytes above 0x7F. The builders accept them, but the HTTP clients in
-        // the shells reject them.
-        let utf8 =
-            HeaderValue::from_bytes("attachment; filename=\"résumé.pdf\"".as_bytes()).unwrap();
-        req.insert_header("content-disposition", utf8);
+    #[test]
+    fn a_utf8_header_value_fails_the_protocol_request() {
+        // The builders accept UTF-8 bytes above 0x7F, but the core doesn't send them.
+        let req = request_with_header(
+            "content-disposition",
+            "attachment; filename=\"résumé.pdf\"".as_bytes(),
+        );
 
-        // Opaque bytes (>= 0x80) that are not UTF-8. This can occur when middleware
-        // sets headers with HeaderValue::from_bytes.
-        let opaque = HeaderValue::from_bytes(b"\x80binary\xff").unwrap();
-        req.insert_header("x-opaque", opaque);
+        let error = req
+            .into_protocol_request()
+            .expect_err("a value that is not ASCII must fail the request");
+
+        assert_eq!(
+            error,
+            HttpError::InvalidHeaderValue(
+                "`content-disposition` has a byte that is not visible ASCII, space or \
+                 horizontal tab"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn an_opaque_header_value_fails_the_protocol_request() {
+        // Bytes above 0x7F that are not UTF-8. Middleware can set a value like this
+        // with `HeaderValue::from_bytes`.
+        let req = request_with_header("x-opaque", b"\x80binary\xff");
+
+        let error = req
+            .into_protocol_request()
+            .expect_err("opaque bytes must fail the request");
+
+        let HttpError::InvalidHeaderValue(message) = &error else {
+            panic!("expected InvalidHeaderValue, got {error:?}");
+        };
+        assert!(
+            message.contains("`x-opaque`"),
+            "the error must name the header"
+        );
+    }
+
+    #[test]
+    fn a_header_value_with_space_and_tab_goes_to_the_shell() {
+        let req = request_with_header("x-list", b"a, b\tc ~");
 
         let protocol_req = req.into_protocol_request().expect("must not fail");
 
         assert_eq!(
             protocol_req.headers,
-            [HttpHeader {
-                name: "x-trace-id".to_string(),
-                value: "abc123".to_string(),
-            }],
-            "only the ASCII header must be forwarded to the shell"
+            [
+                HttpHeader {
+                    name: "x-trace-id".to_string(),
+                    value: "abc123".to_string(),
+                },
+                HttpHeader {
+                    name: "x-list".to_string(),
+                    value: "a, b\tc ~".to_string(),
+                },
+            ]
         );
     }
 }

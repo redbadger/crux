@@ -35,6 +35,9 @@ pub struct RequestBuilder<Event, ExpectBody = Vec<u8>> {
     /// Holds the state of the request.
     req: Option<Request>,
 
+    /// The first error from a builder method. The request fails with it when it is sent.
+    error: Option<HttpError>,
+
     client: Client,
 
     phantom_event: PhantomData<fn() -> Event>,
@@ -46,6 +49,7 @@ impl RequestBuilder<(), Vec<u8>> {
     pub(crate) fn new_for_middleware(method: Method, url: Url, client: Client) -> Self {
         Self {
             req: Some(Request::new(method, url)),
+            error: None,
             client,
             phantom_event: PhantomData,
             phantom_expect: PhantomData,
@@ -74,17 +78,30 @@ where
     ///     .then_send(Event::ReceiveResponse);
     /// ```
     /// # Panics
-    /// Panics if the `RequestBuilder` has not been initialized, or if `value` contains
-    /// a control character (a byte below 0x20 other than tab, or 0x7F). Other bytes are
-    /// valid, including UTF-8 bytes above 0x7F.
+    /// Panics if the `RequestBuilder` has not been initialized.
+    ///
+    /// # Errors
+    /// If `value` has a byte that is not visible ASCII, space (SP) or horizontal tab
+    /// (HTAB), the request fails with [`HttpError::InvalidHeaderValue`]. The shell
+    /// doesn't receive the request.
+    ///
+    /// [`HttpError::InvalidHeaderValue`]: crate::HttpError::InvalidHeaderValue
     pub fn header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Self {
-        let value =
-            HeaderValue::from_bytes(value.as_ref().as_bytes()).expect("invalid header value");
-        self.req.as_mut().unwrap().insert_header(name, value);
+        // `from_bytes` rejects a control character. `into_protocol_request` rejects a
+        // byte above 0x7F when the request is sent.
+        match HeaderValue::from_bytes(value.as_ref().as_bytes()) {
+            Ok(value) => {
+                self.req.as_mut().unwrap().insert_header(name, value);
+            }
+            Err(_) => {
+                self.error
+                    .get_or_insert_with(|| HttpError::invalid_header_value(name));
+            }
+        }
         self
     }
 
@@ -316,10 +333,16 @@ where
     }
 
     /// Return the constructed `Request`.
+    ///
     /// # Panics
-    /// Panics if the `RequestBuilder` has not been initialized.
+    /// Panics if the `RequestBuilder` has not been initialized, or if a builder method
+    /// failed (for example, [`header`](Self::header) with an invalid value). `build`
+    /// can't return the error. To get it as an error, send the request with `.await`.
     #[must_use]
     pub fn build(self) -> Request {
+        if let Some(error) = self.error {
+            panic!("{error}");
+        }
         self.req.unwrap()
     }
 
@@ -343,6 +366,7 @@ where
     pub fn expect_string(self) -> RequestBuilder<Event, String> {
         RequestBuilder {
             req: self.req,
+            error: self.error,
             client: self.client,
             phantom_event: PhantomData,
             phantom_expect: PhantomData,
@@ -383,6 +407,7 @@ where
     {
         RequestBuilder {
             req: self.req,
+            error: self.error,
             client: self.client,
             phantom_event: PhantomData,
             phantom_expect: PhantomData,
@@ -410,7 +435,12 @@ impl<T, Eb> std::future::IntoFuture for RequestBuilder<T, Eb> {
 
     /// Sends the constructed `Request` and returns a future that resolves to the response
     fn into_future(self) -> Self::IntoFuture {
-        Box::pin(async move { self.client.send(self.req.unwrap()).await })
+        Box::pin(async move {
+            if let Some(error) = self.error {
+                return Err(error);
+            }
+            self.client.send(self.req.unwrap()).await
+        })
     }
 }
 

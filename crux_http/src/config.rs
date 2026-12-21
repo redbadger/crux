@@ -34,16 +34,24 @@ impl Config {
     /// Default: No extra headers.
     ///
     /// # Errors
-    /// Returns an error if `value` contains a control character (a byte below 0x20
-    /// other than tab, or 0x7F). Other bytes are valid, including UTF-8 bytes above
-    /// 0x7F.
+    /// Returns [`HttpError::InvalidHeaderValue`] if `value` has a byte that is not
+    /// visible ASCII, space (SP) or horizontal tab (HTAB). `crux_http` doesn't send a
+    /// header value with other bytes, so this method rejects the value immediately.
     pub fn add_header(
         mut self,
         name: impl http::header::IntoHeaderName,
         value: impl AsRef<str>,
     ) -> Result<Self> {
-        let value = HeaderValue::from_bytes(value.as_ref().as_bytes())
-            .map_err(|e| HttpError::Io(e.to_string()))?;
+        let invalid = || {
+            HttpError::InvalidHeaderValue(
+                "the value has a byte that is not visible ASCII, space or horizontal tab"
+                    .to_string(),
+            )
+        };
+        let value = HeaderValue::from_bytes(value.as_ref().as_bytes()).map_err(|_| invalid())?;
+        // `to_str` accepts only visible ASCII, SP and HTAB. `from_bytes` also accepts
+        // bytes above 0x7F, which `into_protocol_request` rejects later.
+        value.to_str().map_err(|_| invalid())?;
         self.headers.append(name, value);
         Ok(self)
     }
@@ -84,19 +92,28 @@ mod tests {
     }
 
     #[test]
-    fn add_header_accepts_a_non_ascii_value() {
-        let config = Config::default().add_header("x-name", "Zoë").unwrap();
-        let val = config.headers.get("x-name").unwrap();
-        assert_eq!(val.as_bytes(), "Zoë".as_bytes());
+    fn add_header_rejects_a_non_ascii_value() {
+        let result = Config::default().add_header("x-name", "Zoë");
+        assert!(
+            matches!(result, Err(HttpError::InvalidHeaderValue(_))),
+            "a value that is not ASCII must return HttpError::InvalidHeaderValue"
+        );
     }
 
     #[test]
-    fn add_header_rejects_invalid_value() {
+    fn add_header_accepts_space_and_tab() {
+        let config = Config::default().add_header("x-list", "a, b\tc ~").unwrap();
+        let val = config.headers.get("x-list").unwrap();
+        assert_eq!(val.to_str().unwrap(), "a, b\tc ~");
+    }
+
+    #[test]
+    fn add_header_rejects_a_control_character() {
         // HeaderValue::from_bytes rejects control characters (other than tab).
         let result = Config::default().add_header("x-bad", "val\x00ue");
         assert!(
-            matches!(result, Err(HttpError::Io(_))),
-            "invalid header value must return HttpError::Io"
+            matches!(result, Err(HttpError::InvalidHeaderValue(_))),
+            "invalid header value must return HttpError::InvalidHeaderValue"
         );
     }
 }
