@@ -130,10 +130,7 @@ where
     ) -> Result<Vec<A::Effect>, ResolveError>
 // ANCHOR_END: resolve_sig
     {
-        let resolve_result = request.resolve(result);
-        debug_assert!(resolve_result.is_ok());
-
-        resolve_result?;
+        request.resolve(result)?;
 
         Ok(self.process())
     }
@@ -183,5 +180,95 @@ where
 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt as _;
+
+    use super::{Core, ResolveError};
+    use crate::{App, Command, Request, capability::Operation};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Fetch;
+
+    impl Operation for Fetch {
+        type Output = ();
+    }
+
+    enum Effect {
+        Fetch(Request<Fetch>),
+    }
+
+    impl crate::Effect for Effect {}
+
+    impl From<Request<Fetch>> for Effect {
+        fn from(request: Request<Fetch>) -> Self {
+            Self::Fetch(request)
+        }
+    }
+
+    enum Event {
+        Request,
+        TakeOneFromStream,
+    }
+
+    #[derive(Default)]
+    struct TestApp;
+
+    impl App for TestApp {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ();
+        type Effect = Effect;
+
+        fn update(&self, event: Event, (): &mut ()) -> Command<Effect, Event> {
+            match event {
+                Event::Request => Command::new(|ctx| async move {
+                    ctx.request_from_shell(Fetch).await;
+                }),
+                // The task drops the stream when it has the first item.
+                Event::TakeOneFromStream => Command::new(|ctx| async move {
+                    ctx.stream_from_shell(Fetch).next().await;
+                }),
+            }
+        }
+
+        fn view(&self, (): &()) {}
+    }
+
+    fn fetch(core: &Core<TestApp>, event: Event) -> Request<Fetch> {
+        let Some(Effect::Fetch(request)) = core.process_event(event).pop() else {
+            panic!("expected a Fetch effect");
+        };
+
+        request
+    }
+
+    #[test]
+    fn resolve_returns_an_error_for_a_stream_that_the_app_dropped() {
+        let core = Core::<TestApp>::new();
+        let mut request = fetch(&core, Event::TakeOneFromStream);
+
+        assert!(core.resolve(&mut request, ()).is_ok());
+
+        assert!(matches!(
+            core.resolve(&mut request, ()),
+            Err(ResolveError::FinishedMany)
+        ));
+    }
+
+    #[test]
+    fn resolve_returns_an_error_for_a_request_that_has_an_answer() {
+        let core = Core::<TestApp>::new();
+        let mut request = fetch(&core, Event::Request);
+
+        assert!(core.resolve(&mut request, ()).is_ok());
+
+        assert!(matches!(
+            core.resolve(&mut request, ()),
+            Err(ResolveError::Never)
+        ));
     }
 }
