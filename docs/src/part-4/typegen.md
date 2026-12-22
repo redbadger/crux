@@ -713,10 +713,10 @@ Things worth knowing:
 - **The view is held, not just forwarded.** That is deliberate: it is
   where diff-based view updates will be applied when they arrive, without
   changing how you use `Core`.
-- **`process(bytes)` is for middleware.** A Rust side that pushes
-  effects to the shell asynchronously (the `CruxShell.process_effects`
-  callback in the middleware examples) can hand those bytes straight to
-  `Core`. It tolerates an empty byte array.
+- **`process(bytes)` is for the effect router.** A Rust side that sends
+  effects to the shell through a callback (`CruxShell.process_effects` in the
+  [effect router](../part-3/effect-router.md#in-the-shell) example) can hand
+  those bytes straight to `Core`. It tolerates an empty byte array.
 - **Concurrency.** The Swift `Core` is `@MainActor`; the dispatcher's
   resolve hops back to the main actor before touching the bridge. The
   Kotlin `Core` dispatches each request, and
@@ -783,7 +783,7 @@ asynchronously: `Core.create` awaits the package's `initialized` promise
 before touching `CoreFfi`, so the shell never calls into a module that
 has not finished loading. `CoreBridge` and the two-argument constructors are
 also emitted, so a preview or a test can hand `Core` a fake, and a shell
-whose FFI has a different shape (the middleware examples, whose
+whose FFI has a different shape (the counter-routing example, whose
 `CoreFfi::new` takes a callback) still writes its own adapter.
 
 Three consequences for the build:

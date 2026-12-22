@@ -187,7 +187,8 @@ None of this is required, but it removes most of the code a shell writes.
     `platforms:` floor with `Config::builder(..).platform(".iOS(.v16)")`.
 - [ ] **The operation kind in middleware.** `resolver.kind()` tells effect
       middleware whether it holds a notification, a request or a stream. See
-      [Middleware](../part-3/middleware.md).
+      [the operation kind](./migrate-middleware.md#the-operation-kind-is-on-the-requests-handle)
+      for the same check in an effect router handler.
 - [ ] **HTTP from your own operations.** If you have an operation of your own
       that the shell answers with `HttpResult`, `crux_http` can now turn it
       into the same `Response` or `HttpError` a `crux_http` request gives you.

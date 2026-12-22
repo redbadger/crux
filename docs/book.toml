@@ -40,5 +40,6 @@ edit-url-template = "https://github.com/redbadger/crux/edit/master/docs/{path}"
 "getting_started/web/svelte.html" = "../../part-3/platforms.html"
 "getting_started/web/yew.html" = "../../part-3/platforms/yew.html"
 "part-1/getting_started.html" = "../getting_started/index.html"
+"part-3/middleware.html" = "../guide/migrate-middleware.html"
 
 [output.linkcheck]
