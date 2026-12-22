@@ -45,7 +45,7 @@ export class Core {
         this.processBytes(this.bridge.update(serializer.getBytes()));
     }
 
-    /** Serialized requests, as returned by the bridge or pushed by middleware. */
+    /** Serialized requests, as returned by the bridge or pushed by the effect router. */
     public processBytes(bytes: Uint8Array): void {
         if (bytes.length === 0) { return; }
         const deserializer = new BincodeDeserializer(bytes);

@@ -737,6 +737,98 @@ fn pictures_are_saved_to_file_system() {
     );
 }
 
+/// A core-side handler that answers only after the router is dropped.
+mod late_answer {
+    use std::{
+        sync::{Arc, Weak},
+        thread::{self, JoinHandle},
+    };
+
+    use crossbeam_channel::{Receiver, TryRecvError, bounded, unbounded};
+    use crux_core::{
+        Core, Request,
+        effects::{EffectRouter, ResolveSink, Routes},
+    };
+
+    use crate::app::{Effect, Event, PermissionRequest, PermissionResponse, SelfieApp};
+
+    #[derive(Clone)]
+    struct LateRoutes {
+        router: Weak<EffectRouter<SelfieApp, Self>>,
+    }
+
+    impl Routes<SelfieApp> for LateRoutes {
+        fn new(router: Weak<EffectRouter<SelfieApp, Self>>) -> Self {
+            Self { router }
+        }
+    }
+
+    /// Answers `request` when `gate` opens. Returns `false` if the router no
+    /// longer exists at that time.
+    fn answer_when_open<S>(
+        sink: Weak<S>,
+        mut request: Request<PermissionRequest>,
+        gate: Receiver<()>,
+    ) -> JoinHandle<bool>
+    where
+        S: ResolveSink<PermissionRequest> + Send + Sync + 'static,
+    {
+        thread::spawn(move || {
+            gate.recv().expect("gate should open");
+
+            let Some(sink) = sink.upgrade() else {
+                return false;
+            };
+
+            sink.resolve_request(&mut request, PermissionResponse::Granted)
+                .expect("permission should resolve");
+
+            true
+        })
+    }
+
+    #[test]
+    fn answer_after_router_is_dropped() {
+        let (shell_tx, shell_rx) = unbounded();
+        let (handler_tx, handler_rx) = unbounded();
+        let (gate_tx, gate_rx) = bounded(1);
+
+        let router = EffectRouter::new(Core::new(), move |routes: LateRoutes| {
+            move |effect| match effect {
+                Effect::Permission(request) => {
+                    let handler = answer_when_open(routes.router.clone(), request, gate_rx.clone());
+                    handler_tx.send(handler).expect("test should be listening");
+                }
+                effect => shell_tx.send(effect).expect("shell should be listening"),
+            }
+        });
+
+        router.update(Event::Trigger);
+
+        let handler = handler_rx.try_recv().expect("handler should have started");
+        assert!(matches!(shell_rx.try_recv(), Ok(Effect::Render(_))));
+
+        let router_ref = Arc::downgrade(&router);
+        drop(router);
+        assert!(
+            router_ref.upgrade().is_none(),
+            "no route should keep it alive"
+        );
+
+        gate_tx.send(()).expect("handler should be waiting");
+
+        let resolved = handler.join().expect("handler should not panic");
+        assert!(!resolved, "the upgrade of the `Weak` should fail");
+
+        // The routing closure owned the only sender, so the channel is
+        // disconnected, and it holds nothing that was sent after the drop.
+        assert!(matches!(
+            shell_rx.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
+    }
+}
+
 // helpers
 
 fn has_render_effect(effects: &[FfiRequest]) -> bool {

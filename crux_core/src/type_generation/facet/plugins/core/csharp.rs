@@ -320,7 +320,7 @@ fn emit_methods(
     writeln!(w, "/// <summary>")?;
     writeln!(
         w,
-        "/// Serialized requests, as returned by the bridge or pushed by middleware."
+        "/// Serialized requests, as returned by the bridge or pushed by the effect router."
     )?;
     writeln!(w, "/// </summary>")?;
     writeln!(w, "public void Process(byte[] bytes)")?;
