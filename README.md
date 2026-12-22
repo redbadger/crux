@@ -107,7 +107,6 @@ accordingly, and request some side-effects by returning a `Command`.
 > 1. [Counter (HTTP)](https://github.com/redbadger/crux/tree/master/examples/counter-http) — understand how to talk to your API
 > 1. [Weather](https://github.com/redbadger/crux/tree/master/examples/weather) — see how a real app works
 > 1. [Notes](https://github.com/redbadger/crux/tree/master/examples/notes) — real-time collaboration
-> 1. [Counter (Middleware)](https://github.com/redbadger/crux/tree/master/examples/counter-middleware) — use middleware for Rust-side effects
 > 1. [Counter (Routing)](https://github.com/redbadger/crux/tree/master/examples/counter-routing) — use effect routing for type-based, per-effect dispatching
 
 ### Application Shell

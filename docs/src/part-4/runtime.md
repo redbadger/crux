@@ -90,8 +90,8 @@ after the next shell request causes the Crux executor to execute.
 
 ```admonish info
 If you want to depend on a crate that requires a standard runtime like
-Tokio, you can integrate it through an effect via
-[middleware](../part-3/middleware.md).
+Tokio, you can integrate it through an effect that a
+[core-side handler](../part-3/effect-router.md#a-core-side-handler) answers.
 ```
 
 ## One effect's life cycle

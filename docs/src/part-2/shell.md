@@ -91,7 +91,7 @@ Type generation knows every type in that loop, so it emits it too, as a
 `.boltffi(...)`, and it implements `CoreBridge` over them as well. You
 write a `CoreBridge` of your own for a fake in tests or previews, for a
 binding generator other than BoltFFI, or for an app with
-[middleware](../part-3/middleware.md#in-the-shell).
+an [effect router](../part-3/effect-router.md#in-the-shell).
 
 So with the generated `Core`, what a shell writes is the `EffectHandler`.
 `Core` handles `Render` itself and publishes the new view in each language's
