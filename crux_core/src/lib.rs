@@ -223,6 +223,10 @@ pub mod bridge;
 pub mod capability;
 pub mod command;
 pub mod effects;
+#[deprecated(
+    since = "0.21.0",
+    note = "use `crux_core::effects::EffectRouter`; middleware will be removed in 0.22"
+)]
 pub mod middleware;
 pub mod operation;
 #[cfg(any(test, feature = "testing"))]
