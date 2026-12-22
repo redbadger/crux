@@ -65,7 +65,7 @@ public sealed class Core : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Serialized requests, as returned by the bridge or pushed by middleware.
+    /// Serialized requests, as returned by the bridge or pushed by the effect router.
     /// </summary>
     public void Process(byte[] bytes)
     {

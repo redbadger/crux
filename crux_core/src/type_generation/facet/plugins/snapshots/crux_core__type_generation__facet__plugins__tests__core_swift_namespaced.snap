@@ -46,7 +46,7 @@ public final class Core {
         process(bytes: bridge.update(try! event.bincodeSerialize()))
     }
 
-    /// Serialized requests, as returned by the bridge or pushed by middleware.
+    /// Serialized requests, as returned by the bridge or pushed by the effect router.
     public func process(bytes: [UInt8]) {
         if bytes.isEmpty { return }
         process(try! Requests.bincodeDeserialize(input: bytes).value)

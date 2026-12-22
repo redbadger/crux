@@ -206,7 +206,7 @@ fn emit_methods(
     writeln!(w)?;
     write_doc(
         w,
-        &["Serialized requests, as returned by the bridge or pushed by middleware."],
+        &["Serialized requests, as returned by the bridge or pushed by the effect router."],
     )?;
     write!(w, "public processBytes(bytes: Uint8Array): void ")?;
     indent::block(w, |w| {
