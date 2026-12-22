@@ -21,7 +21,7 @@
 //! [`BoltFfi`]), the adapter between the two is generated as well: an
 //! `FfiBridge` implementing `CoreBridge` over `CoreFfi`, and a one-argument
 //! `Core` constructor that builds one. `CoreBridge` stays, because it is the
-//! seam a fake or a middleware stack plugs into.
+//! seam a fake or an effect router plugs into.
 
 mod csharp;
 mod kotlin;

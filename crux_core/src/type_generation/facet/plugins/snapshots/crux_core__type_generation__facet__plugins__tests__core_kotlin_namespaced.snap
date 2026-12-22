@@ -40,7 +40,7 @@ class Core(
         process(bridge.update(event.bincodeSerialize()))
     }
 
-    /** Serialized requests, as returned by the bridge or pushed by middleware. */
+    /** Serialized requests, as returned by the bridge or pushed by the effect router. */
     fun process(bytes: ByteArray) {
         if (bytes.isEmpty()) return
         process(Requests.bincodeDeserialize(bytes).value)

@@ -179,7 +179,7 @@ fn emit_core(
         writeln!(w)?;
         write_doc(
             w,
-            &["Serialized requests, as returned by the bridge or pushed by middleware."],
+            &["Serialized requests, as returned by the bridge or pushed by the effect router."],
         )?;
         write!(w, "fun process(bytes: ByteArray) ")?;
         indent::block(w, |w| {

@@ -23,13 +23,13 @@ use crux_http::protocol::HttpRequest;
 #[cfg(not(target_family = "wasm"))]
 use crate::{rng_handler::RngHandler, sse::SseRequest};
 
-// ── Wasm imports: middleware bridge ──────────────────────────────────────────
+// ── Wasm imports: plain bridge ───────────────────────────────────────────────
 
 #[cfg(target_family = "wasm")]
 use std::sync::Arc;
 
 #[cfg(target_family = "wasm")]
-use crux_core::middleware::{BincodeFfiFormat, Bridge, Layer as _};
+use crux_core::bridge::Bridge;
 
 // FFI Effect enum – used only by the non-wasm routing path.
 // Uses #[effect(facet_typegen)] to get the EffectFfi companion type and the
@@ -112,7 +112,7 @@ pub struct CoreFfi {
     #[cfg(not(target_family = "wasm"))]
     router: Arc<EffectRouter<Counter, EffectRoutes>>,
     #[cfg(target_family = "wasm")]
-    inner: Bridge<Core<Counter>, BincodeFfiFormat>,
+    inner: Bridge<Counter>,
 }
 
 #[boltffi::export]
@@ -147,14 +147,14 @@ impl CoreFfi {
 
         #[cfg(target_family = "wasm")]
         {
-            let inner = Core::<Counter>::new().bridge::<BincodeFfiFormat>(move |effect_bytes| {
-                match effect_bytes {
-                    Ok(effect) => shell.process_effects(effect),
-                    Err(e) => panic!("{e}"),
-                }
-            });
+            // `update` and `resolve` return every effect, so the callback is
+            // not used here. The parameter remains because the FFI signature
+            // must be the same on every target.
+            let _ = shell;
 
-            Self { inner }
+            Self {
+                inner: Bridge::new(Core::new()),
+            }
         }
     }
     // ANCHOR_END: ffi_new
