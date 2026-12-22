@@ -5,6 +5,9 @@
 //! `EffectResolver` guard correctly allows deferred same-thread resolution
 //! (the `spawn_local` pattern) while still catching synchronous calls.
 
+// These tests stay until the middleware module is removed.
+#![allow(deprecated)]
+
 use std::sync::{Arc, Mutex};
 
 use crux_core::{

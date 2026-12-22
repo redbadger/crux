@@ -1,3 +1,6 @@
+// These tests stay until the middleware module is removed.
+#![allow(deprecated)]
+
 mod app {
     use crux_core::{App, Command, capability::Operation, macros::effect, render::render};
     use crux_http::command::Http;
