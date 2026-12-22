@@ -32,3 +32,19 @@ fn generated_effect_exposes_handle_kind_without_static_operation_kind() {
         assert_eq!(effect.name(), "AppChosenName");
     }
 }
+
+#[allow(
+    clippy::empty_enums,
+    reason = "the test is about an enum without variants"
+)]
+mod without_variants {
+    #[crux_core::macros::effect]
+    pub enum Effect {}
+}
+
+#[test]
+fn generates_effect_for_an_enum_without_variants() {
+    fn assert_effect<T: crux_core::Effect>() {}
+
+    assert_effect::<without_variants::Effect>();
+}

@@ -444,6 +444,13 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
+    // A reference is never uninhabited, so an empty match must be on the place itself.
+    let scrutinee = if effect_names.is_empty() {
+        quote!(*self)
+    } else {
+        quote!(self)
+    };
+
     let name_arms = effect_names.iter().map(|(ident, name)| {
         quote! {
             Self::#ident(_) => #name
@@ -470,13 +477,13 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
         impl crux_core::Effect for #enum_ident {
             fn name(&self) -> &'static str {
-                match self {
+                match #scrutinee {
                     #(#name_arms,)*
                 }
             }
 
             fn kind(&self) -> ::crux_core::OperationKind {
-                match self {
+                match #scrutinee {
                     #(#kind_arms,)*
                 }
             }

@@ -5,6 +5,8 @@ use syn::{Data, DeriveInput, Fields};
 pub fn derive(input: &DeriveInput) -> TokenStream {
     let name = &input.ident;
     let body = match &input.data {
+        // A reference is never uninhabited, so an empty match must be on the place itself.
+        Data::Enum(data) if data.variants.is_empty() => quote!(match *self {}),
         Data::Enum(data) => {
             let arms = data.variants.iter().map(|variant| {
                 let ident = &variant.ident;

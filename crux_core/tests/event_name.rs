@@ -24,3 +24,17 @@ fn derives_names_without_payload_bounds() {
     };
     assert_eq!(Update(payload).event_name(), "Update");
 }
+
+#[derive(crux_core::macros::EventName)]
+#[allow(
+    clippy::empty_enums,
+    reason = "the test is about an enum without variants"
+)]
+enum NoEvents {}
+
+#[test]
+fn derives_for_an_enum_without_variants() {
+    fn assert_event_name<T: crux_core::EventName>() {}
+
+    assert_event_name::<NoEvents>();
+}
