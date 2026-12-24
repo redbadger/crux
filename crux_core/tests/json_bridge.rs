@@ -545,3 +545,29 @@ mod stream_tests {
         );
     }
 }
+
+mod core_stream_tests {
+    use crux_core::{Core, ResolveError};
+
+    use crate::stream_app::{App, Effect, Event};
+
+    #[test]
+    fn resolving_a_stream_the_app_stopped_is_an_error_not_a_panic() {
+        let core: Core<App> = Core::default();
+        let mut effects = core.process_event(Event::Start);
+        assert_eq!(effects.len(), 1);
+        let Effect::Ticks(mut request) = effects.remove(0);
+
+        let effects = core
+            .resolve(&mut request, 1)
+            .expect("a live stream should take the item");
+        assert!(effects.is_empty());
+
+        assert!(core.process_event(Event::Stop).is_empty());
+
+        // The app can stop reading a stream at any time, so a late item is an
+        // error the handler can act on, in debug builds too.
+        let result = core.resolve(&mut request, 2);
+        assert!(matches!(result, Err(ResolveError::FinishedMany)));
+    }
+}
