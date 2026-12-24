@@ -1,82 +1,56 @@
 # Accessibility
 
-A Crux shell is a real SwiftUI, Jetpack Compose, or HTML app. Its controls
-already take part in VoiceOver, TalkBack, and the browser accessibility tree.
-The shared core is where the meaning of those controls stays the same on every
-platform: which field is invalid, which row is selected, whether a task is
-loading, and whether a flow should advance on its own.
+The shell of a Crux app is an ordinary SwiftUI, Jetpack Compose or web app, so
+it has the full accessibility support of its platform. VoiceOver, TalkBack and
+browser screen readers work with the controls that the shell already uses, and
+Crux doesn't put anything between them.
 
-Accessibility stays in the controls the shell already builds. This chapter
-adds no capability crate. Platform controls, semantic modifiers, and ARIA are
-the shell's job. The core publishes the meaning, as view-model state and, for
-a few one-shot moments, as effects.
+The shell can only describe what it knows, though. If the core says that the
+email field is invalid, every shell can tell the user. If the core only sends a
+red border colour, or doesn't say anything, each shell has to work out the
+meaning for itself, and the shells will soon disagree.
 
-## Why the architecture helps
+In this chapter we'll look at how to divide the work between the core and the
+shell. We'll use a small sign-in screen as the example. You don't need a new
+capability crate for any of this: the view model, two small custom operations
+and one event are enough.
 
-Cross-platform toolkits that draw their own pixels, or that wrap UI in an
-abstraction the platform accessibility tree cannot see, have to rebuild that
-tree themselves. A control can look right and still have no role, no name, or
-no value. The gaps show up late, and they differ on every operating system.
+## What belongs where
 
-Crux keeps the UI in the platform's own toolkit, the same split described in
-the [overview](../overview.md#native-ui):
+The division is the same as for any other
+[managed effect](../part-2/effects.md). The core decides what should happen, and
+the shell knows how to do it on its platform.
 
-- SwiftUI views and UIKit controls are what VoiceOver already knows how to
-  read.
-- Compose and Android views are what TalkBack already knows how to read.
-- Semantic HTML (`button`, `label`, headings, landmarks) is what a browser
-  exposes. ARIA fills in a role the HTML does not have. It is a poor
-  substitute for the element that already has that role.
+The core owns:
 
-The core does not draw those controls, so it cannot paper over a missing
-label. What it can do is hold the decision behind the label. Every shell then
-maps one `ViewModel` and one set of effects, and a disabled submit button is
-disabled for the same reason on iOS, Android, and the web.
+- **The state of each control.** Examples are loading, disabled, selected,
+  expanded, invalid and the progress of a task. These belong in the `ViewModel`.
+- **Requests that happen once.** Examples are a message for the screen reader to
+  speak and a move of the focus to a different control. These are effects.
+- **Behaviour that depends on a user preference.** For example, a tour stops
+  advancing by itself when the user prefers reduced motion. The shell reports
+  the preference as an `Event`.
 
-## The core and the shell
+The shell owns:
 
-Draw the line in the same place as for any other effect. The core owns the
-intent. The shell owns the platform mechanism. See
-[Managed effects](../part-2/effects.md).
+- **Controls and their semantics.** Use the native control where there is one,
+  such as `Button`, `TextField` or an HTML `<button>`. Add accessibility
+  modifiers or ARIA attributes only for what the native control doesn't provide.
+- **Appearance.** Layout, text size, contrast and animation stay in the shell.
 
-The shared core owns:
-
-- **Semantic state.** Loading, ready, submitting, disabled, expanded,
-  selected, and progress are facts about the screen, so they belong in the
-  `ViewModel`.
-- **Validation and status.** Which rule failed, and whether that failure is an
-  error the user must fix. The shell turns that into copy.
-- **One-shot intents.** A screen-reader announcement, or a programmatic focus
-  move, that should happen once and then be forgotten.
-- **Preference-driven behaviour.** When a system setting changes what the app
-  *does* (for example, a tour stops auto-advancing), the shell reports the
-  setting as an `Event` and the core decides.
-
-Each shell owns:
-
-- **Native controls and semantic modifiers.** `Button`, `TextField`,
-  `Modifier.semantics`, `accessibilityLabel`, and ARIA attributes.
-- **Localization and formatting.** The words that are spoken and shown, and
-  the locale's numbers, dates, and units.
-- **Presentation.** Layout, Dynamic Type and font scale, contrast, and motion
-  styling. A larger font or a different animation curve does not change the
-  core's decisions, so the core never hears about it.
-
-A string the shell would have to parse ("the red one is the error") is a sign
-the meaning is still trapped in presentation. Give that meaning a field.
+The words can live on either side. In this chapter the core sends message ids and
+the shell localizes them, because each platform has good tools for translation,
+plurals and dates. If your app has one language, or you want one set of
+translations for every shell, `view` can make the finished strings instead. If
+there is more than one language, the shell then reports the locale as an `Event`.
+In both cases, the core decides which message the user gets.
 
 ## Semantics in the view model
 
-The `ViewModel` is the contract the shell renders. Derive `Facet` so
-[type generation](../part-4/typegen.md#events-viewmodel-and-other-data-types)
-can emit it, and keep label, hint, and error as separate fields. A shell can
-then bind each one to the platform API for that role. An enum that crosses the
-FFI needs `#[repr(C)]`.
-
-Message ids, rather than finished sentences, keep localization in the shell.
-The counter's view model carries a finished string because that app is not
-localized. A screen reader needs the role either way: even a `String` label
-must not be the only place an error exists.
+Here is the view model for the sign-in screen. The label, the hint and the error
+of the email field are separate, so that a shell can give each one to the
+matching platform API. They are message ids and not finished sentences, because
+the shell does the localization in this example.
 
 ```rust,ignore
 // Rust
@@ -98,8 +72,6 @@ pub enum ScreenStatus {
     Submitting,
 }
 
-/// One text field. `label`, `hint`, and `error` are message ids the shell
-/// localizes. `disabled` is the control's enabled state.
 #[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextFieldState {
     pub label: MessageId,
@@ -108,6 +80,7 @@ pub struct TextFieldState {
     pub disabled: bool,
 }
 
+/// The shell has a localized string for each of these.
 #[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub enum MessageId {
@@ -115,7 +88,6 @@ pub enum MessageId {
     EmailHint,
     EmailRequired,
     EmailInvalid,
-    /// Spoken once after a save. The next view model does not retain it.
     Saved,
 }
 
@@ -133,12 +105,12 @@ pub struct Progress {
 }
 ```
 
-`view` projects the model into that shape. Shells read `ViewModel`.
+The `view` function creates it from the model, as usual:
 
 ```rust,ignore
 // Rust
 #[derive(Default)]
-struct Model {
+pub struct Model {
     started: bool,
     submitting: bool,
     email: String,
@@ -177,33 +149,47 @@ fn view(&self, model: &Model) -> ViewModel {
 }
 ```
 
-The same ids drive every shell. A short mapping of the email field:
+### The email field in each shell
+
+Each shell gives the state of the field to its native text field. In these
+examples, `text` is a function in the shell that finds the localized string for
+a `MessageId`.
+
+In SwiftUI, the error takes the place of the hint, so that VoiceOver can read it
+with the field:
 
 ```swift
 // Swift
 TextField(text(view.email.label), text: $draft)
-    .accessibilityHint(view.email.hint.map(text) ?? "")
+    .onChange(of: draft) { core.update(.editEmail(draft)) }
+    .accessibilityHint((view.email.error ?? view.email.hint).map(text) ?? "")
     .disabled(view.email.disabled)
 if let error = view.email.error {
     Text(text(error))
 }
 ```
 
+In Compose, `OutlinedTextField` has a parameter for each part:
+
 ```kotlin
 // Kotlin
 OutlinedTextField(
     value = draft,
-    onValueChange = { core.update(Event.EditEmail(it)) },
+    onValueChange = {
+        draft = it
+        core.update(Event.EditEmail(it))
+    },
     enabled = !view.email.disabled,
     isError = view.email.error != null,
     label = { Text(text(view.email.label)) },
-    supportingText = { view.email.error?.let { Text(text(it)) } },
+    supportingText = {
+        (view.email.error ?: view.email.hint)?.let { Text(text(it)) }
+    },
 )
 ```
 
-`Event.EditEmail` is the generated value for an ordinary `Event::EditEmail(String)`.
-It is how the keystrokes reach the core. The accessibility mapping is the
-`enabled`, `isError`, `label`, and `supportingText` arguments.
+On the web, a `<label>` names the field, and `aria-describedby` connects it to
+the hint and the error. This is the HTML for an email address that isn't valid:
 
 ```html
 <!-- HTML -->
@@ -213,45 +199,36 @@ It is how the keystrokes reach the core. The accessibility mapping is the
   type="email"
   aria-invalid="true"
   aria-describedby="email-hint email-error"
-  disabled
 />
 <p id="email-hint">Use your work address</p>
 <p id="email-error">Enter a valid email address</p>
 ```
 
-The HTML is one rendered state: the field is invalid and disabled, so the
-shell has set `aria-invalid`, `aria-describedby`, and `disabled` from the view
-model. The visible strings come from `text(messageId)`, one localization table
-shared with the announcements below.
+### The other fields
 
-The other fields map just as directly:
+The rest of the view model has equivalents on each platform too:
 
-- `status == Loading` is a `ProgressView`, a Compose `CircularProgressIndicator`,
-  or `aria-busy="true"` on the region. The shell supplies the localized
-  "Loading" name.
-- `details_expanded` is `DisclosureGroup(isExpanded:)`, Compose's expandable
-  semantics (`stateDescription`, or an expand/collapse action), or
-  `aria-expanded` on the control that toggles the section.
-- `selected` is `.isSelected`, `Modifier.selectable(selected = true)`, or
-  `aria-selected`.
-- `progress` is `ProgressView(value:total:)`,
-  `ProgressBarRangeInfo(value, 0f..max)`, or `role="progressbar"` with
-  `aria-valuenow`, `aria-valuemin`, and `aria-valuemax`. Pass the numbers
-  through. The platform already exposes a progress value to the screen reader.
+| View model | SwiftUI | Compose | Web |
+| --- | --- | --- | --- |
+| `status` is `Loading` | `ProgressView` | `CircularProgressIndicator` | `aria-busy="true"` on the region |
+| `details_expanded` | `DisclosureGroup(isExpanded:)` | `expand` and `collapse` semantics actions | `aria-expanded` on the button |
+| `selected` | `.accessibilityAddTraits(.isSelected)` | `Modifier.selectable` | a radio button, or `aria-selected` on a tab or an option |
+| `progress` | `ProgressView(value:total:)` | `progressBarRangeInfo` semantics | `<progress>` |
+
+A loading indicator also needs a localized name, because a spinner alone doesn't
+tell a screen reader user what is loading.
 
 ## Announcements and focus
 
-Some moments are gone by the next view model. "Saved" is one. A focus move
-after an invalid submit is another: the core wants it to happen once, and a
-later render must not drag focus back after the user has moved on. Persistent
-state is the wrong place for that.
+Some things happen once and aren't part of the state of the screen. After a
+save, we want the screen reader to say "Saved". After the user submits an email
+address that isn't valid, we want to move the focus back to the email field. If
+these were in the view model, each new render could repeat the message, or take
+the focus away from the control to which the user has since moved.
 
-Model both as local notifications. `#[operation(notify)]` means the shell is
-told and never answers, which is what
-[Building capabilities](../part-2/capabilities.md#notifications-and-streams)
-describes. `Command::notify_shell` is the matching constructor from
-[Managed effects](../part-2/effects.md). The doc comment is copied onto the
-generated `EffectHandler` method.
+Both are a good fit for a
+[notification](../part-2/capabilities.md#notifications-and-streams). This is an
+operation that the shell performs without an answer to the core:
 
 ```rust,ignore
 // Rust
@@ -277,13 +254,7 @@ pub struct Announce {
 pub struct MoveFocus {
     pub target: FocusTarget,
 }
-```
 
-Register them on the effect enum with `#[effect(facet_typegen)]`, next to
-`Render`:
-
-```rust,ignore
-// Rust
 #[effect(facet_typegen)]
 pub enum Effect {
     Render(RenderOperation),
@@ -292,19 +263,15 @@ pub enum Effect {
 }
 ```
 
-An invalid submit records the error in the model, asks for a render, announces
-the same message id the field now shows, and moves focus to that field.
-`Command::all` emits the commands in the order you list them.
-`Command::notify_shell` returns a builder, so convert it with `.into()`.
+In `update`, `Command::notify_shell` sends them:
 
 ```rust,ignore
 // Rust
 Event::Submit => {
-    if let Some(error) = validate_email(&model.email) {
-        model.email_error = Some(error);
+    model.email_error = validate_email(&model.email);
+    if model.email_error.is_some() {
         Command::all([
             render(),
-            Command::notify_shell(Announce { message: error }).into(),
             Command::notify_shell(MoveFocus {
                 target: FocusTarget::Email,
             })
@@ -312,106 +279,112 @@ Event::Submit => {
         ])
     } else {
         model.submitting = true;
-        model.email_error = None;
         render()
     }
 }
+Event::Saved => {
+    model.submitting = false;
+    Command::all([
+        render(),
+        Command::notify_shell(Announce {
+            message: MessageId::Saved,
+        })
+        .into(),
+    ])
+}
 ```
 
-The sample emits the error in the view model and as an `Announce`, so a test
-can see both. The note further down is about when that would make a screen
-reader speak the same sentence twice, and when to keep only one of them.
+Put `render()` first. The generated
+[`Core`](../part-4/typegen.md#the-generated-core) processes effects in order, so
+the shell has the new view model before it gets the request to move the focus.
 
-[Type generation](../part-4/typegen.md#operation-kinds-and-the-effect-handler-api)
-gives each variant a method whose signature is the operation kind. A
-notification returns nothing, and the generated dispatcher does not resolve
-it. `Render` is the exception the generated
-[`Core`](../part-4/typegen.md#the-generated-core) handles itself. The two
-methods you implement look like this:
+We don't announce the validation error. The error is part of the field, so the
+screen reader can read it when the focus arrives there. With an announcement as
+well, the user could hear the same message twice.
+
+### Move the focus
+
+The shell can have the new view model before its UI framework has updated the
+screen. SwiftUI and Compose shells can store the target in the effect handler,
+and let the view move the focus when it updates.
+
+In SwiftUI, the focus of VoiceOver and the focus of the keyboard are separate,
+so the view sets both:
 
 ```swift
 // Swift
-func announce(_ operation: Announce)
-func moveFocus(_ operation: MoveFocus)
-```
-
-```kotlin
-// Kotlin
-fun announce(operation: Announce)
-fun moveFocus(operation: MoveFocus)
-```
-
-```typescript
-// TypeScript
-announce(operation: Announce): void
-moveFocus(operation: MoveFocus): void
-```
-
-C# is the same shape on `IEffectHandler`: `void Announce(Announce operation)`
-and `void MoveFocus(MoveFocus operation)`.
-
-`Core` walks the requests from `update` in order. It publishes the new view
-when it sees `Render`, then dispatches what follows, so list `render()` first.
-Publishing the view model is still earlier than the platform mounting the
-control. Apply focus when the target is on screen, from the value the handler
-stored:
-
-```swift
-// Swift
-func moveFocus(_ operation: MoveFocus) {
-    requestedFocus = operation.target
+@MainActor
+@Observable
+final class SignInHandler {
+    var requestedFocus: FocusTarget?
 }
 
-// In the view, once `core.view` has produced the field:
+nonisolated extension SignInHandler: EffectHandler {
+    func moveFocus(_ operation: MoveFocus) {
+        let target = operation.target
+        Task { @MainActor in requestedFocus = target }
+    }
+}
+
+// In the view:
+@AccessibilityFocusState private var accessibilityFocus: FocusTarget?
+@FocusState private var keyboardFocus: FocusTarget?
+
+// On the text field:
+.accessibilityFocused($accessibilityFocus, equals: .email)
+.focused($keyboardFocus, equals: .email)
+
+// On the screen:
 .onChange(of: handler.requestedFocus) { _, target in
+    guard let target else { return }
     accessibilityFocus = target
     keyboardFocus = target
+    handler.requestedFocus = nil
 }
 ```
 
-Use `@AccessibilityFocusState` with `.accessibilityFocused(_:equals:)` for
-VoiceOver, and `@FocusState` for the keyboard. They are different systems. The
-core only names the target.
+The Compose version uses a `FocusRequester`, which the text field gets through
+`Modifier.focusRequester(emailFocus)`:
 
 ```kotlin
 // Kotlin
+// In the handler:
+val requestedFocus = MutableStateFlow<FocusTarget?>(null)
+
+override fun moveFocus(operation: MoveFocus) {
+    requestedFocus.value = operation.target
+}
+
+// In the composable:
+val requestedFocus by handler.requestedFocus.collectAsState()
+
 LaunchedEffect(requestedFocus) {
     if (requestedFocus == FocusTarget.EMAIL) emailFocus.requestFocus()
+    handler.requestedFocus.value = null
 }
 ```
 
+Both versions clear the target after they use it. Without that step, a second
+request for the same target doesn't change the value, so the focus doesn't move.
+
+On the web, the handler can find the element and focus it. Here, `domId` is a
+function in the shell that gives the element id for a `FocusTarget`:
+
 ```typescript
 // TypeScript
-function moveFocus(operation: MoveFocus): void {
+moveFocus(operation: MoveFocus): void {
     document.getElementById(domId(operation.target))?.focus();
 }
 ```
 
-`domId` is the shell's map from the generated `FocusTarget` to an element id.
-Apply it from `useEffect` (or once the node is mounted), because a focus call
-in the same turn as `onView` can run before React commits the new tree.
+This works if the element is already on the page. If the same update adds the
+element or enables it, wait until the framework has updated the DOM (in React,
+move the focus from an effect hook). An element that can't normally take the
+focus, such as a heading, needs `tabindex="-1"`.
 
-On the web, a target that is not naturally focusable needs `tabindex="-1"`.
+### Announce a message
 
-```admonish note title="Prefer a live region when the platform says so"
-If the message is already in the view model, map it to the control and let
-the platform announce the change. Compose uses
-`Modifier.semantics { liveRegion = LiveRegionMode.Polite }` (or `Assertive`).
-A view uses `android:accessibilityLiveRegion`. HTML uses an element that stays
-mounted, with `role="status"` or `aria-live="polite"`. `role="alert"`
-interrupts, and suits a new error better than a quiet confirmation.
-
-`View.announceForAccessibility` is deprecated in API 36. Implement `announce`
-by writing the localized string into a live region the shell owns, including
-for a message the view model does not retain.
-
-Speaking a string from `Announce` and from a live region in the same turn
-reads it twice. Moving accessibility focus onto a field whose error just
-appeared often reads that error already, so keep `Announce` for a message
-focus will not include, such as `MessageId::Saved`.
-```
-
-A shell implementation that follows that note:
+SwiftUI has an API for announcements:
 
 ```swift
 // Swift
@@ -420,14 +393,24 @@ func announce(_ operation: Announce) {
 }
 ```
 
+On Android and the web, use a live region. This is an element whose text the
+screen reader speaks when the text changes. (Android also has
+`View.announceForAccessibility`, but it is deprecated from API level 36.)
+
 ```kotlin
 // Kotlin
+// In the handler:
+val liveMessage = MutableStateFlow("")
+
 override fun announce(operation: Announce) {
     liveMessage.value = text(operation.message)
 }
 
+// In the composable:
+val liveMessage by handler.liveMessage.collectAsState()
+
 Text(
-    liveMessage.value,
+    liveMessage,
     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
 )
 ```
@@ -445,28 +428,24 @@ announce(operation: Announce): void {
 }
 ```
 
-Clearing the live region before writing the next message lets a repeated
-announcement fire again. Leave the region in the document. Creating it on
-demand is unreliable. Hide it by clipping or positioning it off-screen.
-`display: none` and `visibility: hidden` remove it from the accessibility
-tree, so the announcement never fires.
+Keep the live region on the page at all times, because a screen reader can miss
+a region that is added together with its message. To hide the region, clip it or
+move it off the screen. Don't use `display: none` or `visibility: hidden`, which
+also hide it from the screen reader.
+
+A live region speaks when its text changes. If your app can announce the same
+message twice in a row, clear the region between the two messages.
 
 ## User preferences
 
-Read the setting in the shell. What you do with it depends on whether the
-screen would behave differently, or only look different.
+The shell reads the user's accessibility settings. Most of them change only how
+the app looks: text size, contrast and colours, for example. Apply these in the
+shell. The core doesn't need to know about them.
 
-**Presentation stays in the shell.** Dynamic Type, Android font scale, and
-the browser's default font size are layout. High contrast and forced-colors
-are paint. Animation curves are paint in time. The shell reads
-`dynamicTypeSize`, font scale, `colorSchemeContrast`, `prefers-contrast`, and
-the platform's animator scale, and adjusts its own styles. The core has no
-event for these, and the view model has no font size and no colour.
-
-**Behaviour comes back as an `Event`.** Reduced Motion is the usual case. An
-onboarding tour that advances itself is a different product when the user has
-asked for less motion: it waits for an explicit Next. The shell reports the
-setting, and `update` stores it.
+If a setting changes what the app does, send it to the core as an event. Reduced
+motion can be one of these. Imagine a tour that shows each step for a few
+seconds and then advances. For a user who prefers reduced motion, the tour waits
+until they select "Next":
 
 ```rust,ignore
 // Rust
@@ -479,112 +458,87 @@ pub enum Event {
     // ...
 }
 
+// In `update`:
 Event::ReducedMotionChanged(enabled) => {
     model.reduced_motion = enabled;
     render()
 }
-
-// The step is on screen. With Reduced Motion, wait for `Event::Next`.
-// `schedule_advance` is the timer command for this flow (see `crux_time`).
 Event::StepShown if model.reduced_motion => render(),
+// `schedule_advance` starts a timer with `crux_time`.
 Event::StepShown => schedule_advance(),
 ```
 
-Send the current value when the shell starts, and again whenever it changes:
+The shell sends the event when it starts, and again when the setting changes. It
+reads the setting from these places:
 
-- Apple: `UIAccessibility.isReduceMotionEnabled`, and
-  `UIAccessibility.reduceMotionStatusDidChangeNotification`. The generated
-  event is `core.update(.reducedMotionChanged(enabled))`.
-- Android: `Settings.Global.ANIMATOR_DURATION_SCALE` (and
-  `TRANSITION_ANIMATION_SCALE`) at `0` means animations are off. There is no
-  single switch with the same name as iOS. `core.update(Event.ReducedMotionChanged(scale == 0f))`.
-- Web: `window.matchMedia("(prefers-reduced-motion: reduce)")` and its
-  `change` listener. Send the generated event the same way the shell sends
-  every other event.
+- **Apple:** `UIAccessibility.isReduceMotionEnabled` has the value, and
+  `UIAccessibility.reduceMotionStatusDidChangeNotification` reports a change.
+- **Android:** animations are off when `Settings.Global.ANIMATOR_DURATION_SCALE`
+  is `0`. A `ContentObserver` reports a change.
+- **Web:** `window.matchMedia("(prefers-reduced-motion: reduce)")` has the value,
+  and its `change` event reports a change.
 
-The shell still shortens or removes its own transitions when the setting is
-on. That part is presentation. Skipping the timer is the core's part.
+The shell still removes or shortens its own animations when the setting is on.
 
 ## Testing
 
-Core tests check the intent you handed the shell. Enable the testing helpers
-the way [Testing](../part-1/testing.md) describes (`crux_core` with the
-`testing` feature), and use the `EffectTestExt` methods the `#[effect]` macro
-generates. [Testing with managed effects](../part-2/testing-effects.md) shows
-the same helpers resolving requests. A notification has nothing to resolve, so
-the test only inspects it.
-
-`expect_render`, `expect_announce_with`, and `expect_only_move_focus_with` each
-take the next effect. The `_only_` form also checks that the command is
-finished. The names are the effect variants in snake case, and the order is
-the order of the `Command::all` array above. `use super::*` brings
-`EffectTestExt` into scope in a child module.
+Because the meaning is in the view model and the effects, you can test it in the
+core with the same helpers as in
+[Testing with managed effects](../part-2/testing-effects.md). This test submits
+an email address that isn't valid, and then checks the focus request and the
+state of the field:
 
 ```rust,ignore
 // Rust
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[test]
+fn invalid_email_shows_an_error_and_takes_focus() {
+    let app = SignIn;
+    let mut model = Model {
+        started: true,
+        email: "not-an-email".into(),
+        ..Model::default()
+    };
 
-    #[test]
-    fn invalid_submit_sets_the_error_and_tells_the_shell() {
-        let app = SignIn;
-        let mut model = Model {
-            started: true,
-            email: "not-an-email".into(),
-            ..Model::default()
-        };
+    app.update(Event::Submit, &mut model)
+        .expect_render()
+        .expect_only_move_focus_with(|op| {
+            assert_eq!(op.target, FocusTarget::Email);
+        });
 
-        let mut cmd = app.update(Event::Submit, &mut model);
-        cmd.expect_render()
-            .expect_announce_with(|op| {
-                assert_eq!(op.message, MessageId::EmailInvalid);
-            })
-            .expect_only_move_focus_with(|op| {
-                assert_eq!(op.target, FocusTarget::Email);
-            });
-
-        assert_eq!(
-            app.view(&model),
-            ViewModel {
-                status: ScreenStatus::Ready,
-                email: TextFieldState {
-                    label: MessageId::EmailLabel,
-                    hint: Some(MessageId::EmailHint),
-                    error: Some(MessageId::EmailInvalid),
-                    disabled: false,
-                },
-                details_expanded: false,
-                selected: None,
-                progress: None,
-            }
-        );
-    }
+    let email = app.view(&model).email;
+    assert_eq!(email.error, Some(MessageId::EmailInvalid));
+    assert!(!email.disabled);
 }
 ```
 
-`app.view(&model)` is the assertion for semantic state: status, the error id,
-disabled, expanded, selected, and progress. The effect helpers are the
-assertion for announcement and focus. A Reduced Motion test is the same shape.
-After `Event::ReducedMotionChanged(true)`, `Event::StepShown` returns a command
-you assert with `expect_only_render()` (or `is_done()`, when the core returns
-`Command::done()` and the view does not change). Asserting that no timer
-effect was requested is the whole point.
+You can test a preference in the same way. With reduced motion on, `StepShown`
+only renders, and doesn't start a timer:
 
-That is as far as a core test can go. It never runs VoiceOver, TalkBack, or a
-browser accessibility tree, so each shell needs its own check that the mapped
-controls expose the intent:
+```rust,ignore
+// Rust
+#[test]
+fn reduced_motion_stops_the_timer() {
+    let app = SignIn;
+    let mut model = Model {
+        reduced_motion: true,
+        ..Model::default()
+    };
 
-- **Apple.** Walk the screen with VoiceOver. Add an XCUITest accessibility
-  audit (`XCUIApplication.performAccessibilityAudit()`).
-- **Android.** Walk the screen with TalkBack. In Compose UI tests, assert the
-  semantics you meant to set (`assertIsEnabled`, content description, selected,
-  error, progress). Enable Espresso `AccessibilityChecks` on view-based
-  screens.
-- **Web.** Walk the screen with a screen reader, and run axe (for example
-  `axe-core` in a component test, or `@axe-core/playwright`) against the
-  rendered shell.
+    app.update(Event::StepShown, &mut model).expect_only_render();
+}
+```
 
-A passing core test with a control that is still a clickable `div`, or a
-Compose node with an empty semantics tree, has not made the app accessible.
-The core test locks the meaning. The shell test locks the platform mapping.
+These tests can't tell you if a shell uses the state correctly, so test each
+shell too. Automated checks find common problems, such as a control without a
+label:
+
+- **Apple:** call `performAccessibilityAudit()` on the `XCUIApplication` in a UI
+  test.
+- **Android:** check the semantics in Compose UI tests, for example with
+  `assertIsNotEnabled()`. For screens that use views, enable the Espresso
+  `AccessibilityChecks`.
+- **Web:** run [axe](https://github.com/dequelabs/axe-core) on the rendered page,
+  for example with `@axe-core/playwright`.
+
+Then use the app yourself with VoiceOver, TalkBack or a browser screen reader.
+An automated check can't tell you if the app makes sense when you hear it.
