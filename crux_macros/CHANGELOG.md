@@ -6,22 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.0](https://github.com/redbadger/crux/compare/crux_macros-v0.10.1...crux_macros-v0.11.0) - 2026-09-06
+## [0.11.0-rc0](https://github.com/redbadger/crux/compare/crux_macros-v0.10.1...crux_macros-v0.11.0-rc0) - 2026-12-16
 
 ### 💥 Breaking Changes
 
 - **`#[effect(typegen)]` and the `Export` derive are removed**, together with
   the serde-based type generation in `crux_core` 0.21. `#[effect(typegen)]` is
-  now a compile error pointing at `#[effect(facet_typegen)]`; `#[effect]` and
-  `#[effect(facet_typegen)]` are unchanged. The crate's `typegen` feature goes
-  with it — `facet_typegen` is the one to enable.
+  now a compile error that points to `#[effect(facet_typegen)]`. `#[effect]` and
+  `#[effect(facet_typegen)]` stay. The crate's `typegen` feature is removed
+  too. Enable `facet_typegen` instead.
+
+- **`#[effect(facet_typegen)]` no longer registers `Request` and `Requests`.**
+  `TypeRegistry::register_app` registers them for the effect of the app. An
+  app that the codegen binary registers with `register_app` doesn't need to change.
+  See the `crux_core` changelog ([#719](https://github.com/redbadger/crux/pull/719)).
+
+- **An effect enum is limited to 256 variants.** `#[effect]` gives the bridge
+  each variant's index, and the index is eight bits. A larger enum is now a
+  compile error:
+
+  ```text
+  error: proc macro panicked: an effect enum can have at most 256 variants,
+  because the bridge packs the variant index into 8 bits of the request id,
+  but `Effect` has 257
+  ```
 
 ### 🚀 Features
 
 - **`#[derive(Operation)]` declares an operation and what the shell does with
-  it.** An operation used to need a hand-written `Operation` implementation, and
-  now — with `Operation::KIND` and the `crux_core::operation` marker traits —
-  three things that all have to agree. The derive writes all three from one
+  it.** An operation needed a hand-written `Operation` implementation. With
+  `Operation::KIND` and the `crux_core::operation` marker traits, it now needs
+  three things that must agree. The derive writes all three from one
   attribute:
 
   ```rust
@@ -45,48 +60,34 @@ and this project adheres to
   pub struct Subscribe;
   ```
 
-  Each expands to an `impl Operation` with the `Output` and the matching
-  `const KIND`, plus the marker trait — `crux_core::operation::Notify`,
-  `Request` or `Stream` — so sending the operation with the wrong `Command`
-  constructor is a compile error.
+  Each derive expands to an `impl Operation` with the `Output` and the
+  matching `const KIND`, and to the marker trait (`crux_core::operation::Notify`,
+  `Request` or `Stream`). So if you send the operation with the wrong `Command`
+  constructor, you get a compile error.
 
-  Exactly one of `notify`, `request` and `stream` is required. `notify` takes no
-  `output` (it is always `()`); `request` and `stream` require one, and it can
+  Exactly one of `notify`, `request` and `stream` is required. `notify` doesn't take
+  an `output` (it is always `()`). `request` and `stream` require one, and it can
   be any type, including an unquoted generic one such as `Option<Vec<u8>>`.
   Generic operations and `where` clauses pass through to both implementations.
 
-  Structs only, of any shape: named, tuple or unit.
+  The derive accepts only structs, of any shape: named, tuple or unit.
 
 ### ⚙️ Miscellaneous Tasks
 
-- **`#[effect(facet_typegen)]` now records each variant's operation kind and
-  output type**, by calling the new `TypeRegistry::register_effect` after
-  registering the effect's own types:
+- **`#[effect(facet_typegen)]` records the operation kind and the output type
+  of each variant.** `TypeRegistry::register_app` calls the generated code,
+  and type generation uses the data to emit an operation-kind accessor and a
+  typed effect handler API for each shell language. See the `crux_core`
+  changelog.
 
-  ```rust
-  generator
-      .register_effect::<EffectFfi>()?
-      .variant::<RenderOperation>("Render")?
-      .variant::<HttpRequest>("Http")?
-      .finish();
-  ```
-
-  Type generation uses this to emit an operation-kind accessor and a typed effect
-  handler API for each shell language — see the `crux_core` changelog.
+- **`#[effect(facet_typegen)]` registers the operations of an effect in the
+  namespace of the effect.** An operation or output with its own namespace
+  keeps it ([#711](https://github.com/redbadger/crux/pull/711)).
 
 - **`#[effect]` reports each variant's declaration index to the bridge**, by
   implementing `EffectFFI::variant_index` and `EffectFFI::VARIANT_COUNT`, which
-  are defaulted on the trait. The bridge packs the index into the request id so
-  that a resolve coming back names the effect it belongs to.
-
-  The index is eight bits, so an effect enum is limited to 256 variants. A
-  larger one is now a compile error:
-
-  ```text
-  error: proc macro panicked: an effect enum can have at most 256 variants,
-  because the bridge packs the variant index into 8 bits of the request id,
-  but `Effect` has 257
-  ```
+  are defaulted on the trait. The bridge packs the index into the request id,
+  so a resolve that comes back names its effect.
 
 ## [0.10.1](https://github.com/redbadger/crux/compare/crux_macros-v0.10.0...crux_macros-v0.10.1) - 2026-08-06
 

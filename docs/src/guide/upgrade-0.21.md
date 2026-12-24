@@ -1,7 +1,7 @@
 # Upgrading from 0.20 to 0.21
 
-This is a checklist for moving an app from `crux_core` 0.20 to 0.21. Work down
-it in order: first the dependencies, then what stops your app compiling, then
+This is a checklist to move an app from `crux_core` 0.20 to 0.21. Do the steps
+in order: first the dependencies, then what stops your app compiling, then
 what to check when you regenerate your shells. Everything after that is
 optional.
 
@@ -25,8 +25,8 @@ them all together:
 | `crux_time` | 0.18.0 | 0.19.0 |
 | `crux_macros` | 0.10.1 | 0.11.0 |
 
-You only need `crux_macros` if you depend on it directly; `crux_core`
-re-exports its macros.
+`crux_core` re-exports the macros of `crux_macros`, so you need `crux_macros`
+only if you depend on it directly.
 
 ```toml
 # Cargo.toml
@@ -37,18 +37,37 @@ crux_kv = "0.15"
 crux_time = "0.19"
 ```
 
+```admonish note title="Release candidates"
+Until 0.21.0 is released, a release candidate needs an exact pin, because a
+caret requirement doesn't select a pre-release. For rc0, use these pins:
+
+- `crux_core = "=0.21.0-rc0"`
+- `crux_http = "=0.21.0-rc0"`
+- `crux_kv = "=0.15.0-rc0"`
+- `crux_time = "=0.19.0-rc0"`
+- `crux_macros = "=0.11.0-rc0"`
+```
+
 Then check the pins around them:
 
 - [ ] **`facet`** stays at `=0.46.5`.
-- [ ] **`facet_generate`**: `crux_core`'s `facet_typegen` feature now pulls in
-      0.22.6 (it was 0.19). Change it only if your own crate depends on
-      `facet_generate`. `facet-generate-attrs` stays at 0.18.
-- [ ] **BoltFFI** moves from 0.29.3 to 0.30.1. Move all three pieces at once:
-      the `boltffi` crate (`boltffi = "=0.30.1"`), the CLI
-      (`cargo install boltffi_cli --version '=0.30.1' --locked`) and
-      `@boltffi/runtime` 0.30.1 in each web shell's `package.json`. `crux_core`
+- [ ] **`facet_generate`**: `crux_core`'s `facet_typegen` feature now uses
+      0.23.1 (it was 0.19). Change it only if your own crate depends on
+      `facet_generate`.
+- [ ] **`facet-generate-attrs`** moves from 0.18 to 0.19.0. If your own crate
+      depends on it, take it from the same source as `facet_generate` (both
+      from crates.io, or both from the same git revision). If not, type
+      generation cannot read a `#[facet(fg::namespace = "...")]` attribute and
+      fails with `bad attribute format`.
+- [ ] **BoltFFI** moves from 0.29.3 to 0.32.1. Move all three pieces at once:
+      the `boltffi` crate (`boltffi = "=0.32.1"`), the CLI
+      (`cargo install boltffi_cli --version '=0.32.1' --locked`) and
+      `@boltffi/runtime` 0.32.1 in each web shell's `package.json`. `crux_core`
       doesn't depend on BoltFFI, so Cargo won't catch a mismatch for you, and a
-      runtime that doesn't match the crates breaks the web shells.
+      runtime that doesn't match the crates breaks the web shells. BoltFFI 0.32
+      also needs `boltffi::scaffolding!()` once at the root of the crate, and
+      `#[boltffi::export]` on the `CoreFfi` struct as well as on its `impl`
+      block.
 
 ---
 
@@ -56,12 +75,13 @@ Then check the pins around them:
 
 ### The serde-based type generation is gone
 
-Facet type generation has been the documented path since 0.19, and it is now
-the only one.
+Facet type generation became the documented path in 0.19, and now it is the
+only one.
 
-- [ ] Replace the `typegen` feature with `facet_typegen`, on `crux_core` and on
-      each capability crate you enable it for (`crux_http`, `crux_kv`,
-      `crux_time`, `crux_macros`).
+- [ ] Replace the `typegen` feature with `facet_typegen`. Do this on
+      `crux_core`, on `crux_macros` if you depend on it directly, and on each
+      capability crate where you enable it (`crux_http`, `crux_kv`,
+      `crux_time`).
 - [ ] Replace `#[effect(typegen)]` with `#[effect(facet_typegen)]`. The old form
       is now a compile error that tells you so.
 - [ ] Remove any `#[derive(Export)]`, and any use of `crux_core::typegen`,
@@ -77,12 +97,27 @@ the only one.
 
 - [ ] `ResolveError` is now `#[non_exhaustive]`, so an exhaustive `match` on it
       needs a `_` arm.
-- [ ] Resolving a notification through the bridge now fails with
+- [ ] If you resolve a notification through the bridge, it now fails with
       `ResolveError::Never`. In 0.20 the bridge reported `NotFound`, so update
-      any test that expects that. `NotFound` now only
-      means an id that was never issued or has already been resolved.
+      any test that expects that error. `NotFound` now means only an id that
+      wasn't issued, or a request that is already resolved.
 - [ ] Three new variants, `NoSuchEffect`, `WrongEffect` and `WrongKind`, report
       an id that doesn't belong to the request it claims to answer.
+
+### `HttpError` has a new variant
+
+A request header value can contain only visible ASCII, space and horizontal tab.
+A request with any other value now fails with `HttpError::InvalidHeaderValue`,
+and isn't sent to the shell. In 0.20, the header was dropped without an error, or
+the header builder panicked.
+
+- [ ] If you have an exhaustive `match` on `HttpError`, add an arm for
+      `InvalidHeaderValue`. Do this in your shells too, after you regenerate the
+      types.
+- [ ] If a header value comes from data (a file name or a user's name, for
+      example), encode it before you set the header.
+- [ ] If you match on the error from `Config::add_header`, change
+      `HttpError::Io` to `HttpError::InvalidHeaderValue`.
 
 ### Request ids are no longer a counter
 
@@ -108,10 +143,10 @@ notification shares id 0.
 request.
 
 - [ ] If you send either with a different constructor (`request_from_shell`
-      for a render, say), that's now a build error. It's reported by
-      `cargo build`, `cargo test` or `cargo clippy --all-targets`, not by
-      `cargo check`. Your own operations aren't affected unless you give them
-      a kind.
+      for a render, say), that is now a build error. `cargo build`,
+      `cargo test` and `cargo clippy --all-targets` report it, but
+      `cargo check` does not. Your own operations aren't affected unless you
+      give them a kind.
 
 ### Deprecation warnings
 
@@ -129,10 +164,34 @@ request.
 
 Type generation now emits more than your types: an operation-kind accessor on
 each effect, an `EffectHandler` and `EffectDispatcher`, and, when your effect
-enum has a `Render` variant, a `Core` and a `CoreBridge`. All of it is
-additive. A shell that matches on `Effect` and calls `resolve` by hand keeps
-working. A few things can still trip you up:
+enum has a `Render` variant, a `Core` and a `CoreBridge`. A shell that matches
+on `Effect` and calls `resolve` by hand continues to work. A few things can still
+trip you up:
 
+- [ ] **Capability types have their own modules.** The types of `crux_core`
+      (`RenderOperation`), `crux_http`, `crux_kv` and `crux_time` are each in
+      a namespace named after their crate, so type generation puts them in a
+      module of their own. Import that module in each shell file that names
+      one of these types: for example `import CruxHttp` in Swift,
+      `<package>.crux_http` in Kotlin, `shared_types/crux_http` in TypeScript
+      and `<Namespace>.CruxHttp` in C#. See
+      [capability types and namespaces](../part-4/typegen.md#capability-types-and-namespaces).
+- [ ] **One app for each `TypeRegistry`.** In your codegen binary, register
+      the app and its effect only with `register_app`. If the binary calls
+      `register_app` once and registers nothing else for the effect, it
+      doesn't need to change. `#[effect(facet_typegen)]` no longer registers
+      `Request` and `Requests`, and `register_app` registers them for the
+      effect of the app. These cases now return an error:
+  - A second call to `register_app`. To generate the types of a second app,
+    use a second `TypeRegistry`.
+  - An effect without an app, for example from a call to
+    `Export::register_types` on the effect. `TypeRegistry::build` returns this
+    error. Call `register_app` instead.
+  - More than one effect in the registry. `TypeRegistry::build` returns this
+    error too.
+
+  `register_app` now also requires the effect to implement `EffectFFI`.
+  `#[effect(facet_typegen)]` implements it for you.
 - [ ] **Reserved names.** A shared type called `OperationKind`,
       `EffectHandler`, `IEffectHandler`, `EffectSink`, `IEffectSink` or
       `EffectDispatcher` in the namespace of the effect, or `Core`,
@@ -145,20 +204,21 @@ working. A few things can still trip you up:
       namespace of its own.
 - [ ] **A `Core` of your own.** The generated package now has a class called
       `Core`. On Android, a hand-written `Core` in the same Kotlin package is a
-      real clash: the two share a fully-qualified name, D8 fails release builds
-      with "Type … Core is defined multiple times", and debug builds put both
-      in the APK and crash on launch. In Swift and TypeScript yours shadows or
-      sits beside the generated one without breaking the build, but renaming it
-      is still clearer. Rename yours (the tutorial uses `CoreWrapper`), or turn
-      the generated one off with `CodeGenerator::without_core()`.
+      real clash, because the two share a fully-qualified name. D8 fails release
+      builds with "Type … Core is defined multiple times". Debug builds put both
+      in the APK and crash on launch. In Swift and TypeScript, your `Core`
+      shadows the generated one or sits beside it, and the build does not
+      break. But a rename is still clearer. Rename yours (the tutorial uses
+      `CoreWrapper`), or turn the generated one off with
+      `CodeGenerator::without_core()`.
 - [ ] **Kotlin.** The generated code needs `kotlinx-coroutines-core`. Add it
       to the Gradle module that compiles the generated sources. Type
       generation no longer writes a `build.gradle.kts` into the generated
       directory, and it removes the file that an earlier version wrote.
 - [ ] **TypeScript.** `CodeGenerator::typescript` now fails if `pnpm install`
-      or `tsc` fails in the generated package. Before, it carried on, so a
-      generated package that doesn't type-check now fails at typegen instead
-      of in your shell's build.
+      or `tsc` fails in the generated package. Before, it continued, so a
+      generated package that doesn't type-check now fails during type
+      generation instead of in your shell's build.
 
 ---
 
@@ -181,8 +241,8 @@ None of this is required, but it removes most of the code a shell writes.
       handler. See [bridging to BoltFFI](../part-4/typegen.md#bridging-to-boltffi).
       Two build changes come with it:
   - TypeScript: the generated `package.json` now depends on the wasm
-    package, and typegen runs `pnpm install`, so run `boltffi pack wasm`
-    **before** typegen.
+    package, and type generation runs `pnpm install`, so run
+    `boltffi pack wasm` **before** type generation.
   - Swift: the generated package depends on BoltFFI's, so give it a
     `platforms:` floor with `Config::builder(..).platform(".iOS(.v16)")`.
 - [ ] **The operation kind in middleware.** `resolver.kind()` tells effect
@@ -195,6 +255,33 @@ None of this is required, but it removes most of the code a shell writes.
 
 ---
 
+## 5. Know the rules for commands
+
+The way commands run is the same as in 0.20, so you don't have to change
+anything here. But the docs now state the rules for sequencing and
+cancellation, so you can rely on them:
+
+- `first.then(second)` starts `second` after `first` and the tasks that it
+  owns finish. It doesn't wait for the app to process the events that `first`
+  sends.
+- An `AbortHandle` cancels the tasks of its command and the subcommands that
+  the command composes. It doesn't cancel a command that a later call to
+  `update` returns.
+- If you abort a composed subcommand, its parent continues. If you abort the
+  command that holds a `.then`, the next command of the `.then` doesn't start.
+- `map_event` and `map_effect` keep the lifetime of the command that they map.
+  An abort handle that you get before the map still controls the original
+  command.
+- An abort doesn't remove events that are already in the queue, and it doesn't
+  stop work that the shell already started.
+
+[Cancelling commands](../part-2/effects.md#cancelling-commands) explains these
+rules. One small API addition comes with them: `CommandContext::try_spawn`
+returns `SpawnError::CommandDropped` if the command no longer exists, where
+`spawn` panics.
+
+---
+
 The [one trait per operation kind RFC](https://github.com/redbadger/crux/pull/629)
-proposes further changes to how operations are declared, for a later release;
-nothing in it applies to 0.21.
+proposes further changes to how operations are declared, for a later release.
+Nothing in it applies to 0.21.
