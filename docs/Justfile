@@ -28,8 +28,14 @@ check-includes:
     @echo '{{ style("command") }}check-includes:{{ NORMAL }}'
     @scripts/check-includes.rs
 
+# Fail if a redirect in book.toml leads to a page that the book does not have.
+# See scripts/check-redirects.rs (needs nightly Rust).
+check-redirects:
+    @echo '{{ style("command") }}check-redirects:{{ NORMAL }}'
+    @scripts/check-redirects.rs
+
 # CI workflow
-ci: build check-includes
+ci: build check-includes check-redirects
 
 # serve the book locally
 serve:
