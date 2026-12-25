@@ -250,6 +250,11 @@ or stop work already handed to an external shell.
 
 There is more to the `async` effect API than we can or should cover here. Most of what you'd expect in async rust is supported – join handles, aborting tasks (and even Commands), spawning tasks and communicating between them, etc. Again, we recommend the [Command API docs](https://docs.rs/crux_core/latest/crux_core/command/index.html) for the full coverage.
 
+```admonish note title="Coming from an earlier version?"
+If your app still uses the old `Capabilities` API (a `caps` parameter on
+`update`), see [Migrating from Capabilities to Command](../guide/migrate-capabilities-to-command.md).
+```
+
 ## Repeating timers
 
 `crux_time` has a repeating timer, `clock::Time::notify_every`. It returns a
@@ -260,6 +265,18 @@ once each period, so `then_send` sends your event on every tick:
 use std::time::Duration;
 
 use crux_time::{TimerOutcome, clock::Time, operation};
+use facet::Facet;
+use serde::{Deserialize, Serialize};
+
+#[derive(Facet, Serialize, Deserialize)]
+#[repr(C)]
+pub enum Event {
+    Start,
+    Stop,
+    #[serde(skip)]
+    #[facet(skip)]
+    Tick(#[facet(opaque)] TimerOutcome),
+}
 
 #[effect(facet_typegen)]
 pub enum Effect {
@@ -293,6 +310,11 @@ match event {
 }
 ```
 
+The shell never sends `Tick`, and `TimerOutcome` doesn't implement `Facet`,
+`Serialize` or `Deserialize`. The attributes on `Tick` let `Event` compile with
+type generation. See
+[Skipping and opaque types](../part-4/typegen.md#skipping-and-opaque-types).
+
 Stop the timer with `TimerHandle::clear`. The core stops listening for ticks,
 sends the shell an `operation::ClearTimer` request, and ends the stream with
 `TimerOutcome::Cleared` once the shell has answered. Aborting the command that
@@ -310,8 +332,3 @@ You could also build a repeating timer as a loop of events, where handling each
 `Tick` starts the next `notify_after`. `notify_every` is better for this: one
 handle stops the whole series, and the time it takes to handle a tick isn't
 added to every period.
-
-```admonish note title="Coming from an earlier version?"
-If your app still uses the old `Capabilities` API (a `caps` parameter on
-`update`), see [Migrating from Capabilities to Command](../guide/migrate-capabilities-to-command.md).
-```
