@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### 🚀 Features
+
+- **`#[codegen(group = "Name")]` puts an effect variant into a handler group.**
+  On a variant of an `#[effect(facet_typegen)]` enum, the attribute puts the
+  variant into a group of the generated shell handlers (`<Name>Handler`). It
+  changes nothing in Rust, because the macro removes it from the enums that it
+  emits. The name must be in upper camel case, and a variant can be in one
+  group only. An unknown key in `codegen(...)`, an empty `codegen()` and the
+  attribute without `facet_typegen` are compile errors. See the
+  [effect groups RFC](https://redbadger.github.io/crux/rfcs/effect-groups.html).
+
 ## [0.11.0](https://github.com/redbadger/crux/compare/crux_macros-v0.10.1...crux_macros-v0.11.0) - 2026-09-06
 
 ### 💥 Breaking Changes

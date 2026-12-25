@@ -7,13 +7,13 @@ use facet_generate::{
         CodeGeneratorConfig,
         bincode::swift::write_serialize_value,
         indent::{self, IndentWrite},
-        swift::{Swift, case_name, render_type, write_doc},
+        swift::{Swift, case_name, field_name, render_type, write_doc},
     },
     reflection::format::Format,
 };
 
 use super::{
-    super::{SWIFT_AVAILABILITY as AVAILABILITY, qualify_for_namespace},
+    super::{Member, SWIFT_AVAILABILITY as AVAILABILITY, Variant, qualify_for_namespace},
     Matched,
 };
 
@@ -80,6 +80,11 @@ fn emit_handler(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
+    let members = m.members();
+    if !members.is_empty() {
+        return emit_grouped_handler(w, m, &members, config);
+    }
+
     writeln!(w)?;
     write_doc(
         w,
@@ -94,33 +99,7 @@ fn emit_handler(
     write!(w, "public protocol EffectHandler: Sendable ")?;
     indent::block(w, |w| {
         for variant in &m.variants {
-            let method = case_name(variant.name);
-            let operation = render_type(variant.operation, config);
-            // `Core` handles the render operation, and its method has a doc of its
-            // own, so only the other operations carry the operation's doc.
-            if !variant.render {
-                write_doc(w, variant.doc)?;
-            }
-            if variant.is_legacy() {
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)"
-                )?;
-            } else if variant.is_stream() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}, into sink: EffectSink<{output}>)"
-                )?;
-            } else if variant.is_request() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}) async -> {output}"
-                )?;
-            } else {
-                writeln!(w, "func {method}(_ operation: {operation})")?;
-            }
+            emit_requirement(w, variant, config)?;
         }
         Ok(())
     })?;
@@ -128,6 +107,182 @@ fn emit_handler(
     emit_default_render(w, m, config)?;
 
     Ok(())
+}
+
+/// One requirement of a handler protocol. A requirement other than `render`
+/// carries the doc comment of its operation.
+fn emit_requirement(
+    w: &mut dyn IndentWrite,
+    variant: &Variant<'_>,
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    // `Core` handles the render operation, and its method has a doc of its
+    // own, so only the other operations carry the operation's doc.
+    if !variant.render {
+        write_doc(w, variant.doc)?;
+    }
+    writeln!(w, "{}", signature(variant, config))
+}
+
+/// The signature of the handler method for `variant`.
+fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
+    let method = case_name(variant.name);
+    let operation = render_type(variant.operation, config);
+    if variant.is_legacy() {
+        format!(
+            "func {method}(_ operation: {operation}, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)"
+        )
+    } else if variant.is_stream() {
+        let output = render_output(variant, config);
+        format!("func {method}(_ operation: {operation}, into sink: EffectSink<{output}>)")
+    } else if variant.is_request() {
+        let output = render_output(variant, config);
+        format!("func {method}(_ operation: {operation}) async -> {output}")
+    } else {
+        format!("func {method}(_ operation: {operation})")
+    }
+}
+
+/// The handler API when the app puts its effects into groups: one protocol
+/// for each group, `EffectHandler` that refines them all and declares the
+/// methods of the variants in no group, and `GroupedEffectHandler`.
+///
+/// `GroupedEffectHandler` is a protocol, not a type. It requires one property
+/// for each group, and its extension forwards each method of a group to that
+/// property. The app writes its own handler type that conforms to it, holds
+/// the group handlers, and implements the other methods itself.
+fn emit_grouped_handler(
+    w: &mut dyn IndentWrite,
+    m: &Matched<'_>,
+    members: &[Member<'_>],
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    for member in members {
+        writeln!(w)?;
+        write_doc(
+            w,
+            &[format!(
+                "Handles the effects of `{}` in the `{}` group.",
+                m.name, member.name
+            )],
+        )?;
+        writeln!(w, "{AVAILABILITY}")?;
+        write!(w, "public protocol {}: Sendable ", member.handler())?;
+        indent::block(w, |w| {
+            for variant in &member.variants {
+                emit_requirement(w, variant, config)?;
+            }
+            Ok(())
+        })?;
+    }
+
+    writeln!(w)?;
+    write_doc(
+        w,
+        &[
+            &format!("Handles every effect `{}` can carry.", m.name),
+            "",
+            "`EffectDispatcher` resolves each request for you, so there is no",
+            "`resolve` to call at the wrong time or with the wrong bytes.",
+            "",
+            "The methods of each group are in the group protocols that this",
+            "protocol refines. To hold one handler for each group, conform to",
+            "`GroupedEffectHandler`.",
+        ],
+    )?;
+    writeln!(w, "{AVAILABILITY}")?;
+    let handlers: Vec<String> = members.iter().map(Member::handler).collect();
+    write!(
+        w,
+        "public protocol EffectHandler: Sendable, {} ",
+        handlers.join(", ")
+    )?;
+    indent::block(w, |w| {
+        for variant in m.ungrouped() {
+            emit_requirement(w, variant, config)?;
+        }
+        Ok(())
+    })?;
+
+    emit_default_render(w, m, config)?;
+
+    emit_grouped_protocol(w, members, config)
+}
+
+/// `GroupedEffectHandler`, with one property for each group, and its
+/// extension, which forwards each method of a group to that property.
+fn emit_grouped_protocol(
+    w: &mut dyn IndentWrite,
+    members: &[Member<'_>],
+    config: &CodeGeneratorConfig,
+) -> io::Result<()> {
+    let first = members.first().map_or_else(String::new, |member| {
+        format!(
+            "let {}: any {}",
+            field_name(&member.parameter()),
+            member.handler()
+        )
+    });
+    writeln!(w)?;
+    write_doc(
+        w,
+        &[
+            "An `EffectHandler` that holds one handler for each group. The",
+            "extension forwards each method of a group to the handler of that",
+            "group.",
+            "",
+            "Conform your handler type to this protocol. Give it one property for",
+            "each group, with the protocol of the group as its type. For example:",
+            &format!("`{first}`. Then implement the methods of the"),
+            "effects in no group.",
+        ],
+    )?;
+    writeln!(w, "{AVAILABILITY}")?;
+    write!(w, "public protocol GroupedEffectHandler: EffectHandler ")?;
+    indent::block(w, |w| {
+        for member in members {
+            writeln!(
+                w,
+                "var {}: any {} {{ get }}",
+                field_name(&member.parameter()),
+                member.handler()
+            )?;
+        }
+        Ok(())
+    })?;
+
+    writeln!(w)?;
+    writeln!(w, "{AVAILABILITY}")?;
+    write!(w, "extension GroupedEffectHandler ")?;
+    indent::block(w, |w| {
+        let mut first_method = true;
+        for member in members {
+            let target = format!("self.{}", field_name(&member.parameter()));
+            for variant in &member.variants {
+                if !first_method {
+                    writeln!(w)?;
+                }
+                first_method = false;
+                write!(w, "public {} ", signature(variant, config))?;
+                indent::block(w, |w| writeln!(w, "{}", forward(&target, variant)))?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The call that forwards `variant` to the same method on `target`.
+fn forward(target: &str, variant: &Variant<'_>) -> String {
+    let method = case_name(variant.name);
+    if variant.is_legacy() {
+        format!("{target}.{method}(operation, requestId: requestId, resolve: resolve)")
+    } else if variant.is_stream() {
+        format!("{target}.{method}(operation, into: sink)")
+    } else if variant.is_request() {
+        format!("await {target}.{method}(operation)")
+    } else {
+        format!("{target}.{method}(operation)")
+    }
 }
 
 /// `Core` handles the render variant itself, so a handler written for it never
@@ -248,7 +403,7 @@ pub(super) fn emit_dispatch_request(
 
 fn emit_arm(
     w: &mut dyn IndentWrite,
-    variant: &super::super::Variant<'_>,
+    variant: &Variant<'_>,
     method: &str,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
@@ -281,7 +436,7 @@ fn emit_arm(
 fn emit_resolve(
     w: &mut dyn IndentWrite,
     value: &str,
-    variant: &super::super::Variant<'_>,
+    variant: &Variant<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     write!(w, "resolve(id, serializeEffectOutput ")?;
@@ -294,7 +449,7 @@ fn emit_resolve(
     writeln!(w, ")")
 }
 
-fn render_output(variant: &super::super::Variant<'_>, config: &CodeGeneratorConfig) -> String {
+fn render_output(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
     variant
         .output
         .as_ref()
