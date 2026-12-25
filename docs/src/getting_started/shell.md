@@ -41,24 +41,27 @@ The code that differs is what follows.
 
 The handler conforms to the generated `EffectHandler` protocol:
 
+`apple/CounterApp/CounterHandler.swift`:
+
 ```swift
-// Swift: apple/CounterApp/CounterHandler.swift
 {{#include ../../../examples/counter/apple/CounterApp/CounterHandler.swift}}
 ```
 
 The app builds a `Core` from it, keeps it in `@State`, and puts it in the
 environment:
 
+`apple/CounterApp/CounterApp.swift`:
+
 ```swift
-// Swift: apple/CounterApp/CounterApp.swift
 {{#include ../../../examples/counter/apple/CounterApp/CounterApp.swift}}
 ```
 
 `Core` is `@Observable`, so a view that reads `core.view` redraws when the view
 model changes. The buttons send events with `core.update`:
 
+`apple/CounterApp/ContentView.swift`:
+
 ```swift
-// Swift: apple/CounterApp/ContentView.swift
 {{#include ../../../examples/counter/apple/CounterApp/ContentView.swift:content_view}}
 ```
 
@@ -66,24 +69,27 @@ model changes. The buttons send events with `core.update`:
 
 The handler implements the generated `EffectHandler` interface:
 
+`Android/app/src/main/java/com/crux/examples/counter/CounterHandler.kt`:
+
 ```kotlin
-// Kotlin: Android/app/src/main/java/com/crux/examples/counter/CounterHandler.kt
 {{#include ../../../examples/counter/Android/app/src/main/java/com/crux/examples/counter/CounterHandler.kt}}
 ```
 
 `Core` needs a `CoroutineScope` on the main dispatcher, and an Android
 `ViewModel` provides one that lives as long as the screen does:
 
+`Android/app/src/main/java/com/crux/examples/counter/CounterViewModel.kt`:
+
 ```kotlin
-// Kotlin: Android/app/src/main/java/com/crux/examples/counter/CounterViewModel.kt
 {{#include ../../../examples/counter/Android/app/src/main/java/com/crux/examples/counter/CounterViewModel.kt}}
 ```
 
 `Core` publishes the app's `ViewModel` (the Crux one) as a `StateFlow`, which
 Compose collects:
 
+`Android/app/src/main/java/com/crux/examples/counter/MainActivity.kt`:
+
 ```kotlin
-// Kotlin: Android/app/src/main/java/com/crux/examples/counter/MainActivity.kt
 {{#include ../../../examples/counter/Android/app/src/main/java/com/crux/examples/counter/MainActivity.kt:activity}}
 ```
 
@@ -93,15 +99,17 @@ The handler implements the generated `EffectHandler` interface, and
 `Core.create` builds the core from it, with a callback for each new view
 model. It's an `async` factory, because the wasm module loads asynchronously:
 
+`web-nextjs/src/app/core.ts`:
+
 ```typescript
-// TypeScript: web-nextjs/src/app/core.ts
 {{#include ../../../examples/counter/web-nextjs/src/app/core.ts}}
 ```
 
 The page creates the core once, passing React's `setView` as the callback:
 
+`web-nextjs/src/app/page.tsx`:
+
 ```typescript
-// TypeScript: web-nextjs/src/app/page.tsx
 {{#include ../../../examples/counter/web-nextjs/src/app/page.tsx:create_core}}
 ```
 
@@ -109,15 +117,17 @@ The page creates the core once, passing React's `setView` as the callback:
 
 The handler implements the generated `IEffectHandler` interface:
 
+`windows/CounterApp/CounterHandler.cs`:
+
 ```csharp
-// C#: windows/CounterApp/CounterHandler.cs
 {{#include ../../../examples/counter/windows/CounterApp/CounterHandler.cs}}
 ```
 
 The app builds the `Core` from it when it launches:
 
+`windows/CounterApp/App.xaml.cs`:
+
 ```csharp
-// C#: windows/CounterApp/App.xaml.cs
 {{#include ../../../examples/counter/windows/CounterApp/App.xaml.cs:on_launched}}
 ```
 

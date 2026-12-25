@@ -42,14 +42,12 @@ The random number is an ordinary operation, declared with
 `#[derive(Operation)]` as a request that produces a `RandomNumber`:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/capabilities/mod.rs:operation}}
 ```
 
 The app adds it to its `Effect` enum as a `Random` variant:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/app.rs:effect}}
 ```
 
@@ -57,7 +55,6 @@ And it asks for a random number with `Command::request_from_shell`, as it
 would for any effect:
 
 ```rust,no_run,noplayground
-// Rust
             Event::Random => Command::request_from_shell(RandomNumberRequest(-5, 5))
                 .map(|out| out.0)
                 .then_send(Event::UpdateBy),
@@ -85,7 +82,6 @@ own, which implements the `Routes` trait. The counter has two: the
 produces random numbers in Rust.
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/ffi.rs:routes}}
 ```
 
@@ -105,7 +101,6 @@ routing closure. That way the routing closure can capture the routes it
 dispatches to. Here is the whole of `CoreFfi::new`:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/ffi.rs:ffi_new}}
 ```
 
@@ -169,7 +164,6 @@ effects that reach it need to be in it. So the FFI module declares its own
 `Effect` enum without the `Random` variant, and converts from the app's:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/ffi.rs:ffi_effect}}
 ```
 
@@ -195,7 +189,6 @@ method. See [#623](https://github.com/redbadger/crux/issues/623).
 The `RngHandler` generates random numbers on a background thread:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/rng_handler.rs}}
 ```
 
@@ -225,7 +218,6 @@ one callback, the `CruxShell` trait that the shell implements and passes to
 `CoreFfi::new`:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/ffi.rs:crux_shell}}
 ```
 
@@ -239,7 +231,6 @@ call returns, and the closure calls `process_effects` straight away. So on
 native targets `update` and `resolve` always return an empty vector:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/ffi.rs:ffi_update}}
 ```
 
@@ -271,8 +262,9 @@ constructs the generated `Core` with it. See
 The Swift bridge takes the callback and hands it to `CoreFfi`. Its methods are
 bytes in, bytes out:
 
+`apple/CounterApp/RoutingBridge.swift`:
+
 ```swift
-// Swift: apple/CounterApp/RoutingBridge.swift
 {{#include ../../../examples/counter-routing/apple/CounterApp/RoutingBridge.swift:bridge}}
 ```
 
@@ -282,8 +274,9 @@ is built from the callback. The callback breaks the cycle by not holding the
 `Core` at all. It puts each batch on an `AsyncStream`, in the order the batches
 arrive:
 
+`apple/CounterApp/RoutingBridge.swift`:
+
 ```swift
-// Swift: apple/CounterApp/RoutingBridge.swift
 {{#include ../../../examples/counter-routing/apple/CounterApp/RoutingBridge.swift:callback}}
 ```
 
@@ -294,8 +287,9 @@ the whole stream, the batches reach the `Core` in the order the router sent
 them. And because the task runs later, a batch sent from inside `update` is
 never processed while `update` is still running:
 
+`apple/CounterApp/RoutingBridge.swift`:
+
 ```swift
-// Swift: apple/CounterApp/RoutingBridge.swift
 {{#include ../../../examples/counter-routing/apple/CounterApp/RoutingBridge.swift:make_core}}
 ```
 
@@ -334,7 +328,6 @@ You test `update` directly, treating `Random` as a normal effect and resolving
 it yourself:
 
 ```rust,no_run,noplayground
-// Rust
 {{#include ../../../examples/counter-routing/shared/src/app.rs:random_test}}
 ```
 

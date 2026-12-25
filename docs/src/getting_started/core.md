@@ -8,8 +8,9 @@ shell-side types (and the `Core` class that drives them).
 
 Here's the whole counter, in `shared/src/app.rs`:
 
+`shared/src/app.rs`:
+
 ```rust,noplayground
-// Rust: shared/src/app.rs
 {{#include ../../../examples/counter/shared/src/app.rs:app}}
 ```
 
@@ -25,8 +26,9 @@ and [Testing](../part-1/testing.md) shows how to test it.
 The library needs a few more dependencies, and a `codegen` binary behind a
 feature flag:
 
+`shared/Cargo.toml`:
+
 ```toml
-# TOML: shared/Cargo.toml
 {{#include ../../../examples/counter/shared/Cargo.toml:manifest}}
 ```
 
@@ -41,15 +43,17 @@ The shells reach the core through a `CoreFfi` type, which BoltFFI exports from
 `shared/src/ffi.rs`. It takes and returns bytes, and you will rarely need to
 change it:
 
+`shared/src/ffi.rs`:
+
 ```rust,noplayground
-// Rust: shared/src/ffi.rs
 {{#include ../../../examples/counter/shared/src/ffi.rs}}
 ```
 
 `lib.rs` exposes it:
 
+`shared/src/lib.rs`:
+
 ```rust,noplayground
-// Rust: shared/src/lib.rs
 {{#include ../../../examples/counter/shared/src/lib.rs}}
 ```
 
@@ -58,8 +62,9 @@ bindings. The example's is a good starting point, and
 [Part I](../part-1/shell.md#the-boltffi-config-file) explains what each table
 does:
 
+`shared/boltffi.toml`:
+
 ```toml
-# TOML: shared/boltffi.toml
 {{#include ../../../examples/counter/shared/boltffi.toml}}
 ```
 
@@ -70,8 +75,9 @@ The codegen binary generates the shell-side types: `Event`, `Effect`,
 method per operation, and a `Core` class that runs the loop between the shell
 and the core.
 
+`shared/src/bin/codegen.rs`:
+
 ```rust,noplayground
-// Rust: shared/src/bin/codegen.rs
 {{#include ../../../examples/counter/shared/src/bin/codegen.rs}}
 ```
 

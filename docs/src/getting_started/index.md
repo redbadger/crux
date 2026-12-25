@@ -30,8 +30,9 @@ when you use any rust tooling within the repo.
 
 You may not need all the targets if you're not planning to build a fully cross platform app.
 
+`/rust-toolchain.toml`:
+
 ```toml
-# TOML: /rust-toolchain.toml
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy"]
@@ -79,8 +80,9 @@ root, to add the new library to our workspace.
 
 It should look something like this:
 
+`/Cargo.toml`:
+
 ```toml
-# TOML: /Cargo.toml
 [workspace]
 resolver = "3"
 members = ["shared"]
@@ -109,8 +111,9 @@ cargo new --lib shared
 The library's manifest, at `/shared/Cargo.toml`, should look something like the
 following,
 
+`/shared/Cargo.toml`:
+
 ```toml
-# TOML: /shared/Cargo.toml
 [package]
 name = "shared"
 version = "0.1.0"
@@ -142,8 +145,9 @@ for your app code.
 
 For now, the `lib.rs` file looks as follows:
 
+`src/lib.rs`:
+
 ```rust,noplayground
-// Rust: src/lib.rs
 mod app;
 
 pub use app::*;
@@ -152,9 +156,9 @@ pub use app::*;
 and `app.rs` can be empty, but let's put our app's main type in it,
 call it `Counter`:
 
-```rust,noplayground
-// Rust: src/app.rs
+`src/app.rs`:
 
+```rust,noplayground
 #[derive(Default)]
 pub struct Counter;
 ```
