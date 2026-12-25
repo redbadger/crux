@@ -39,6 +39,12 @@ and this project adheres to
   `@boltffi/runtime` at `DEFAULT_BOLTFFI_RUNTIME_VERSION` (0.32.1). If your
   app links a different version of `boltffi`, set the same version with
   `BoltFfi::typescript_runtime`.
+- **The executor no longer evicts a task that is woken by another thread at the
+  end of a poll.** If nothing can wake a suspended task, the executor evicts it.
+  The executor checked for a wake and for remaining wakers in two steps. If the
+  task was woken by another thread between the two steps, it was evicted without
+  an error and didn't complete
+  ([#577](https://github.com/redbadger/crux/issues/577)).
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

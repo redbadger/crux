@@ -154,7 +154,6 @@ fn run_task_woken_elsewhere(finish_at: Instant) -> Option<Event> {
 // With separate reads of the flag and the reference count in `run_task`, the test fails
 // in about 9 runs out of 10 on a 14-core Mac.
 #[test]
-#[ignore = "the executor can evict a live task, see #577"]
 fn tasks_woken_from_another_thread_are_not_evicted() {
     const TASKS: usize = 4;
     const BUDGET: Duration = Duration::from_secs(1);
