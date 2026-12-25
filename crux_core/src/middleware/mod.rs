@@ -1,6 +1,8 @@
-//! Middleware which can be wrapped around the Core to modify its behaviour.
+//! **This module is deprecated, and we plan to remove it in 0.22.** Use
+//! [`EffectRouter`](crate::effects::EffectRouter) instead. To change an app, follow
+//! [the migration guide](https://redbadger.github.io/crux/guide/migrate-middleware.html).
 //!
-//! Note that this is still somewhat experimental.
+//! Middleware which can be wrapped around the Core to modify its behaviour.
 //!
 //! This is useful for changing the mechanics of the Core without modifying the actual
 //! behaviour of the app.
