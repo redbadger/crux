@@ -256,9 +256,12 @@ impl<Effect, Event> Command<Effect, Event> {
         // This happens for shell communication futures when their requests are dropped
         //
         // Note that there is an exception: the task may have used the waker and dropped it,
-        // making it ready, rather than abandoned.
-        let task_is_ready = arc_waker.woken.load(Ordering::Acquire);
-        if result == TaskState::Suspended && !task_is_ready && Arc::strong_count(&arc_waker) < 2 {
+        // making it ready, rather than abandoned. `try_unwrap` succeeds only after every other
+        // copy is dropped, and it synchronizes with those drops, so `woken` is final here.
+        if result == TaskState::Suspended
+            && let Ok(waker) = Arc::try_unwrap(arc_waker)
+            && !waker.woken.into_inner()
+        {
             return TaskState::Cancelled;
         }
 
