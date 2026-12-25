@@ -10,6 +10,12 @@ and this project adheres to
 
 ### 🐛 Bug Fixes
 
+- **The generated C# project can now reference the `BoltFFI` package.**
+  `FfiBridge.cs` uses `CoreFfi`, which is in the `NuGet` package that
+  `boltffi pack csharp` builds, so the generated project did not compile until
+  the shell added that reference itself. Name the package with
+  `BoltFfi::csharp_package(id, version)`
+  ([#624](https://github.com/redbadger/crux/issues/624)).
 - **A type generation error now has one `type generation failed:` prefix and
   doesn't end with a type name.** `TypeRegistry::register_app` and the code of
   `#[effect]` wrapped an error that already had the prefix, so the prefix
