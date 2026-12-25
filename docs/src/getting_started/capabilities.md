@@ -7,8 +7,9 @@ example is the counter with two more effects: it keeps the count on a server,
 over HTTP, and hears about changes from other clients through Server-Sent
 Events:
 
+`shared/src/app.rs`:
+
 ```rust,noplayground
-// Rust: shared/src/app.rs
 {{#include ../../../examples/counter-http/shared/src/app.rs:effect}}
 ```
 
@@ -19,7 +20,6 @@ declared in `shared/src/sse.rs`, which the shell answers with a `Chunk` per
 batch of bytes it reads, then `Done`:
 
 ```rust,noplayground
-// Rust: shared/src/sse.rs
 {{#include ../../../examples/counter-http/shared/src/sse.rs:operation}}
 ```
 
@@ -37,8 +37,9 @@ Here's the Swift handler. HTTP is one line, delegating to
 app's own capability, so the shell is the one implementing the stream, sending
 each event it reads into the `EffectSink` it's given:
 
+`apple/CounterApp/CounterHandler.swift`:
+
 ```swift
-// Swift: apple/CounterApp/CounterHandler.swift
 {{#include ../../../examples/counter-http/apple/CounterApp/CounterHandler.swift}}
 ```
 
@@ -46,8 +47,9 @@ each event it reads into the `EffectSink` it's given:
 `HttpRequest` says, every HTTP status is an answer, and only a transport
 failure is an error:
 
+`apple/CounterApp/http.swift`:
+
 ```swift
-// Swift: apple/CounterApp/http.swift
 {{#include ../../../examples/counter-http/apple/CounterApp/http.swift}}
 ```
 
