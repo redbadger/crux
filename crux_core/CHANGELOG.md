@@ -17,6 +17,9 @@ and this project adheres to
   TypeScript replaces the whole output directory. If you keep your own files in
   one of these folders, move them out before you run type generation
   ([#696](https://github.com/redbadger/crux/issues/696)).
+- **The generated Swift `EffectDispatcher` no longer has an unused `resolve`
+  local when every effect is a notification.** Xcode warned about it
+  ([#620](https://github.com/redbadger/crux/issues/620)).
 - **A type generation error now has one `type generation failed:` prefix and
   doesn't end with a type name.** `TypeRegistry::register_app` and the code of
   `#[effect]` wrapped an error that already had the prefix, so the prefix

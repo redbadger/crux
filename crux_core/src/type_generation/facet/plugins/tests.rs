@@ -1343,6 +1343,48 @@ fn handler_swift_unit_output() {
     );
 }
 
+/// An effect with only notifications.
+fn notification_only_effect() -> (Registry, Vec<EffectMeta>) {
+    #[derive(Facet)]
+    #[repr(C)]
+    #[facet(rename = "Effect")]
+    enum NotifyFfi {
+        Render(RenderOperation),
+    }
+
+    let mut registry = TypeRegistry::new();
+    registry
+        .register_type::<NotifyFfi>()
+        .expect("should register the effect")
+        .register_type::<Request<NotifyFfi>>()
+        .expect("should register the request")
+        .register_type::<Event>()
+        .expect("should register the event")
+        .register_type::<ViewModel>()
+        .expect("should register the view model");
+    registry
+        .register_root_effect::<NotifyFfi>()
+        .expect("should start recording the effect")
+        .variant::<RenderOperation>("Render")
+        .expect("Render")
+        .finish();
+
+    let generator = registry.build().expect("should build the registry");
+    let effects = generator.effects().to_vec();
+
+    (generator.registry(), effects)
+}
+
+/// With nothing to resolve, `dispatch` has no `let resolve`, which Swift would
+/// warn is never used.
+#[test]
+fn handler_swift_notification_only() {
+    insta::assert_snapshot!(emit_from::<Swift>(
+        notification_only_effect(),
+        &handler_hook::<Swift>
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // C# names
 // ---------------------------------------------------------------------------
