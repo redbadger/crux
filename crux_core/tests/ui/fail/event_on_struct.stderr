@@ -1,0 +1,5 @@
+error: `#[event]` can only be used on an enum
+ --> tests/ui/fail/event_on_struct.rs:6:1
+  |
+6 | pub struct Event {
+  | ^^^

@@ -1,0 +1,7 @@
+error: Facet requires enums to have an explicit representation (e.g., #[repr(C)], #[repr(u8)])
+ --> tests/ui/fail/event_facet_derive_above.rs:7:17
+  |
+7 | #[derive(Debug, Facet)]
+  |                 ^^^^^
+  |
+  = note: this error originates in the derive macro `Facet` (in Nightly builds, run with -Z macro-backtrace for more info)

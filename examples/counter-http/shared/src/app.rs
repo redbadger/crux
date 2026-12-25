@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc, serde::ts_milliseconds_option::deserialize as ts_milliseconds_option};
 use crux_core::{
     App, Command,
-    macros::effect,
+    macros::{effect, event},
     render::{RenderOperation, render},
 };
 use crux_http::{command::Http, protocol::HttpRequest};
@@ -33,8 +33,8 @@ pub struct ViewModel {
     pub confirmed: bool,
 }
 
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     // events from the shell
     Get,
@@ -43,12 +43,10 @@ pub enum Event {
     StartWatch,
 
     // events local to the core
-    #[serde(skip)]
-    #[facet(skip)]
-    Set(#[facet(opaque)] crux_http::Result<crux_http::Response<Count>>),
-    #[serde(skip)]
-    #[facet(skip)]
-    Update(#[facet(opaque)] Count),
+    #[event(internal)]
+    Set(crux_http::Result<crux_http::Response<Count>>),
+    #[event(internal)]
+    Update(Count),
 }
 
 // ANCHOR: effect

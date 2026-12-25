@@ -2,6 +2,7 @@
 
 mod capability;
 mod effect;
+mod event;
 mod operation;
 
 use capability::capability_impl;
@@ -49,6 +50,47 @@ pub fn effect(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as Option<Ident>);
     let input = parse_macro_input!(input as ItemEnum);
     effect::macro_impl::effect_impl(args, input).into()
+}
+
+/// Derives `Facet`, `Serialize` and `Deserialize` on an event enum, and hides
+/// each variant that you mark `#[event(internal)]` from the shell.
+///
+/// Use this macro on the `Event` type of an app that a shell drives through a
+/// bridge. An internal variant is an event that the shell never sends, for
+/// example the result of a capability. The macro does these things:
+///
+/// * It adds `#[derive(Facet, Serialize, Deserialize)]` to the enum.
+/// * It adds `#[repr(C)]` to the enum, unless the enum already has a `repr`.
+/// * It replaces each `#[event(internal)]` with `#[serde(skip)]` and
+///   `#[facet(skip)]`. The bridge then cannot deserialize the variant, and type
+///   generation does not emit it.
+/// * It marks each field of an internal variant `#[facet(opaque)]`. The field
+///   type then does not need to implement `Facet`.
+///
+/// Put `#[event]` above the other `derive` attributes of the enum. Do not
+/// also derive `Facet`, `Serialize` or `Deserialize`. The macro gives a
+/// compile error if a `derive` below it names one of these traits. Other
+/// `#[facet(..)]` and `#[serde(..)]` attributes on the enum stay as they are.
+///
+/// ```rust
+/// use crux_core::macros::event;
+///
+/// /// The result of an operation. It does not implement `Facet` or `serde`.
+/// #[derive(Debug)]
+/// pub struct SaveResult(Result<(), String>);
+///
+/// #[event]
+/// #[derive(Debug)]
+/// pub enum Event {
+///     Increment,
+///     Decrement,
+///     #[event(internal)]
+///     Saved(SaveResult),
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn event(args: TokenStream, input: TokenStream) -> TokenStream {
+    event::macro_impl::event_impl(&args.into(), input.into()).into()
 }
 
 /// Implements `crux_core::capability::Operation` for a struct, declaring what
