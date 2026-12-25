@@ -8,8 +8,6 @@ shell-side types (and the `Core` class that drives them).
 
 Here's the whole counter, in `shared/src/app.rs`:
 
-`shared/src/app.rs`:
-
 ```rust,noplayground
 {{#include ../../../examples/counter/shared/src/app.rs:app}}
 ```
@@ -43,8 +41,6 @@ The shells reach the core through a `CoreFfi` type, which BoltFFI exports from
 `shared/src/ffi.rs`. It takes and returns bytes, and you will rarely need to
 change it:
 
-`shared/src/ffi.rs`:
-
 ```rust,noplayground
 {{#include ../../../examples/counter/shared/src/ffi.rs}}
 ```
@@ -61,8 +57,6 @@ BoltFFI reads `shared/boltffi.toml` to find out where to put each shell's
 bindings. The example's is a good starting point, and
 [Part I](../part-1/shell.md#the-boltffi-config-file) explains what each table
 does:
-
-`shared/boltffi.toml`:
 
 ```toml
 {{#include ../../../examples/counter/shared/boltffi.toml}}

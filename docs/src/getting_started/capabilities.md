@@ -19,8 +19,6 @@ Server-Sent Events are a _local_ capability of this app: a stream operation
 declared in `shared/src/sse.rs`, which the shell answers with a `Chunk` per
 batch of bytes it reads, then `Done`:
 
-`shared/src/sse.rs`:
-
 ```rust,noplayground
 {{#include ../../../examples/counter-http/shared/src/sse.rs:operation}}
 ```

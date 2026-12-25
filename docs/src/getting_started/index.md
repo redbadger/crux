@@ -109,9 +109,7 @@ cargo new --lib shared
 ```
 
 The library's manifest, at `/shared/Cargo.toml`, should look something like the
-following,
-
-`/shared/Cargo.toml`:
+following:
 
 ```toml
 [package]

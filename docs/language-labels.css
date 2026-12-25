@@ -43,5 +43,5 @@ pre > code.language-yaml::before { content: "YAML"; }
 pre > code.language-xml::before { content: "XML"; }
 pre > code.language-html::before { content: "HTML"; }
 pre > code.language-makefile::before { content: "Makefile"; }
-pre > code.language-sh::before { content: "Shell"; }
-pre > code.language-bash::before { content: "Shell"; }
+pre > code.language-sh::before { content: "Terminal"; }
+pre > code.language-bash::before { content: "Terminal"; }

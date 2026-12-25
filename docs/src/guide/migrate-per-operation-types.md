@@ -179,8 +179,6 @@ pub fn fetch<Ef, Ev>(key: impl Into<String>)
 After, each operation is its own type and the narrow response types it already
 had become its output:
 
-After:
-
 ```rust,ignore
 #[derive(Operation, Facet, Clone, Debug, Serialize, Deserialize)]
 #[operation(request, output = SecretFetchResponse)]
@@ -473,10 +471,10 @@ private processEffect(id: number, effect: Effect) {
 }
 ```
 
-After: a handler with one method per operation, and the generated Core:
+After: a handler with one method per operation, and the generated `Core`, which
+owns the loop and the bridge to the wasm module:
 
 ```typescript
-// owning the loop and the bridge to the wasm module
 export class NotesHandler implements EffectHandler {
   constructor(/* the refs the handlers need */) {}
 
@@ -529,10 +527,10 @@ func processEffect(_ request: Request) {
 }
 ```
 
-After: a handler with one method per operation, and the generated Core:
+After: a handler with one method per operation, and the generated `Core`, which
+owns the loop and the bridge to `CoreFfi`:
 
 ```swift
-// owning the loop and the bridge to CoreFfi
 @MainActor public final class WeatherHandler {
     let keyValueStore: KeyValueStore
     var activeTimers: [UInt64: Task<Void, Never>] = [:]
