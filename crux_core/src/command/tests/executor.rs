@@ -1,7 +1,11 @@
 use std::{
     future::{self, Future},
+    hint::black_box,
     pin::Pin,
-    task::Poll,
+    sync::mpsc::{self, TryRecvError},
+    task::{Poll, Waker},
+    thread,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -75,6 +79,98 @@ fn tasks_which_wake_themselves_and_drop_wakers_are_not_evicted() {
     assert_eq!(cmd.events().next(), Some(Event::Count(0)));
 
     assert!(cmd.is_done());
+}
+
+/// Hands its waker to another thread on every poll, until the time budget is spent.
+struct WakeElsewhere {
+    wakers: mpsc::Sender<Waker>,
+    finish_at: Instant,
+}
+
+impl Future for WakeElsewhere {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Self::Output> {
+        if Instant::now() >= self.finish_at {
+            return Poll::Ready(());
+        }
+
+        self.wakers
+            .send(cx.waker().clone())
+            .expect("the waking thread should be running");
+
+        Poll::Pending
+    }
+}
+
+/// Runs one task that another thread wakes repeatedly until `finish_at`. The task sends
+/// an event when it completes, so the result is `None` if the executor evicted it.
+fn run_task_woken_elsewhere(finish_at: Instant) -> Option<Event> {
+    const MAX_DELAY: u32 = 64;
+    const STALLED: Duration = Duration::from_secs(30);
+
+    thread::scope(|scope| {
+        let (wakers, received) = mpsc::channel::<Waker>();
+
+        // The thread stops when the task drops its `Sender`.
+        scope.spawn(move || {
+            let mut delays = (0..MAX_DELAY).cycle();
+            loop {
+                match received.try_recv() {
+                    Ok(waker) => {
+                        for step in 0..delays.next().unwrap_or_default() {
+                            black_box(step);
+                        }
+                        waker.wake();
+                    }
+                    Err(TryRecvError::Empty) => thread::yield_now(),
+                    Err(TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+
+        let mut cmd = Command::<Effect, Event>::new(|ctx| async move {
+            WakeElsewhere { wakers, finish_at }.await;
+            ctx.send_event(Event::Count(1));
+        });
+
+        loop {
+            let event = cmd.events().next();
+            if event.is_some() || cmd.is_done() {
+                return event;
+            }
+            assert!(
+                finish_at.elapsed() < STALLED,
+                "the task wasn't polled again after a wake"
+            );
+            thread::yield_now();
+        }
+    })
+}
+
+// A wake on another thread can land while the executor decides if a task is abandoned.
+// That window is a few nanoseconds long, so the test varies the delay before each wake
+// and runs several tasks in parallel. If no wake lands in the window, the test passes.
+// With separate reads of the flag and the reference count in `run_task`, the test fails
+// in about 9 runs out of 10 on a 14-core Mac.
+#[test]
+#[ignore = "the executor can evict a live task, see #577"]
+fn tasks_woken_from_another_thread_are_not_evicted() {
+    const TASKS: usize = 4;
+    const BUDGET: Duration = Duration::from_secs(1);
+
+    let finish_at = Instant::now() + BUDGET;
+
+    let events = thread::scope(|scope| {
+        [(); TASKS]
+            .map(|()| scope.spawn(move || run_task_woken_elsewhere(finish_at)))
+            .map(|task| task.join().expect("the task should not stall"))
+    });
+
+    assert!(
+        events.iter().all(|event| *event == Some(Event::Count(1))),
+        "the executor evicted a live task: {events:?}"
+    );
 }
 
 #[test]
