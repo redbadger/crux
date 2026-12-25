@@ -828,7 +828,6 @@ Three consequences for the build:
   generated `.csproj` references it. The counter's codegen does this:
 
   ```rust,ignore
-  // Rust
   BoltFfi::new()
       .csharp()
       .csharp_package("CounterApp.Shared.Ffi", "0.1.0") // `package_id` in boltffi.toml
