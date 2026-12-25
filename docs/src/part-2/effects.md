@@ -250,6 +250,67 @@ or stop work already handed to an external shell.
 
 There is more to the `async` effect API than we can or should cover here. Most of what you'd expect in async rust is supported – join handles, aborting tasks (and even Commands), spawning tasks and communicating between them, etc. Again, we recommend the [Command API docs](https://docs.rs/crux_core/latest/crux_core/command/index.html) for the full coverage.
 
+## Repeating timers
+
+`crux_time` has a repeating timer, `clock::Time::notify_every`. It returns a
+stream builder and a `TimerHandle`. The stream yields `TimerOutcome::Completed`
+once each period, so `then_send` sends your event on every tick:
+
+```rust,ignore
+use std::time::Duration;
+
+use crux_time::{TimerOutcome, clock::Time, operation};
+
+#[effect(facet_typegen)]
+pub enum Effect {
+    Render(RenderOperation),
+    TimeNotifyEvery(operation::NotifyEvery),
+    TimeClear(operation::ClearTimer),
+}
+
+// In `update`, where `model.timer` is an `Option<TimerHandle>`
+match event {
+    Event::Start => {
+        // Dropping a handle doesn't stop its timer, so clear the old one first.
+        if let Some(handle) = model.timer.take() {
+            handle.clear();
+        }
+        let (ticks, handle) = Time::notify_every(Duration::from_secs(1));
+        model.timer = Some(handle);
+        ticks.then_send(Event::Tick)
+    }
+    Event::Tick(TimerOutcome::Completed(_)) => {
+        model.seconds += 1;
+        render()
+    }
+    Event::Tick(TimerOutcome::Cleared) => Command::done(),
+    Event::Stop => {
+        if let Some(handle) = model.timer.take() {
+            handle.clear();
+        }
+        Command::done()
+    }
+}
+```
+
+Stop the timer with `TimerHandle::clear`. The core stops listening for ticks,
+sends the shell an `operation::ClearTimer` request, and ends the stream with
+`TimerOutcome::Cleared` once the shell has answered. Aborting the command that
+runs the stream also stops the ticks in the core, but it sends no `ClearTimer`,
+so a shell behind the FFI keeps its timer running. Prefer `clear`.
+
+For `operation::NotifyEvery`, the shell starts a repeating timer and resolves
+the request with the timer's `id` once per period. When a `ClearTimer` request
+for that `id` arrives, it stops the timer and answers with the `id`. A shell
+written in Rust also gets an error from the resolve once the core no longer
+listens, and can stop the timer then. A shell behind the FFI doesn't get that
+error, because the bridge ignores a late tick.
+
+You could also build a repeating timer as a loop of events, where handling each
+`Tick` starts the next `notify_after`. `notify_every` is better for this: one
+handle stops the whole series, and the time it takes to handle a tick isn't
+added to every period.
+
 ```admonish note title="Coming from an earlier version?"
 If your app still uses the old `Capabilities` API (a `caps` parameter on
 `update`), see [Migrating from Capabilities to Command](../guide/migrate-capabilities-to-command.md).
