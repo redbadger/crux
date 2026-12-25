@@ -15,7 +15,9 @@ and this project adheres to
   still compiled it. Swift now replaces `<package_name>` in the output directory,
   Kotlin and C# also replace the runtime (`com/novi` and `Facet/Runtime`), and
   TypeScript replaces the whole output directory. If you keep your own files in
-  one of these folders, move them out before you run type generation
+  one of these folders, move them out before you run type generation. If the
+  TypeScript output directory has files, but not the `package.json` of an
+  earlier run, type generation returns an error and doesn't delete anything
   ([#696](https://github.com/redbadger/crux/issues/696)).
 - **The generated Swift `EffectDispatcher` no longer has an unused `resolve`
   local when every effect is a notification.** Xcode warned about it

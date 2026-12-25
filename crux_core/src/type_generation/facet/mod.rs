@@ -690,6 +690,34 @@ fn empty_dir(path: &Path) -> Result<(), TypeGenError> {
     Ok(())
 }
 
+/// Empties the folder at `path`, which the npm package `package_name` replaces.
+///
+/// A folder with files must have the `package.json` of an earlier run. Without
+/// this check, a wrong output directory, for example the folder of the shell,
+/// loses the files of the user.
+fn empty_npm_package_dir(path: &Path, package_name: &str) -> Result<(), TypeGenError> {
+    fs::create_dir_all(path)?;
+    let has_files = fs::read_dir(path)?.next().is_some();
+    if has_files && !is_npm_package(path, package_name) {
+        return Err(TypeGenError::Generation(format!(
+            "the output directory `{}` is not empty, and it doesn't have the `package.json` of \
+             an earlier `{package_name}` package. TypeScript type generation deletes everything \
+             in its output directory, so choose a different directory, or empty this one",
+            path.display()
+        )));
+    }
+    empty_dir(path)
+}
+
+/// Whether the folder at `path` has a `package.json` with the name
+/// `package_name`.
+fn is_npm_package(path: &Path, package_name: &str) -> bool {
+    fs::read(path.join("package.json"))
+        .ok()
+        .and_then(|manifest| serde_json::from_slice::<serde_json::Value>(&manifest).ok())
+        .is_some_and(|manifest| manifest["name"] == package_name)
+}
+
 /// One target in the `exports` map of the generated TypeScript package.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
@@ -985,6 +1013,11 @@ impl CodeGenerator {
     /// `pnpm install` (for example a frozen install on CI), and
     /// `tsc --build` always emits the modules again.
     ///
+    /// If the output directory has files, it must also have a `package.json`
+    /// with the name `<package_name>`, which an earlier run writes. If it
+    /// doesn't, this function returns [`TypeGenError::Generation`] and doesn't
+    /// delete anything.
+    ///
     /// If [`BoltFfi`] names a TypeScript package, the `package.json` also
     /// depends on that package and on `@boltffi/runtime`, at
     /// [`DEFAULT_BOLTFFI_RUNTIME_VERSION`] or the version that
@@ -1017,7 +1050,7 @@ impl CodeGenerator {
         // Remove the package of an earlier run. A module that this run does
         // not write must not stay, a stale lockfile fails a frozen install,
         // and a stale build info file can make `tsc --build` skip the emit.
-        empty_dir(output_dir)?;
+        empty_npm_package_dir(output_dir, &config.package_name)?;
 
         let mut installer = typescript::Installer::new(&config.package_name, output_dir)
             .typescript_version(&self.typescript_version)

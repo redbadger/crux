@@ -287,6 +287,11 @@ own files in these folders:
 - **C#**: the folder of the package, and `Facet/Runtime`
 - **TypeScript**: the whole output directory
 
+For TypeScript, a wrong output directory could delete the files of your shell.
+If the directory has files, but not the `package.json` of an earlier run, type
+generation returns an error and doesn't delete anything. Choose a different
+directory, or empty this one.
+
 The `package.json` of the package has `typescript` as its dev dependency, with
 the range `^7.0.2`. Type generation builds the package with this TypeScript
 version. To use a different range, for example the range that your web shell

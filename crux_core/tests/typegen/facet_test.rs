@@ -532,16 +532,50 @@ fn a_csharp_run_removes_the_files_of_an_earlier_run() {
 #[test]
 fn a_typescript_run_removes_the_files_of_an_earlier_run() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
+    let generate = || {
+        generator()
+            .typescript(&Config::builder("shared_types", dir.path().join("types")).build())
+            .expect("typescript type generation should succeed");
+    };
+    generate();
     assert_run_removes(
         dir.path(),
         &["types/old.ts", "types/serde/old.ts"],
         &["pkg/package.json"],
-        || {
-            generator()
-                .typescript(&Config::builder("shared_types", dir.path().join("types")).build())
-                .expect("typescript type generation should succeed");
-        },
+        generate,
     );
+}
+
+/// The output directory can be wrong, for example the folder of the shell. A
+/// run must not delete the files in it.
+#[test]
+fn a_typescript_run_keeps_a_folder_that_is_not_its_own() {
+    for manifest in [None, Some(r#"{ "name": "my-shell" }"#), Some("not json")] {
+        let dir = tempfile::tempdir().expect("should create a temp dir");
+        if let Some(manifest) = manifest {
+            fs::write(dir.path().join("package.json"), manifest)
+                .expect("should write the manifest");
+        }
+        assert_run_removes(dir.path(), &[], &["src/page.tsx"], || {
+            let error = generator()
+                .typescript(&Config::builder("shared_types", dir.path()).build())
+                .expect_err("should not replace the folder");
+            let TypeGenError::Generation(message) = error else {
+                panic!("expected `Generation`, got {error:?}");
+            };
+            assert!(
+                message.contains(&dir.path().display().to_string()),
+                "{message}"
+            );
+        });
+        assert_eq!(
+            fs::read_to_string(dir.path().join("package.json"))
+                .ok()
+                .as_deref(),
+            manifest
+        );
+        assert!(!dir.path().join("app.ts").exists());
+    }
 }
 
 /// A run that takes the runtime from an external package does not write it, so
