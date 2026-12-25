@@ -750,7 +750,7 @@ Whatever the RFC ends up as, a few habits will make the move easier:
 - give every operation a kind;
 - write bounds against `operation::{Notify, Request, Stream}`, and read
   `Op::Output`;
-- avoid reading `Op::KIND` unless you have to, as a middleware or router of
+- avoid reading `Op::KIND` unless you have to, as an effect handler of
   your own generic over `Operation` might.
 
 This guide will be updated once the next breaking release is settled.

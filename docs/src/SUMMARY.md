@@ -39,7 +39,6 @@
 # Part III - Advanced topics
 
 1. [Effect router](./part-3/effect-router.md)
-1. [Middleware](./part-3/middleware.md)
 1. [Other platforms](./part-3/platforms.md)
    1. [TypeScript and React Router](./part-3/platforms/react-router.md)
    1. [Rust and Yew](./part-3/platforms/yew.md)
@@ -58,6 +57,7 @@
 1. [Migrating crux_http to native http types](./guide/migrate-crux-http.md)
 1. [Handling crux_http rejections](./guide/http-rejections.md)
 1. [Migrating to per-operation types](./guide/migrate-per-operation-types.md)
+1. [Moving from middleware to the effect router](./guide/migrate-middleware.md)
 1. [Migrating from Capabilities to Command](./guide/migrate-capabilities-to-command.md)
 
 # RFCs
