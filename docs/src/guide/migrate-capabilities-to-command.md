@@ -19,7 +19,6 @@ parts to the migration:
 Here's what the end state looks like:
 
 ```rust,ignore
-// Rust
 impl crux_core::App for App {
     type Event = Event;
     type Model = Model;
