@@ -1,10 +1,10 @@
-use std::fs;
+use std::{fs, path::Path};
 
 use crux_core::{
     OperationKind,
     type_generation::facet::{
         BoltFfi, Config, DEFAULT_BOLTFFI_RUNTIME_VERSION, DEFAULT_TYPESCRIPT_VERSION, Export,
-        Format, PackageLocation, TypeGenError, TypeRegistry,
+        ExternalPackage, Format, PackageLocation, TypeGenError, TypeRegistry,
     },
 };
 
@@ -458,6 +458,126 @@ fn the_generated_typescript_package_exports_its_modules() {
     }
 }
 
+/// Writes each of `files` under `dir`, runs `generate`, and asserts which of
+/// them are still there.
+fn assert_run_removes(dir: &Path, removed: &[&str], kept: &[&str], generate: impl FnOnce()) {
+    for file in removed.iter().chain(kept) {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().expect("should have a parent"))
+            .expect("should create the folder");
+        fs::write(path, "not a source file").expect("should write the file");
+    }
+    generate();
+    for file in removed {
+        assert!(!dir.join(file).exists(), "{file} should be removed");
+    }
+    for file in kept {
+        assert!(dir.join(file).exists(), "{file} should stay");
+    }
+}
+
+#[test]
+fn a_swift_run_removes_the_files_of_an_earlier_run() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    assert_run_removes(
+        dir.path(),
+        &[
+            "App/Sources/App/FfiBridge.swift",
+            "App/Sources/Old/Old.swift",
+        ],
+        &["Shared/Package.swift"],
+        || {
+            generator()
+                .swift(&Config::builder("App", dir.path()).build())
+                .expect("swift type generation should succeed");
+        },
+    );
+    assert!(dir.path().join("App/Sources/App/App.swift").exists());
+}
+
+#[test]
+fn a_kotlin_run_removes_the_files_of_an_earlier_run() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    assert_run_removes(
+        dir.path(),
+        &["com/example/shared/Old.kt", "com/novi/serde/Old.kt"],
+        &["com/example/other/Other.kt"],
+        || {
+            generator()
+                .kotlin(&Config::builder("com.example.shared", dir.path()).build())
+                .expect("kotlin type generation should succeed");
+        },
+    );
+    assert!(dir.path().join("com/novi/serde/Serializer.kt").exists());
+}
+
+#[test]
+fn a_csharp_run_removes_the_files_of_an_earlier_run() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    assert_run_removes(
+        dir.path(),
+        &["Example/Shared/Old.cs", "Facet/Runtime/Serde/Old.cs"],
+        &["Example/Other/Other.cs"],
+        || {
+            generator()
+                .csharp(&Config::builder("Example.Shared", dir.path()).build())
+                .expect("c# type generation should succeed");
+        },
+    );
+    assert!(dir.path().join("Facet/Runtime/Serde/Unit.cs").exists());
+}
+
+/// `tsc` compiles every module in the folder, so this run also fails if
+/// `old.ts` stays.
+#[test]
+fn a_typescript_run_removes_the_files_of_an_earlier_run() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    assert_run_removes(
+        dir.path(),
+        &["types/old.ts", "types/serde/old.ts"],
+        &["pkg/package.json"],
+        || {
+            generator()
+                .typescript(&Config::builder("shared_types", dir.path().join("types")).build())
+                .expect("typescript type generation should succeed");
+        },
+    );
+}
+
+/// A run that takes the runtime from an external package does not write it, so
+/// a runtime that is there is not its own.
+#[test]
+fn a_run_with_an_external_runtime_leaves_the_runtime_folder() {
+    let external = || ExternalPackage {
+        for_namespace: "serde".to_string(),
+        location: PackageLocation::Path("../serde".to_string()),
+        module_name: None,
+        version: None,
+    };
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    assert_run_removes(
+        dir.path(),
+        &[],
+        &["com/novi/serde/Other.kt", "Facet/Runtime/Serde/Other.cs"],
+        || {
+            generator()
+                .kotlin(
+                    &Config::builder("com.example.shared", dir.path())
+                        .reference(external())
+                        .build(),
+                )
+                .expect("kotlin type generation should succeed");
+            generator()
+                .csharp(
+                    &Config::builder("Example.Shared", dir.path())
+                        .reference(external())
+                        .build(),
+                )
+                .expect("c# type generation should succeed");
+        },
+    );
+}
+
 /// `typescript_version` sets the range of the `typescript` dev dependency,
 /// and `tsc` from that range builds the package.
 #[test]
@@ -513,21 +633,31 @@ fn the_generated_typescript_type_checks() {
         .expect("tsc should type-check the generated module");
 }
 
+/// Writes a stub of the `shared` package that `boltffi pack wasm` makes, with
+/// `declarations` as its types.
+fn write_stub_wasm_package(pkg: &Path, declarations: &str) {
+    fs::create_dir_all(pkg).expect("should create the stub package");
+    fs::write(
+        pkg.join("package.json"),
+        r#"{ "name": "shared", "version": "0.1.0", "main": "./shared.js", "types": "./shared.d.ts" }"#,
+    )
+    .expect("should write the stub manifest");
+    fs::write(pkg.join("shared.js"), "module.exports = {};\n")
+        .expect("should write the stub module");
+    fs::write(pkg.join("shared.d.ts"), declarations).expect("should write the stub declarations");
+}
+
 /// A package `tsc` rejects fails generation, rather than surfacing only in
-/// the shell's build. The installer leaves other files in the output
-/// directory alone, and the tsconfig includes every `.ts` file in it, so a
-/// file that does not type-check is enough.
+/// the shell's build. The generated module uses `CoreFfi` from the `BoltFFI`
+/// package, so a package without it is enough.
 #[test]
 fn typescript_fails_when_tsc_rejects_the_package() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
-    fs::write(
-        dir.path().join("broken.ts"),
-        "export const broken: number = \"not a number\";\n",
-    )
-    .expect("should write a file that does not type-check");
+    write_stub_wasm_package(&dir.path().join("pkg"), "export {};\n");
 
     let error = generator()
-        .typescript(&Config::builder("shared_types", dir.path()).build())
+        .boltffi(BoltFfi::new().typescript("shared", PackageLocation::Path("../pkg".into())))
+        .typescript(&Config::builder("shared_types", dir.path().join("types")).build())
         .expect_err("tsc should reject the package");
 
     match error {
@@ -756,25 +886,15 @@ fn generates_csharp_ffi_bridge() {
 #[test]
 fn generates_typescript_ffi_bridge() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
-    let pkg = dir.path().join("pkg");
-    fs::create_dir_all(&pkg).expect("should create the stub package");
-    fs::write(
-            pkg.join("package.json"),
-            r#"{ "name": "shared", "version": "0.1.0", "main": "./shared.js", "types": "./shared.d.ts" }"#,
-        )
-        .expect("should write the stub manifest");
-    fs::write(pkg.join("shared.js"), "module.exports = {};\n")
-        .expect("should write the stub module");
-    fs::write(
-        pkg.join("shared.d.ts"),
+    write_stub_wasm_package(
+        &dir.path().join("pkg"),
         "export declare class CoreFfi {\n\
              \x20 static new(): CoreFfi;\n\
              \x20 update(event: Uint8Array): Uint8Array;\n\
              \x20 resolve(id: number, output: Uint8Array): Uint8Array;\n\
              \x20 view(): Uint8Array;\n\
              }\n",
-    )
-    .expect("should write the stub declarations");
+    );
 
     let types = dir.path().join("types");
     generator()

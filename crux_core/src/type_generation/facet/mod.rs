@@ -672,6 +672,24 @@ fn remove_if_present(path: &Path) -> Result<(), TypeGenError> {
     }
 }
 
+/// Whether the installer writes the serialization runtime. It does not if an
+/// external package provides the `serde` namespace.
+fn writes_runtime(config: &Config) -> bool {
+    !config
+        .external_packages
+        .iter()
+        .any(|package| package.for_namespace == "serde")
+}
+
+/// Makes the folder at `path` if there is none, and removes everything in it.
+fn empty_dir(path: &Path) -> Result<(), TypeGenError> {
+    fs::create_dir_all(path)?;
+    for entry in fs::read_dir(path)? {
+        remove_if_present(&entry?.path())?;
+    }
+    Ok(())
+}
+
 /// One target in the `exports` map of the generated TypeScript package.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
@@ -803,6 +821,10 @@ impl CodeGenerator {
     /// # Ok::<(), crux_core::type_generation::facet::TypeGenError>(())
     /// ```
     ///
+    /// Before it generates, this function deletes everything in the
+    /// `<package_name>` folder of the output directory, so keep your own files
+    /// out of it.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn swift(&self, config: &Config) -> Result<(), TypeGenError> {
@@ -810,7 +832,8 @@ impl CodeGenerator {
         self.check_boltffi()?;
         let path = config.out_dir.join(&config.package_name);
 
-        fs::create_dir_all(&path)?;
+        // remove the package of an earlier run, so that no file stays that this run does not write
+        empty_dir(&path)?;
 
         let mut installer = swift::Installer::new(&config.package_name, &path)
             .plugin(BincodePlugin)
@@ -843,6 +866,11 @@ impl CodeGenerator {
     /// # Ok::<(), crux_core::type_generation::facet::TypeGenError>(())
     /// ```
     ///
+    /// Before it generates, this function deletes the folder of the package
+    /// and the folder of the runtime (`com/novi`) in the output directory, so
+    /// keep your own files out of them. The runtime folder stays if an external
+    /// package provides the runtime.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn kotlin(&self, config: &Config) -> Result<(), TypeGenError> {
@@ -854,6 +882,9 @@ impl CodeGenerator {
 
         // remove any existing generated shared types, this ensures that we remove no longer used types
         fs::remove_dir_all(config.out_dir.join(&package_path)).unwrap_or(());
+        if writes_runtime(config) {
+            remove_if_present(&config.out_dir.join("com/novi"))?;
+        }
 
         // The shell compiles the generated sources in its own Gradle module,
         // so the installer does not write a `build.gradle.kts`. Kotlin 2.4
@@ -892,6 +923,11 @@ impl CodeGenerator {
     /// # Ok::<(), crux_core::type_generation::facet::TypeGenError>(())
     /// ```
     ///
+    /// Before it generates, this function deletes the folder of the package
+    /// and the folder of the runtime (`Facet/Runtime`) in the output directory,
+    /// so keep your own files out of them. The runtime folder stays if an
+    /// external package provides the runtime.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn csharp(&self, config: &Config) -> Result<(), TypeGenError> {
@@ -903,6 +939,9 @@ impl CodeGenerator {
 
         // remove any existing generated shared types, this ensures that we remove no longer used types
         fs::remove_dir_all(config.out_dir.join(&package_path)).unwrap_or(());
+        if writes_runtime(config) {
+            remove_if_present(&config.out_dir.join("Facet/Runtime"))?;
+        }
 
         let mut installer = csharp::Installer::new(&config.package_name, &config.out_dir)
             .plugin(BincodePlugin)
@@ -940,9 +979,9 @@ impl CodeGenerator {
     /// `<package>/serde` and `<package>/<module>` for each other generated
     /// module.
     ///
-    /// Before it generates, this function deletes the `node_modules`
-    /// folder, `pnpm-lock.yaml` and `tsconfig.tsbuildinfo` in the output
-    /// directory. Then a lockfile from an earlier build cannot stop
+    /// Before it generates, this function deletes everything in the output
+    /// directory, so keep your own files out of it. Then no module of an
+    /// earlier run stays, a lockfile from an earlier build cannot stop
     /// `pnpm install` (for example a frozen install on CI), and
     /// `tsc --build` always emits the modules again.
     ///
@@ -973,15 +1012,12 @@ impl CodeGenerator {
                     .to_string(),
             ));
         }
-        fs::create_dir_all(&config.out_dir)?;
         let output_dir = &config.out_dir;
 
-        // Remove what `pnpm install` and `tsc --build` made in an earlier
-        // build. A stale lockfile fails a frozen install, and a stale build
-        // info file can make `tsc --build` skip the emit.
-        remove_if_present(&output_dir.join("node_modules"))?;
-        remove_if_present(&output_dir.join("pnpm-lock.yaml"))?;
-        remove_if_present(&output_dir.join("tsconfig.tsbuildinfo"))?;
+        // Remove the package of an earlier run. A module that this run does
+        // not write must not stay, a stale lockfile fails a frozen install,
+        // and a stale build info file can make `tsc --build` skip the emit.
+        empty_dir(output_dir)?;
 
         let mut installer = typescript::Installer::new(&config.package_name, output_dir)
             .typescript_version(&self.typescript_version)

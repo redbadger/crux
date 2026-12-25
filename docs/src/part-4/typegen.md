@@ -278,10 +278,14 @@ map in its `package.json` lists the paths that a shell can import:
 - `<package>/<module>` for each generated module, for example
   `shared_types/app` when the shell installs the package as `shared_types`
 
-Before each run, type generation deletes `node_modules`, `pnpm-lock.yaml` and
-`tsconfig.tsbuildinfo` in the output directory. A lockfile from an earlier
-build then cannot stop `pnpm install`, and `tsc` always compiles the new
-sources.
+Before each run, type generation deletes the output of the run before, so a
+file that it no longer writes does not stay in the shell build. Do not keep your
+own files in these folders:
+
+- **Swift**: `<package_name>` in the output directory
+- **Kotlin**: the folder of the package, and `com/novi`
+- **C#**: the folder of the package, and `Facet/Runtime`
+- **TypeScript**: the whole output directory
 
 The `package.json` of the package has `typescript` as its dev dependency, with
 the range `^7.0.2`. Type generation builds the package with this TypeScript
