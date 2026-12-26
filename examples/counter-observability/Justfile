@@ -1,0 +1,35 @@
+mod lib '../../lib.just'
+
+default: dev
+
+# checks required tools
+doctor:
+    just cli/doctor
+
+# local development workflow
+dev:
+    just cli/dev
+
+# fix formatting
+fix:
+    just cli/fix
+
+# check formatting and lint
+check:
+    just cli/check
+
+# clean build artefacts
+clean:
+    just cli/clean
+
+# record the sample session
+trace:
+    just cli/trace
+
+# update pnpm dependencies in all pnpm shells (this example has none)
+update-pnpm-deps:
+    @echo "  No pnpm shells"
+
+# CI workflow
+ci:
+    just cli/ci

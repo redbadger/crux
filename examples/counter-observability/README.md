@@ -9,8 +9,8 @@ To reproduce the sample trace, run from this directory:
 just trace
 ```
 
-This plays the checked-in `session.txt` through the local shell and writes
-`output/session.json`. Open it using **Open trace file** at
+This plays the checked-in `cli/session.txt` through the local shell and writes
+`cli/output/session.json`. Open it using **Open trace file** at
 <https://ui.perfetto.dev>. The scenario is repeatable; recorded timings vary
 between runs. Generated output is ignored by version control.
 
