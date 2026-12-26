@@ -113,7 +113,7 @@ Http::get(API_URL)
     .then_send(Event::ReceivedResponse),
 ```
 
-This code is using a HTTP capability and its API up to the `.build()` call which returns a `CommandBuilder`. This is a lot like a `Future` – its type carries the output type, and it represents the eventual result of the effect. The difference is that it can be converted either into a `Command` or into a `Future` to be used in an `async` context. In this case, the `.then_send` part is building the command by binding it to an Event to send the output of the request back to the app.
+This code is using a HTTP capability and its API up to the `.build()` call which returns a `command::RequestBuilder`. This is a lot like a `Future` – its type carries the output type, and it represents the eventual result of the effect. The difference is that it can be converted either into a `Command` or into a `Future` to be used in an `async` context. In this case, the `.then_send` part is building the command by binding it to an Event to send the output of the request back to the app.
 
 Here's an example of the same from the Weather app:
 
