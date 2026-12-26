@@ -264,7 +264,7 @@ fn dev_dependencies_of_root_crates_do_not_count() {
 }
 
 #[test]
-fn dependencies_through_other_crates_count() {
+fn dependencies_through_other_packages_count() {
     assert!(graph().uses("counter", "crux_macros"));
     assert_eq!(selected(&["crux_macros/src/lib.rs"]), EVERYTHING);
 }
@@ -304,13 +304,135 @@ fn the_reasons_name_each_cause() {
     );
 }
 
+/// The example `outer` nests the package `inner/part`. That package uses
+/// `inner/base`, which uses `crux_kv`.
+fn nested_graph() -> Graph {
+    let examples = BTreeMap::from([
+        (
+            "inner".to_owned(),
+            metadata(&[
+                (
+                    "examples/inner/part",
+                    &[
+                        (None, "examples/inner/base"),
+                        (Some("dev"), "examples/inner/test_support"),
+                        (Some("dev"), "crux_http"),
+                    ],
+                ),
+                ("examples/inner/base", &[(None, "crux_kv")]),
+                ("examples/inner/test_support", &[]),
+                ("examples/inner/tui", &[(None, "examples/inner/part")]),
+            ]),
+        ),
+        (
+            "outer".to_owned(),
+            metadata(&[("examples/outer/app", &[(None, "examples/inner/part")])]),
+        ),
+        (
+            "tested".to_owned(),
+            metadata(&[(
+                "examples/tested/app",
+                &[(Some("dev"), "examples/inner/base")],
+            )]),
+        ),
+    ]);
+    Graph::new(Path::new(REPO), &root(), &examples).unwrap()
+}
+
+#[test]
+fn an_example_uses_packages_of_another_example() {
+    let graph = nested_graph();
+    let selected = |file: &str| {
+        let entries = discover(&[
+            "examples/inner/part/Justfile",
+            "examples/inner/part/boltffi.toml",
+            "examples/inner/tui/Justfile",
+            "examples/outer/app/Justfile",
+            "examples/outer/app/boltffi.toml",
+            "examples/outer/apple/Justfile",
+            "examples/tested/app/Justfile",
+            "examples/tested/app/boltffi.toml",
+        ]);
+        let selection = select(
+            &[file.to_owned()],
+            &graph,
+            &entries.unwrap(),
+            Options::default(),
+        );
+        let mut names: Vec<_> = selection.jobs.values().flatten().map(name).collect();
+        names.sort();
+        names
+    };
+    let inner = ["inner/part", "inner/tui"];
+    let outer = ["outer/app", "outer/apple"];
+    let tested = ["tested/app"];
+
+    // A direct dependency.
+    assert_eq!(
+        selected("examples/inner/part/src/lib.rs"),
+        [&inner[..], &outer].concat()
+    );
+    // A dependency of the nested package, and a dev-dependency of `tested`.
+    assert_eq!(
+        selected("examples/inner/base/src/lib.rs"),
+        [&inner[..], &outer, &tested].concat()
+    );
+    // The top of an example has the `Cargo.toml` of the workspace.
+    assert_eq!(
+        selected("examples/inner/Cargo.toml"),
+        [&inner[..], &outer, &tested].concat()
+    );
+    // A shell that no other example uses.
+    assert_eq!(selected("examples/inner/tui/src/main.rs"), ["inner/tui"]);
+    // A dev-dependency of the nested package.
+    assert_eq!(selected("examples/inner/test_support/src/lib.rs"), inner);
+    // The dependency does not go in the other direction.
+    assert_eq!(selected("examples/outer/app/src/lib.rs"), outer);
+    // A root crate that is used through the nested package.
+    assert_eq!(
+        selected("crux_kv/src/lib.rs"),
+        [&inner[..], &outer, &tested].concat()
+    );
+    // A root crate that is only a dev-dependency of the nested package.
+    assert_eq!(selected("crux_http/src/lib.rs"), inner);
+}
+
+#[test]
+fn two_examples_can_use_packages_of_each_other() {
+    let examples = BTreeMap::from([
+        (
+            "a".to_owned(),
+            metadata(&[
+                ("examples/a/app", &[(None, "examples/b/part")]),
+                ("examples/a/part", &[(None, "crux_kv")]),
+            ]),
+        ),
+        (
+            "b".to_owned(),
+            metadata(&[
+                ("examples/b/app", &[(None, "examples/a/part")]),
+                ("examples/b/part", &[(None, "crux_http")]),
+            ]),
+        ),
+    ]);
+    let graph = Graph::new(Path::new(REPO), &root(), &examples).unwrap();
+    let dependents = |example, file| graph.dependents(example, file).collect::<Vec<_>>();
+    assert_eq!(dependents("a", "examples/a/part/src/lib.rs"), ["b"]);
+    assert_eq!(dependents("b", "examples/b/part/src/lib.rs"), ["a"]);
+    assert_eq!(dependents("a", "examples/a/app/src/lib.rs"), NOTHING);
+    for example in ["a", "b"] {
+        assert!(graph.uses(example, "crux_http"), "{example}");
+        assert!(graph.uses(example, "crux_kv"), "{example}");
+    }
+}
+
 #[test]
 fn an_unknown_path_dependency_is_an_error() {
-    let example = |dependency| {
+    let build = |dependency| {
         let package = ("examples/a/shared", &[(None, dependency)][..]);
-        BTreeMap::from([("a".to_owned(), metadata(&[package]))])
+        let examples = BTreeMap::from([("a".to_owned(), metadata(&[package]))]);
+        Graph::new(Path::new(REPO), &root(), &examples)
     };
-    let build = |dependency| Graph::new(Path::new(REPO), &root(), &example(dependency));
     assert!(build("crux_core").is_ok());
     assert!(build("examples/b/shared").is_err());
 }

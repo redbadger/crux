@@ -1,4 +1,4 @@
-//! The path dependencies between the root crates and the examples.
+//! The path dependencies of the examples.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -25,113 +25,127 @@ struct Dependency {
     path: Option<PathBuf>,
 }
 
-/// Which root crates each example uses.
+/// Which packages each example uses.
 ///
-/// A root crate is identified by its directory, relative to the repository.
+/// A package is identified by its directory, relative to the repository.
 #[derive(Debug)]
 pub struct Graph {
-    /// The direct dependencies of each root crate.
-    crates: BTreeMap<String, BTreeSet<String>>,
-    /// The root crates on which each example depends directly.
-    examples: BTreeMap<String, BTreeSet<String>>,
+    /// The packages of the root workspace.
+    crates: BTreeSet<String>,
+    /// All packages on which each example depends, directly or through other
+    /// packages. They are root crates or packages of the examples.
+    uses: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Graph {
     /// Builds the graph from the metadata of the root workspace and of each
     /// example workspace.
     ///
-    /// Every kind of dependency counts for the packages of an example, because
-    /// CI runs their tests. The dev-dependencies of a root crate do not count,
-    /// because cargo does not build them for a dependent. `crux_core` has
-    /// dev-dependencies on `crux_http`, `crux_kv` and `crux_time`. If they
+    /// Every kind of dependency counts for the packages of the example itself,
+    /// because CI runs their tests. The dev-dependencies of any other package do
+    /// not count, because cargo does not build them for a dependent. `crux_core`
+    /// has dev-dependencies on `crux_http`, `crux_kv` and `crux_time`. If they
     /// counted, a change in `crux_http` would select every example.
     ///
     /// # Errors
     ///
-    /// Returns an error if a path dependency is not a package of the root
-    /// workspace or of the same example. The graph cannot tell which entries
-    /// such a dependency affects.
+    /// Returns an error if a path dependency is not a package of one of the
+    /// workspaces. The graph cannot tell which entries such a dependency affects.
     pub fn new(
         repo: &Path,
         root: &Metadata,
         examples: &BTreeMap<String, Metadata>,
     ) -> Result<Self, String> {
-        let root_dirs = package_dirs(repo, root)?;
-
-        let mut crates = BTreeMap::new();
-        for package in &root.packages {
-            let mut dependencies = BTreeSet::new();
-            for dependency in &package.dependencies {
-                if dependency.kind.as_deref() == Some("dev") {
-                    continue;
-                }
-                if let Some(path) = &dependency.path {
-                    let dir = relative(repo, path)?;
-                    if !root_dirs.contains(&dir) {
-                        return Err(format!("a root crate has the unknown dependency `{dir}`"));
-                    }
-                    dependencies.insert(dir);
-                }
-            }
-            crates.insert(package_dir(repo, package)?, dependencies);
+        // The dependencies that cargo builds for a dependent of each package.
+        let mut packages = BTreeMap::new();
+        for package in examples.values().chain([root]).flat_map(|m| &m.packages) {
+            packages.insert(
+                package_dir(repo, package)?,
+                path_dependencies(repo, package, false)?,
+            );
         }
 
-        let mut used = BTreeMap::new();
+        let mut uses = BTreeMap::new();
         for (example, metadata) in examples {
-            let own_dirs = package_dirs(repo, metadata)?;
-            let mut dependencies = BTreeSet::new();
-            for dependency in metadata.packages.iter().flat_map(|p| &p.dependencies) {
-                if let Some(path) = &dependency.path {
-                    let dir = relative(repo, path)?;
-                    if root_dirs.contains(&dir) {
-                        dependencies.insert(dir);
-                    } else if !own_dirs.contains(&dir) {
-                        return Err(format!(
-                            "the example `{example}` has the unknown dependency `{dir}`"
-                        ));
-                    }
+            let mut next = Vec::new();
+            for package in &metadata.packages {
+                next.extend(path_dependencies(repo, package, true)?);
+            }
+            let mut seen = BTreeSet::new();
+            while let Some(dir) = next.pop() {
+                let dependencies = packages.get(&dir).ok_or_else(|| {
+                    format!("the example `{example}` uses the unknown package `{dir}`")
+                })?;
+                if seen.insert(dir) {
+                    next.extend(dependencies.iter().cloned());
                 }
             }
-            used.insert(example.clone(), dependencies);
+            uses.insert(example.clone(), seen);
         }
 
-        Ok(Self {
-            crates,
-            examples: used,
-        })
+        let crates = root
+            .packages
+            .iter()
+            .map(|package| package_dir(repo, package))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { crates, uses })
     }
 
     /// Finds the root crate that contains `file`. Returns the directory of the
     /// crate and the path of the file in that directory.
     pub fn crate_of<'a>(&'a self, file: &'a str) -> Option<(&'a str, &'a str)> {
-        self.crates.keys().find_map(|dir| {
-            let rest = file.strip_prefix(dir.as_str())?.strip_prefix('/')?;
-            Some((dir.as_str(), rest))
-        })
+        self.crates
+            .iter()
+            .find_map(|dir| Some((dir.as_str(), path_in(file, dir)?)))
     }
 
-    /// Tells if `example` depends on the root crate `dir`, directly or through
-    /// other root crates.
+    /// Tells if `example` depends on the package `dir`, directly or through
+    /// other packages.
     pub fn uses(&self, example: &str, dir: &str) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut next: Vec<&String> = self.examples.get(example).into_iter().flatten().collect();
-        while let Some(current) = next.pop() {
-            if current == dir {
-                return true;
-            }
-            if seen.insert(current) {
-                next.extend(self.crates.get(current).into_iter().flatten());
-            }
-        }
-        false
+        self.uses
+            .get(example)
+            .is_some_and(|used| used.contains(dir))
+    }
+
+    /// Finds the other examples that a change in a file of `example` affects.
+    ///
+    /// These examples depend on the package of `example` that contains the file.
+    /// A file at the top of `example` affects the dependents of all its
+    /// packages, because `Cargo.toml` is there.
+    pub fn dependents<'a>(
+        &'a self,
+        example: &'a str,
+        file: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        let example_dir = format!("examples/{example}");
+        let is_at_top = path_in(file, &example_dir).is_some_and(|rest| !rest.contains('/'));
+        self.uses
+            .iter()
+            .filter(move |(other, used)| {
+                *other != example
+                    && used.iter().any(|dir| {
+                        path_in(file, dir).is_some()
+                            || is_at_top && path_in(dir, &example_dir).is_some()
+                    })
+            })
+            .map(|(other, _)| other.as_str())
     }
 }
 
-fn package_dirs(repo: &Path, metadata: &Metadata) -> Result<BTreeSet<String>, String> {
-    metadata
-        .packages
+/// Returns the path of `file` in the directory `dir`, or `None` if the file is
+/// not in the directory.
+fn path_in<'a>(file: &'a str, dir: &str) -> Option<&'a str> {
+    file.strip_prefix(dir)?.strip_prefix('/')
+}
+
+/// Returns the directories of the path dependencies of `package`.
+fn path_dependencies(repo: &Path, package: &Package, dev: bool) -> Result<Vec<String>, String> {
+    package
+        .dependencies
         .iter()
-        .map(|package| package_dir(repo, package))
+        .filter(|dependency| dev || dependency.kind.as_deref() != Some("dev"))
+        .filter_map(|dependency| dependency.path.as_ref())
+        .map(|path| relative(repo, path))
         .collect()
 }
 

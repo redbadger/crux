@@ -59,6 +59,8 @@ enum Scope<'a> {
     Crate(&'a str),
     /// Every entry of an example.
     Example(&'a str),
+    /// Every entry of the first example, which depends on the second example.
+    Dependent(&'a str, &'a str),
     /// One shell of an example.
     Shell(&'a str, &'a str),
 }
@@ -70,6 +72,9 @@ impl fmt::Display for Scope<'_> {
             Self::Everything => write!(f, "any example can use the file"),
             Self::Crate(dir) => write!(f, "root crate {dir}"),
             Self::Example(example) => write!(f, "example {example}"),
+            Self::Dependent(example, used) => {
+                write!(f, "example {example}, which uses {used}")
+            }
             Self::Shell(example, shell) => write!(f, "shell {example}/{shell}"),
         }
     }
@@ -89,10 +94,9 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
 
     let mut scopes: BTreeMap<Scope, Vec<&str>> = BTreeMap::new();
     for file in changed {
-        scopes
-            .entry(scope(file, graph, entries))
-            .or_default()
-            .push(file);
+        for scope in file_scopes(file, graph, entries) {
+            scopes.entry(scope).or_default().push(file);
+        }
     }
 
     let reasons = scopes
@@ -126,28 +130,32 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
     Selection { jobs, reasons }
 }
 
-/// Finds the scope of one changed file. A file that no rule describes can
+/// Finds the scopes of one changed file. A file that no rule describes can
 /// affect everything.
-fn scope<'a>(file: &'a str, graph: &'a Graph, entries: &Entries) -> Scope<'a> {
+fn file_scopes<'a>(file: &'a str, graph: &'a Graph, entries: &Entries) -> Vec<Scope<'a>> {
     if INERT_FILES.contains(&file) || INERT_DIRS.iter().any(|dir| file.starts_with(dir)) {
-        return Scope::Nothing;
+        return vec![Scope::Nothing];
     }
 
     if let Some((example, rest)) = file
         .strip_prefix("examples/")
         .and_then(|path| path.split_once('/'))
     {
-        return match rest.split_once('/') {
+        let own = match rest.split_once('/') {
             Some((dir, _)) if entries.is_shell(example, dir) => Scope::Shell(example, dir),
             _ => Scope::Example(example),
         };
+        let dependents = graph
+            .dependents(example, file)
+            .map(|other| Scope::Dependent(other, example));
+        return dependents.chain([own]).collect();
     }
 
-    match graph.crate_of(file) {
+    vec![match graph.crate_of(file) {
         Some((_, rest)) if is_inert_in_crate(rest) => Scope::Nothing,
         Some((dir, _)) => Scope::Crate(dir),
         None => Scope::Everything,
-    }
+    }]
 }
 
 /// Tells if a file of a root crate does not affect the dependents of the
@@ -165,7 +173,7 @@ fn affects(scope: Scope, entry: &Entry, graph: &Graph) -> bool {
         Scope::Nothing => false,
         Scope::Everything => true,
         Scope::Crate(dir) => graph.uses(&entry.example, dir),
-        Scope::Example(example) => entry.example == example,
+        Scope::Example(example) | Scope::Dependent(example, _) => entry.example == example,
         Scope::Shell(example, shell) => {
             entry.example == example && entry.shell.as_deref().is_none_or(|own| own == shell)
         }

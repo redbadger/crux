@@ -27,8 +27,11 @@
 #     example.
 #   - Any other file in examples/<example>/ (for example in the core crate)
 #     selects every entry of that example.
+#   - A file of a package that another example uses also selects every entry of
+#     that other example. A file at the top of examples/<example>/ does the same
+#     for each example that uses one of its packages.
 #   - Any other file in a root crate selects every entry of each example that
-#     depends on the crate, directly or through another root crate.
+#     depends on the crate, directly or through another package.
 #   - Any other file (for example lib.just, the root Cargo.toml or a file in
 #     .github/) selects every entry.
 # A job without selected entries is skipped. If the selection fails, the `changes`
