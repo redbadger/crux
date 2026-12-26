@@ -6,8 +6,8 @@
 
 use std::io;
 
-use askama::Template;
 use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext};
+use serde::Serialize;
 
 use super::{Case, Matched};
 use crate::{
@@ -15,9 +15,8 @@ use crate::{
     type_generation::facet::plugins::{lower_camel, template::write_template},
 };
 
-#[derive(Template)]
-#[template(path = "operation_kind/typescript.j2")]
-struct TypeScriptTemplate<'a> {
+#[derive(Serialize)]
+struct Context<'a> {
     /// Whether to write the `OperationKind` union before the accessor.
     with_enum: bool,
     effect: &'a str,
@@ -39,7 +38,9 @@ pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext)
     });
     write_template(
         w,
-        &TypeScriptTemplate {
+        "operation_kind/typescript.j2",
+        include_str!("typescript.j2"),
+        &Context {
             with_enum: m.primary,
             effect: m.name,
             function: format!("{}OperationKind", lower_camel(m.name)),

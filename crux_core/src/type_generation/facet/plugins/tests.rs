@@ -507,6 +507,46 @@ fn operation_kind_csharp() {
     insta::assert_snapshot!(operation_kind::<CSharp>());
 }
 
+/// The `OperationKind` type is written for the first effect only. Any other
+/// effect gets only the accessor.
+#[test]
+fn operation_kind_of_another_effect_is_only_the_accessor() {
+    fn accessor<Language: Requalify>() -> String
+    where
+        OperationKindPlugin: EmitterPlugin<Language>,
+    {
+        emit::<Language>(&|w, ctx, effects, _app, _root_effect| {
+            let first = EffectMeta {
+                effect: QualifiedTypeName::root("First".to_string()),
+                variants: vec![],
+            };
+            let mut effects = effects.to_vec();
+            effects.insert(0, first);
+            let plugin = OperationKindPlugin::new(&effects.into());
+            EmitterPlugin::<Language>::type_body(&plugin, w, ctx)?;
+            EmitterPlugin::<Language>::after_type(&plugin, w, ctx)
+        })
+    }
+
+    let swift = accessor::<Swift>();
+    assert!(swift.starts_with("\nextension Effect {"), "{swift}");
+    assert!(operation_kind::<Swift>().ends_with(&swift));
+
+    let kotlin = accessor::<Kotlin>();
+    assert!(!kotlin.contains("enum class"), "{kotlin}");
+    assert!(operation_kind::<Kotlin>().ends_with(&kotlin));
+
+    let typescript = accessor::<TypeScript>();
+    assert!(!typescript.contains("export type"), "{typescript}");
+    assert!(operation_kind::<TypeScript>().ends_with(&typescript));
+
+    // The C# accessor is inside the record, so it comes before the enum.
+    let csharp = accessor::<CSharp>();
+    assert!(!csharp.contains("public enum"), "{csharp}");
+    assert!(operation_kind::<CSharp>().starts_with(&csharp));
+    assert!(csharp.contains("OperationKind => this switch"), "{csharp}");
+}
+
 // ---------------------------------------------------------------------------
 // Effect handler
 // ---------------------------------------------------------------------------

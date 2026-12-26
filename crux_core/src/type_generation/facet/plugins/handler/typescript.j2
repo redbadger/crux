@@ -15,27 +15,26 @@ export interface EffectSink<T> {
  * `resolve` to call at the wrong time or with the wrong bytes.
  */
 export interface EffectHandler {
-    {%- for method in methods %}
-    {%- for line in method.doc %}
-    {{ line }}
-    {%- endfor %}
-    {%- match method.shape %}
-    {%- when Shape::Legacy %}
+% for method in methods
+    {{ method.doc }}
+    % if method.shape == "legacy"
     {{ method.name }}(operation: {{ method.operation }}, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;
-    {%- when Shape::Stream { item, .. } %}
-    {{ method.name }}(operation: {{ method.operation }}, sink: EffectSink<{{ item }}>): void;
-    {%- when Shape::Request { output, .. } %}
-    {{ method.name }}(operation: {{ method.operation }}): Promise<{{ output }}>;
-    {%- when Shape::Render %}
+    % elif method.shape == "stream"
+    {{ method.name }}(operation: {{ method.operation }}, sink: EffectSink<{{ method.output }}>): void;
+    % elif method.shape == "request"
+    {{ method.name }}(operation: {{ method.operation }}): Promise<{{ method.output }}>;
+    % elif method.shape == "render"
     /**
      * `Core` handles `{{ method.variant }}` itself, so this is optional; implement it
      * only if you drive `EffectDispatcher` yourself.
      */
     {{ method.name }}?(operation: {{ method.operation }}): void;
-    {%- when Shape::Notify %}
+    % elif method.shape == "notify"
     {{ method.name }}(operation: {{ method.operation }}): void;
-    {%- endmatch %}
-    {%- endfor %}
+    % else
+    {{ fail("unknown shape: " ~ method.shape) }}
+    % endif
+% endfor
 }
 
 /**
@@ -48,53 +47,51 @@ export class EffectDispatcher {
         private readonly handler: EffectHandler,
         private readonly resolve: (id: uint32, bytes: Uint8Array) => void,
     ) {}
-    {#- The module of the effect cannot import `Request` from ROOT, so the first
-        overload takes any value with the same shape as a `Request`. #}
 
+    %# The module of the effect cannot import `Request` from ROOT, so the first
+    %# overload takes any value with the same shape as a `Request`.
+    % set request_type = "{ readonly id: uint32; readonly effect: " ~ effect ~ " }"
     /** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
-    public dispatch(request: { readonly id: uint32; readonly effect: {{ effect }} }): void;
+    public dispatch(request: {{ request_type }}): void;
     /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
     public dispatch(effect: {{ effect }}, id: uint32): void;
-    public dispatch(target: {{ effect }} | { readonly id: uint32; readonly effect: {{ effect }} }, requestId?: uint32): void {
+    public dispatch(target: {{ effect }} | {{ request_type }}, requestId?: uint32): void {
         if (requestId === undefined) {
-            const request = target as { readonly id: uint32; readonly effect: {{ effect }} };
+            const request = target as {{ request_type }};
             this.dispatch(request.effect, request.id);
             return;
         }
         const id = requestId;
         const effect = target as {{ effect }};
         switch (effect.kind) {
-            {%- for method in methods %}
+        % for method in methods
             case "{{ method.variant }}": {
-                {%- match method.shape %}
-                {%- when Shape::Legacy %}
+            % if method.shape == "legacy"
                 this.handler.{{ method.name }}(effect.value, id, (bytes) => this.resolve(id, bytes));
-                {%- when Shape::Stream { serialize_item, .. } %}
+            % elif method.shape == "stream"
                 this.handler.{{ method.name }}(effect.value, {
                     send: (item) => {
                         const serializer = new BincodeSerializer();
-                        {%- for line in serialize_item %}
-                        {{ line }}
-                        {%- endfor %}
+                        {{ method.serialize }}
                         this.resolve(id, serializer.getBytes());
                     },
                 });
-                {%- when Shape::Request { serialize_output, .. } %}
+            % elif method.shape == "request"
                 void this.handler.{{ method.name }}(effect.value).then((output) => {
                     const serializer = new BincodeSerializer();
-                    {%- for line in serialize_output %}
-                    {{ line }}
-                    {%- endfor %}
+                    {{ method.serialize }}
                     this.resolve(id, serializer.getBytes());
                 });
-                {%- when Shape::Render %}
+            % elif method.shape == "render"
                 this.handler.{{ method.name }}?.(effect.value);
-                {%- when Shape::Notify %}
+            % elif method.shape == "notify"
                 this.handler.{{ method.name }}(effect.value);
-                {%- endmatch %}
+            % else
+                {{ fail("unknown shape: " ~ method.shape) }}
+            % endif
                 break;
             }
-            {%- endfor %}
+        % endfor
         }
     }
 }

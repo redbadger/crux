@@ -3,15 +3,14 @@
 
 use std::io;
 
-use askama::Template;
 use facet_generate::generation::{indent::IndentWrite, swift::case_name};
+use serde::Serialize;
 
 use super::{Case, Matched};
 use crate::{OperationKind, type_generation::facet::plugins::template::write_template};
 
-#[derive(Template)]
-#[template(path = "operation_kind/swift.j2")]
-struct SwiftTemplate<'a> {
+#[derive(Serialize)]
+struct Context<'a> {
     /// Whether to write the `OperationKind` enum before the accessor.
     with_enum: bool,
     effect: &'a str,
@@ -31,7 +30,9 @@ pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     });
     write_template(
         w,
-        &SwiftTemplate {
+        "operation_kind/swift.j2",
+        include_str!("swift.j2"),
+        &Context {
             with_enum: m.primary,
             effect: m.name,
             cases: cases.collect(),

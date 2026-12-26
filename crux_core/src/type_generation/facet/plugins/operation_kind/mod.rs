@@ -20,11 +20,13 @@ use facet_generate::generation::{
     swift::Swift,
     typescript::TypeScript,
 };
+use serde::Serialize;
 
 use super::{Matched, Requalify, matched};
 use crate::type_generation::facet::EffectMeta;
 
 /// One case of the accessor, as a template writes it.
+#[derive(Serialize)]
 struct Case {
     /// The name of the variant, in the form that the language uses.
     name: String,
