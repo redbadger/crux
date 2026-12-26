@@ -1,0 +1,21 @@
+{% if with_enum %}
+/** How many times the shell is expected to resolve a request. */
+enum class OperationKind {
+    /** Never — the core is not waiting for an answer. */
+    NOTIFY,
+    /** Exactly once. */
+    REQUEST,
+    /** Any number of times, until the shell stops sending. */
+    STREAM,
+}
+{% endif %}
+/**
+ * How many times the shell resolves a request carrying this effect,
+ * or `null` when the operation leaves that to the call site.
+ */
+val {{ effect }}.operationKind: OperationKind?
+    get() = when (this) {
+        {%- for case in cases %}
+        is {{ effect }}.{{ case.name }} -> {{ case.kind }}
+        {%- endfor %}
+    }

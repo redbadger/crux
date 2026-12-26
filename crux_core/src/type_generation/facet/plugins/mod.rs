@@ -33,6 +33,7 @@ mod core;
 mod handler;
 mod naming;
 mod operation_kind;
+mod template;
 #[cfg(test)]
 mod tests;
 

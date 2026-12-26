@@ -1,0 +1,22 @@
+{% if with_enum %}
+/// How many times the shell is expected to resolve a request.
+public enum OperationKind: Hashable, Sendable {
+    /// Never — the core is not waiting for an answer.
+    case notify
+    /// Exactly once.
+    case request
+    /// Any number of times, until the shell stops sending.
+    case stream
+}
+{% endif %}
+extension {{ effect }} {
+    /// How many times the shell resolves a request carrying this effect,
+    /// or `nil` when the operation leaves that to the call site.
+    public var operationKind: OperationKind? {
+        switch self {
+        {%- for case in cases %}
+        case .{{ case.name }}: return {{ case.kind }}
+        {%- endfor %}
+        }
+    }
+}
