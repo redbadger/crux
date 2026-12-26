@@ -5,8 +5,8 @@
 /// </summary>
 public {{ namespace }}.OperationKind? OperationKind => this switch
 {
-    {%- for case in cases %}
+    % for case in cases
     {{ namespace }}.{{ effect }}.{{ case.name }} => {{ case.kind }},
-    {%- endfor %}
+    % endfor
     _ => null,
 };

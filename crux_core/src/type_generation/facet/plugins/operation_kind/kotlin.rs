@@ -3,17 +3,16 @@
 
 use std::io;
 
-use askama::Template;
 use facet_generate::generation::{
     indent::IndentWrite, kotlin::variant_class_name, plugin::EmitContext,
 };
+use serde::Serialize;
 
 use super::{Case, Matched};
 use crate::{OperationKind, type_generation::facet::plugins::template::write_template};
 
-#[derive(Template)]
-#[template(path = "operation_kind/kotlin.j2")]
-struct KotlinTemplate<'a> {
+#[derive(Serialize)]
+struct Context<'a> {
     /// Whether to write the `OperationKind` enum class before the accessor.
     with_enum: bool,
     effect: &'a str,
@@ -33,7 +32,9 @@ pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext)
     });
     write_template(
         w,
-        &KotlinTemplate {
+        "operation_kind/kotlin.j2",
+        include_str!("kotlin.j2"),
+        &Context {
             with_enum: m.primary,
             effect: m.name,
             cases: cases.collect(),

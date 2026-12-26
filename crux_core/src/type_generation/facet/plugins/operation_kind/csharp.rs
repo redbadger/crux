@@ -6,30 +6,30 @@
 
 use std::io;
 
-use askama::Template;
 use facet_generate::generation::{
     csharp::{namespace_name, type_name, variant_record_name},
     indent::IndentWrite,
     plugin::EmitContext,
 };
+use serde::Serialize;
 
 use super::{Case, Matched};
 use crate::{OperationKind, type_generation::facet::plugins::template::write_template};
-
-#[derive(Template)]
-#[template(path = "operation_kind/csharp_enum.j2")]
-struct EnumTemplate;
 
 pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     if !m.primary {
         return Ok(());
     }
-    write_template(w, &EnumTemplate)
+    write_template(
+        w,
+        "operation_kind/csharp_enum.j2",
+        include_str!("csharp_enum.j2"),
+        &(),
+    )
 }
 
-#[derive(Template)]
-#[template(path = "operation_kind/csharp_accessor.j2")]
-struct AccessorTemplate {
+#[derive(Serialize)]
+struct AccessorContext {
     namespace: String,
     effect: String,
     cases: Vec<Case>,
@@ -56,7 +56,9 @@ pub(super) fn emit_accessor(
         .collect();
     write_template(
         w,
-        &AccessorTemplate {
+        "operation_kind/csharp_accessor.j2",
+        include_str!("csharp_accessor.j2"),
+        &AccessorContext {
             effect: type_name(m.name),
             cases,
             namespace,
