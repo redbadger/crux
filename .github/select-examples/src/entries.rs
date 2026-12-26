@@ -38,8 +38,27 @@ impl Entries {
     ///
     /// # Errors
     ///
-    /// Returns an error if `config` does not have a job for a shell.
+    /// Returns an error if `config` does not have a job for a shell, if an
+    /// example with a crate does not have an entry, or if the name of a
+    /// `Justfile` has the wrong case.
     pub fn discover(files: &[String], config: &Config) -> Result<Self, String> {
+        // `just` also accepts `justfile`, but a directory with that name would
+        // not be an entry.
+        let misnamed: Vec<_> = files
+            .iter()
+            .filter(|file| {
+                let name = file.rsplit('/').next().unwrap_or_default();
+                name != "Justfile" && name.eq_ignore_ascii_case("Justfile")
+            })
+            .map(String::as_str)
+            .collect();
+        if !misnamed.is_empty() {
+            return Err(format!(
+                "the name of {} must be `Justfile`",
+                misnamed.join(", ")
+            ));
+        }
+
         let cores: BTreeSet<_> = files
             .iter()
             .filter_map(|file| example_dir(file, "boltffi.toml"))
@@ -48,6 +67,23 @@ impl Entries {
             .iter()
             .filter_map(|file| example_dir(file, "Justfile"))
             .collect();
+
+        // Without this check, CI would not test the example, and nobody would know.
+        let untested: Vec<_> = files
+            .iter()
+            .filter_map(|file| example_with_crate(file))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|example| !dirs.iter().any(|(tested, _)| tested == example))
+            .map(|example| format!("examples/{example}"))
+            .collect();
+        if !untested.is_empty() {
+            return Err(format!(
+                "no job runs {}. Put each crate or shell of the example in its own \
+                 directory, with a `Justfile` that has a `ci` recipe",
+                untested.join(", ")
+            ));
+        }
 
         // A job without entries needs an empty list.
         let mut jobs: Jobs = config
@@ -104,12 +140,24 @@ impl Entries {
         self.iter().map(|entry| entry.example.as_str()).collect()
     }
 
+    /// Tells if `example` has a core crate. An example that is only a Rust
+    /// program does not have one.
+    pub fn has_core(&self, example: &str) -> bool {
+        self.iter().any(|e| e.core && e.example == example)
+    }
+
     /// Tells if `dir` is a shell of `example`.
     pub fn is_shell(&self, example: &str, dir: &str) -> bool {
         self.iter().any(|entry| {
             entry.example == example && entry.shell.as_deref() == Some(dir) && !entry.core
         })
     }
+}
+
+/// Returns the example that contains `file`, if `file` is a `Cargo.toml`.
+fn example_with_crate(file: &str) -> Option<&str> {
+    let (example, path) = file.strip_prefix("examples/")?.split_once('/')?;
+    (path == "Cargo.toml" || path.ends_with("/Cargo.toml")).then_some(example)
 }
 
 /// Splits `examples/<example>/<directory>/<name>` into the example and the

@@ -152,8 +152,8 @@ fn changed_files(repo: &Path, base: &str, head: Option<&str>) -> Result<Vec<Stri
     Ok(split(&files))
 }
 
-/// Lists the files that tell which entries exist. The list includes the files
-/// that git does not track yet, but not the ignored files.
+/// Lists the files that tell which examples and entries exist. The list includes
+/// the files that git does not track yet, but not the ignored files.
 fn example_files(repo: &Path) -> Result<Vec<String>, String> {
     // In a pathspec with `glob`, `*` does not match `/`.
     let files = output(Command::new("git").current_dir(repo).args([
@@ -163,8 +163,11 @@ fn example_files(repo: &Path) -> Result<Vec<String>, String> {
         "--exclude-standard",
         "-z",
         "--",
-        ":(glob)examples/*/*/Justfile",
+        // A file such as `justfile` is an error, so the list must include it.
+        ":(glob,icase)examples/*/Justfile",
+        ":(glob,icase)examples/*/*/Justfile",
         ":(glob)examples/*/*/boltffi.toml",
+        ":(glob)examples/*/**/Cargo.toml",
     ]))?;
     // git also lists a file that is deleted but not committed.
     let mut files = split(&files);

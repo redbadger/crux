@@ -38,7 +38,8 @@ pub struct Foundation {
     /// The directories of the crates.
     pub crates: &'static [&'static str],
     /// The examples of which every entry is selected. Of the other examples,
-    /// only the core crate is selected.
+    /// only the core crate is selected. If an example does not have a core
+    /// crate, every entry of it is selected.
     pub full_examples: &'static [&'static str],
 }
 
@@ -51,7 +52,7 @@ impl Foundation {
         for example in self.full_examples {
             // An extra entry can name an example that is not in the repository,
             // but it is not a core crate.
-            if !entries.iter().any(|e| e.core && e.example == *example) {
+            if !entries.has_core(example) {
                 return Err(format!(
                     "the full example `{example}` does not have a core crate. \
                      Correct `full_examples` in {PATH}"
@@ -67,6 +68,7 @@ pub const CONFIG: Config = Config {
     shells: &[
         ("Android", "android"),
         ("apple", "apple"),
+        ("cli", "shared"),
         ("tauri", "tauri"),
         ("tui", "shared"),
         ("web-dioxus", "web-dioxus"),
