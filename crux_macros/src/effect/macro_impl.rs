@@ -444,6 +444,25 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
+    // A reference is never uninhabited, so an empty match must be on the place itself.
+    let scrutinee = if effect_names.is_empty() {
+        quote!(*self)
+    } else {
+        quote!(self)
+    };
+
+    let name_arms = effect_names.iter().map(|(ident, name)| {
+        quote! {
+            Self::#ident(_) => #name
+        }
+    });
+
+    let kind_arms = effect_names.iter().map(|(ident, _)| {
+        quote! {
+            Self::#ident(request) => request.handle.kind()
+        }
+    });
+
     let original_enum = quote! {
         #attrs
         pub enum #enum_ident {
@@ -456,7 +475,19 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
         #ffi_enum
 
-        impl crux_core::Effect for #enum_ident {}
+        impl crux_core::Effect for #enum_ident {
+            fn name(&self) -> &'static str {
+                match #scrutinee {
+                    #(#name_arms,)*
+                }
+            }
+
+            fn kind(&self) -> ::crux_core::OperationKind {
+                match #scrutinee {
+                    #(#kind_arms,)*
+                }
+            }
+        }
 
         #effect_ffi_derive
 
