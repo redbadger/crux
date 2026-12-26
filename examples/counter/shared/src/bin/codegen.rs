@@ -38,7 +38,8 @@ fn main() -> Result<()> {
                 .swift("Shared")
                 .kotlin()
                 .typescript("shared", PackageLocation::Path("../pkg".to_string()))
-                .csharp(),
+                .csharp()
+                .csharp_package("CounterApp.Shared.Ffi", "0.1.0"),
         );
 
     let name = match args.language {

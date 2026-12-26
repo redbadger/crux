@@ -823,17 +823,19 @@ Three consequences for the build:
   `BoltFfi::typescript_runtime("x.y.z")`.
 - **C#.** `FfiBridge.cs` is compiled into the generated project, so that
   project needs the assembly `CoreFfi` lives in (the NuGet package
-  `boltffi pack csharp` builds), even when both share a namespace. The
-  generated `.csproj` is rewritten on every run, so add the reference
-  from a `Directory.Build.props` above it; the counter's Windows shell
-  does it like this:
+  `boltffi pack csharp` builds), even when both share a namespace. Name
+  that package with `BoltFfi::csharp_package(id, version)`, and the
+  generated `.csproj` references it. The counter's codegen does this:
 
-  ```xml
-{{#include ../../../examples/counter/windows/Directory.Build.props:ffi_reference}}
+  ```rust,ignore
+  BoltFfi::new()
+      .csharp()
+      .csharp_package("CounterApp.Shared.Ffi", "0.1.0") // `package_id` in boltffi.toml
   ```
 
-  Run `boltffi pack csharp` before the generated project is restored, as
-  the Windows recipes do.
+  If a `Directory.Build.props` already adds this reference, remove it
+  from there. Run `boltffi pack csharp` before the generated project is
+  restored, as the Windows recipes do.
 
 Kotlin needs nothing else when the bindings share the generated package,
 which is how the examples are configured.

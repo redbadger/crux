@@ -424,4 +424,10 @@ impl EmitterPlugin<CSharp> for CorePlugin {
             },
         )
     }
+
+    fn manifest_dependencies(&self) -> Vec<String> {
+        self.ffi()
+            .map(BoltFfi::csharp_manifest_dependencies)
+            .unwrap_or_default()
+    }
 }

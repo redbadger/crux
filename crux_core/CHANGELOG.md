@@ -10,6 +10,12 @@ and this project adheres to
 
 ### 🐛 Bug Fixes
 
+- **The generated C# project can now reference the `BoltFFI` package.**
+  `FfiBridge.cs` uses `CoreFfi`, which is in the `NuGet` package that
+  `boltffi pack csharp` builds, so the generated project did not compile until
+  the shell added that reference itself. Name the package with
+  `BoltFfi::csharp_package(id, version)`
+  ([#624](https://github.com/redbadger/crux/issues/624)).
 - **Type generation now removes the files of an earlier run.** A file that a
   generator stopped writing stayed in the output directory, and the shell build
   still compiled it. Swift now replaces `<package_name>` in the output directory,
