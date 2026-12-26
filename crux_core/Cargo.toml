@@ -30,6 +30,9 @@ facet-generate-attrs.workspace = true
 futures = "0.3"
 heck = { version = "0.5", optional = true }
 log = { version = "0.4", optional = true }
+minijinja = { version = "3.1.0", default-features = false, features = [
+    "serde",
+], optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1.0"
 slab = "0.4"
@@ -60,6 +63,7 @@ facet_typegen = [
     "dep:facet_generate",
     "dep:heck",
     "dep:log",
+    "dep:minijinja",
 ]
 testing = []
 uniffi_compat_bindgen = [

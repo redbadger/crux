@@ -6,69 +6,45 @@
 
 use std::io;
 
-use facet_generate::generation::{
-    indent::{self, IndentWrite},
-    plugin::EmitContext,
-    typescript::write_doc,
+use facet_generate::generation::{indent::IndentWrite, plugin::EmitContext};
+use serde::Serialize;
+
+use super::{Case, Matched};
+use crate::{
+    OperationKind,
+    type_generation::facet::plugins::{lower_camel, template::write_template},
 };
 
-use super::Matched;
-use crate::type_generation::facet::plugins::lower_camel;
+#[derive(Serialize)]
+struct Context<'a> {
+    /// Whether to write the `OperationKind` union before the accessor.
+    with_enum: bool,
+    effect: &'a str,
+    /// The name of the accessor.
+    function: String,
+    cases: Vec<Case>,
+}
 
 pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext) -> io::Result<()> {
-    if m.primary {
-        emit_kind(w)?;
-    }
-    emit_accessor(w, m)
-}
-
-fn emit_kind(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
+    let cases = m.variants.iter().map(|variant| Case {
+        name: variant.name.to_string(),
+        kind: match variant.kind {
+            Some(OperationKind::Notify) => r#""notify""#,
+            Some(OperationKind::Request) => r#""request""#,
+            Some(OperationKind::Stream) => r#""stream""#,
+            None => "undefined",
+        }
+        .to_string(),
+    });
+    write_template(
         w,
-        &[
-            "How many times the shell is expected to resolve a request:",
-            "`notify` never, `request` exactly once, `stream` any number of times.",
-        ],
-    )?;
-    writeln!(
-        w,
-        r#"export type OperationKind = "notify" | "request" | "stream";"#
-    )?;
-
-    Ok(())
-}
-
-fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    let effect = m.name;
-    let function = format!("{}OperationKind", lower_camel(effect));
-
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "How many times the shell resolves a request carrying this effect,",
-            "or `undefined` when the operation leaves that to the call site.",
-        ],
-    )?;
-    write!(
-        w,
-        "export function {function}(effect: {effect}): OperationKind | undefined "
-    )?;
-    indent::block(w, |w| {
-        write!(w, "switch (effect.kind) ")?;
-        indent::block(w, |w| {
-            for variant in &m.variants {
-                let name = variant.name;
-                let kind = match variant.kind {
-                    Some(crate::OperationKind::Notify) => r#""notify""#,
-                    Some(crate::OperationKind::Request) => r#""request""#,
-                    Some(crate::OperationKind::Stream) => r#""stream""#,
-                    None => "undefined",
-                };
-                writeln!(w, r#"case "{name}": return {kind};"#)?;
-            }
-            writeln!(w, "default: return undefined;")
-        })
-    })
+        "operation_kind/typescript.j2",
+        include_str!("typescript.j2"),
+        &Context {
+            with_enum: m.primary,
+            effect: m.name,
+            function: format!("{}OperationKind", lower_camel(m.name)),
+            cases: cases.collect(),
+        },
+    )
 }

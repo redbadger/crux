@@ -1,0 +1,13 @@
+
+/// <summary>
+/// How many times the shell is expected to resolve a request.
+/// </summary>
+public enum OperationKind
+{
+    /// <summary>Never — the core is not waiting.</summary>
+    Notify,
+    /// <summary>Exactly once.</summary>
+    Request,
+    /// <summary>Any number of times, until the shell stops sending.</summary>
+    Stream
+}

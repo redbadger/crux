@@ -4,63 +4,40 @@
 use std::io;
 
 use facet_generate::generation::{
-    indent::{self, IndentWrite},
-    kotlin::{variant_class_name, write_doc},
-    plugin::EmitContext,
+    indent::IndentWrite, kotlin::variant_class_name, plugin::EmitContext,
 };
+use serde::Serialize;
 
-use super::Matched;
+use super::{Case, Matched};
+use crate::{OperationKind, type_generation::facet::plugins::template::write_template};
+
+#[derive(Serialize)]
+struct Context<'a> {
+    /// Whether to write the `OperationKind` enum class before the accessor.
+    with_enum: bool,
+    effect: &'a str,
+    cases: Vec<Case>,
+}
 
 pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext) -> io::Result<()> {
-    if m.primary {
-        emit_kind(w)?;
-    }
-    emit_accessor(w, m)
-}
-
-fn emit_kind(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
+    let cases = m.variants.iter().map(|variant| Case {
+        name: variant_class_name(variant.name),
+        kind: match variant.kind {
+            Some(OperationKind::Notify) => "OperationKind.NOTIFY",
+            Some(OperationKind::Request) => "OperationKind.REQUEST",
+            Some(OperationKind::Stream) => "OperationKind.STREAM",
+            None => "null",
+        }
+        .to_string(),
+    });
+    write_template(
         w,
-        &["How many times the shell is expected to resolve a request."],
-    )?;
-    write!(w, "enum class OperationKind ")?;
-    indent::block(w, |w| {
-        write_doc(w, &["Never — the core is not waiting for an answer."])?;
-        writeln!(w, "NOTIFY,")?;
-        write_doc(w, &["Exactly once."])?;
-        writeln!(w, "REQUEST,")?;
-        write_doc(w, &["Any number of times, until the shell stops sending."])?;
-        writeln!(w, "STREAM,")
-    })
-}
-
-fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    let effect = m.name;
-
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "How many times the shell resolves a request carrying this effect,",
-            "or `null` when the operation leaves that to the call site.",
-        ],
-    )?;
-    writeln!(w, "val {effect}.operationKind: OperationKind?")?;
-    indent::indent(w, |w| {
-        write!(w, "get() = when (this) ")?;
-        indent::block(w, |w| {
-            for variant in &m.variants {
-                let class = variant_class_name(variant.name);
-                let kind = match variant.kind {
-                    Some(crate::OperationKind::Notify) => "OperationKind.NOTIFY",
-                    Some(crate::OperationKind::Request) => "OperationKind.REQUEST",
-                    Some(crate::OperationKind::Stream) => "OperationKind.STREAM",
-                    None => "null",
-                };
-                writeln!(w, "is {effect}.{class} -> {kind}")?;
-            }
-            Ok(())
-        })
-    })
+        "operation_kind/kotlin.j2",
+        include_str!("kotlin.j2"),
+        &Context {
+            with_enum: m.primary,
+            effect: m.name,
+            cases: cases.collect(),
+        },
+    )
 }
