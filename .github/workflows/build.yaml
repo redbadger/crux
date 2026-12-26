@@ -104,6 +104,16 @@ jobs:
           cargo fmt --all --check
           cargo clippy --all-targets -- --no-deps -Dclippy::pedantic -Dclippy::nursery -Dwarnings
 
+      # The `changes` job of examples.yaml uses this crate, which is not in the
+      # root workspace.
+      - name: Check the example selector
+        shell: bash
+        working-directory: .github/select-examples
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -Dwarnings
+          cargo test --locked
+
       - uses: pnpm/action-setup@v6
         with:
           version: 12

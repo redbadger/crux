@@ -1,0 +1,24 @@
+[package]
+name = "select-examples"
+description = "Selects the example CI entries that a change can affect"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# This crate is its own workspace, so it is not in the root workspace, the root
+# lockfile or the release process.
+[workspace]
+
+# The `changes` job of examples.yaml builds this crate before any example job
+# can start. Keep the dependencies few.
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = "warn"
+nursery = "warn"
