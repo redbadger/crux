@@ -1,0 +1,49 @@
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
+
+mod lib '../../../lib.just'
+
+default: dev
+
+# checks required tools are installed
+doctor:
+    @echo '{{ style("command") }}doctor:{{ NORMAL }}'
+    @just lib::check-tool cargo "https://rustup.rs"
+
+# auto-fix formatting issues
+fix:
+    @echo '{{ style("command") }}fix:{{ NORMAL }}'
+    cargo fmt
+
+# validate formatting and lint
+check:
+    @echo '{{ style("command") }}check:{{ NORMAL }}'
+    cargo fmt -- --check
+    cargo clippy --locked --all-targets -- --no-deps "-Dwarnings"
+
+# build the project
+build:
+    @echo '{{ style("command") }}build:{{ NORMAL }}'
+    cargo build --locked
+
+# run tests
+test:
+    @echo '{{ style("command") }}test:{{ NORMAL }}'
+    cargo test --locked
+
+# clean build artifacts
+clean:
+    @echo '{{ style("command") }}clean:{{ NORMAL }}'
+    cargo clean
+
+# record the sample session for inspection at https://ui.perfetto.dev
+[script('bash')]
+trace:
+    set -euo pipefail
+    mkdir -p output
+    cargo run --locked -- output/session.json < session.txt
+
+# local development workflow
+dev: fix check build test
+
+# CI workflow
+ci: check build test
