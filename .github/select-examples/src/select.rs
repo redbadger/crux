@@ -1,8 +1,13 @@
 //! Selects the entries that a list of changed files can affect.
+//!
+//! A change in a foundation crate is an exception. It affects every entry, but it
+//! selects only a part of them. The other entries run after the merge, because a
+//! push to master runs every entry.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::config::Foundation;
 use crate::entries::{Entries, Entry, Jobs};
 use crate::graph::Graph;
 
@@ -50,13 +55,16 @@ pub struct Selection {
     pub reasons: Vec<String>,
 }
 
-/// The entries that one changed file can affect.
+/// The entries that one changed file selects.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope<'a> {
     Nothing,
     Everything,
     /// The examples that depend on a root crate.
     Crate(&'a str),
+    /// The examples that depend on a foundation crate. Only the full examples
+    /// run every entry.
+    Foundation(&'a str),
     /// Every entry of an example.
     Example(&'a str),
     /// Every entry of the first example, which depends on the second example.
@@ -71,6 +79,7 @@ impl fmt::Display for Scope<'_> {
             Self::Nothing => write!(f, "no example uses the file"),
             Self::Everything => write!(f, "any example can use the file"),
             Self::Crate(dir) => write!(f, "root crate {dir}"),
+            Self::Foundation(dir) => write!(f, "foundation crate {dir}"),
             Self::Example(example) => write!(f, "example {example}"),
             Self::Dependent(example, used) => {
                 write!(f, "example {example}, which uses {used}")
@@ -80,11 +89,17 @@ impl fmt::Display for Scope<'_> {
     }
 }
 
-/// Selects the entries that the changed files can affect.
+/// Selects the entries to run for the changed files.
 ///
 /// The result is the union of what each file selects. File paths are relative
 /// to the repository, with `/` as the separator.
-pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Options) -> Selection {
+pub fn select(
+    changed: &[String],
+    graph: &Graph,
+    entries: &Entries,
+    foundation: &Foundation,
+    options: Options,
+) -> Selection {
     if options.everything {
         return Selection {
             jobs: entries.jobs.clone(),
@@ -94,7 +109,7 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
 
     let mut scopes: BTreeMap<Scope, Vec<&str>> = BTreeMap::new();
     for file in changed {
-        for scope in file_scopes(file, graph, entries) {
+        for scope in file_scopes(file, graph, entries, foundation) {
             scopes.entry(scope).or_default().push(file);
         }
     }
@@ -104,7 +119,7 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
         .map(|(scope, files)| {
             let count = entries
                 .iter()
-                .filter(|entry| affects(*scope, entry, graph))
+                .filter(|entry| selects(*scope, entry, graph, foundation))
                 .count();
             let more = match files.len() - 1 {
                 0 => String::new(),
@@ -120,7 +135,11 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
         .map(|(job, entries)| {
             let selected = entries
                 .iter()
-                .filter(|entry| scopes.keys().any(|scope| affects(*scope, entry, graph)))
+                .filter(|entry| {
+                    scopes
+                        .keys()
+                        .any(|scope| selects(*scope, entry, graph, foundation))
+                })
                 .cloned()
                 .collect();
             (job.clone(), selected)
@@ -132,7 +151,12 @@ pub fn select(changed: &[String], graph: &Graph, entries: &Entries, options: Opt
 
 /// Finds the scopes of one changed file. A file that no rule describes can
 /// affect everything.
-fn file_scopes<'a>(file: &'a str, graph: &'a Graph, entries: &Entries) -> Vec<Scope<'a>> {
+fn file_scopes<'a>(
+    file: &'a str,
+    graph: &'a Graph,
+    entries: &Entries,
+    foundation: &Foundation,
+) -> Vec<Scope<'a>> {
     if INERT_FILES.contains(&file) || INERT_DIRS.iter().any(|dir| file.starts_with(dir)) {
         return vec![Scope::Nothing];
     }
@@ -153,6 +177,7 @@ fn file_scopes<'a>(file: &'a str, graph: &'a Graph, entries: &Entries) -> Vec<Sc
 
     vec![match graph.crate_of(file) {
         Some((_, rest)) if is_inert_in_crate(rest) => Scope::Nothing,
+        Some((dir, _)) if foundation.crates.contains(&dir) => Scope::Foundation(dir),
         Some((dir, _)) => Scope::Crate(dir),
         None => Scope::Everything,
     }]
@@ -167,12 +192,16 @@ fn is_inert_in_crate(path: &str) -> bool {
     is_top_level_markdown || INERT_CRATE_DIRS.iter().any(|dir| path.starts_with(dir))
 }
 
-/// Tells if a changed file with this scope can affect `entry`.
-fn affects(scope: Scope, entry: &Entry, graph: &Graph) -> bool {
+/// Tells if a changed file with this scope selects `entry`.
+fn selects(scope: Scope, entry: &Entry, graph: &Graph, foundation: &Foundation) -> bool {
     match scope {
         Scope::Nothing => false,
         Scope::Everything => true,
         Scope::Crate(dir) => graph.uses(&entry.example, dir),
+        Scope::Foundation(dir) => {
+            graph.uses(&entry.example, dir)
+                && (entry.core || foundation.full_examples.contains(&entry.example.as_str()))
+        }
         Scope::Example(example) | Scope::Dependent(example, _) => entry.example == example,
         Scope::Shell(example, shell) => {
             entry.example == example && entry.shell.as_deref().is_none_or(|own| own == shell)

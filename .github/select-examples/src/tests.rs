@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::config::{self, CONFIG, Config, Extra};
+use crate::config::{self, CONFIG, Config, Extra, Foundation};
 use crate::entries::{Entries, Entry};
 use crate::graph::{Graph, Metadata};
 use crate::select::{Options, Selection, select};
@@ -93,6 +93,10 @@ const TEST_CONFIG: Config = Config {
         example: "counter",
         shell: None,
     }],
+    foundation: Foundation {
+        crates: &["crux_core", "crux_macros"],
+        full_examples: &["counter"],
+    },
 };
 
 const FILES: &[&str] = &[
@@ -121,7 +125,13 @@ fn entries() -> Entries {
 
 fn selection(changed: &[&str], options: Options) -> Selection {
     let changed: Vec<_> = changed.iter().map(ToString::to_string).collect();
-    select(&changed, &graph(), &entries(), options)
+    select(
+        &changed,
+        &graph(),
+        &entries(),
+        &TEST_CONFIG.foundation,
+        options,
+    )
 }
 
 fn name(entry: &Entry) -> String {
@@ -266,7 +276,40 @@ fn dev_dependencies_of_root_crates_do_not_count() {
 #[test]
 fn dependencies_through_other_packages_count() {
     assert!(graph().uses("counter", "crux_macros"));
-    assert_eq!(selected(&["crux_macros/src/lib.rs"]), EVERYTHING);
+}
+
+const FOUNDATION: &[&str] = &[
+    "counter/*",
+    "counter/apple",
+    "counter/shared",
+    "counter/tui",
+    "http/app",
+    "notes/shared",
+];
+
+#[test]
+fn a_foundation_crate_selects_the_full_examples_and_each_core_crate() {
+    for file in ["crux_core/src/lib.rs", "crux_macros/Cargo.toml"] {
+        assert_eq!(selected(&[file]), FOUNDATION, "{file}");
+    }
+}
+
+#[test]
+fn a_foundation_crate_does_not_limit_what_other_files_select() {
+    assert_eq!(
+        selected(&["crux_core/src/lib.rs", "crux_http/src/lib.rs"]),
+        EVERYTHING
+    );
+    assert_eq!(selected(&["crux_core/src/lib.rs", "lib.just"]), EVERYTHING);
+}
+
+#[test]
+fn a_full_example_that_is_not_in_the_repository_is_an_error() {
+    let foundation = TEST_CONFIG.foundation;
+    assert_eq!(foundation.check(&entries()), Ok(()));
+    // Only the extra entry names `counter` here.
+    let entries = discover(&["examples/a/tui/Justfile"]).unwrap();
+    assert!(foundation.check(&entries).is_err());
 }
 
 #[test]
@@ -357,6 +400,7 @@ fn an_example_uses_packages_of_another_example() {
             &[file.to_owned()],
             &graph,
             &entries.unwrap(),
+            &TEST_CONFIG.foundation,
             Options::default(),
         );
         let mut names: Vec<_> = selection.jobs.values().flatten().map(name).collect();
@@ -516,11 +560,15 @@ fn repository_entries() -> Entries {
 fn every_example_in_the_repository_has_a_core_crate_that_uses_crux() {
     let entries = repository_entries();
     let graph = load_graph(repository(), &entries).unwrap();
+    let foundation = CONFIG.foundation;
     for example in entries.examples() {
         let cores = entries.iter().filter(|e| e.core && e.example == example);
         assert_eq!(cores.count(), 1, "{example}");
-        assert!(graph.uses(example, "crux_core"), "{example}");
+        for dir in foundation.crates {
+            assert!(graph.uses(example, dir), "{example} {dir}");
+        }
     }
+    assert_eq!(foundation.check(&entries), Ok(()));
 }
 
 /// An extra entry names its example and shell in `CONFIG`, so it can become stale.

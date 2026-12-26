@@ -61,6 +61,7 @@ fn run() -> Result<String, String> {
     let args = parse_args(std::env::args().skip(1))?;
     let repo = repository()?;
     let entries = Entries::discover(&example_files(&repo)?, &CONFIG)?;
+    CONFIG.foundation.check(&entries)?;
 
     let (changed, options) = match args {
         Args::All => (Vec::new(), Options { everything: true }),
@@ -70,7 +71,7 @@ fn run() -> Result<String, String> {
         ),
     };
     let graph = load_graph(&repo, &entries)?;
-    let selection = select(&changed, &graph, &entries, options);
+    let selection = select(&changed, &graph, &entries, &CONFIG.foundation, options);
 
     for reason in &selection.reasons {
         eprintln!("{reason}");

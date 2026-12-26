@@ -1,7 +1,10 @@
-//! Which CI job runs each example directory.
+//! Tells which CI job runs each example directory, and which entries a change in
+//! a foundation crate selects.
 //!
 //! When an example gets a new kind of shell, edit `CONFIG` in this file. A new
 //! example with known shells does not need a change.
+
+use crate::entries::Entries;
 
 /// The path of this file in the repository, for error messages.
 pub const PATH: &str = ".github/select-examples/src/config.rs";
@@ -15,6 +18,7 @@ pub struct Config {
     pub shells: &'static [(&'static str, &'static str)],
     /// The entries that do not follow from the directories of the examples.
     pub extra: &'static [Extra],
+    pub foundation: Foundation,
 }
 
 /// The one entry of a job that runs more tests of an example.
@@ -25,6 +29,37 @@ pub struct Extra {
     /// The shell that the job tests. Without a shell, the job uses every shell
     /// of the example.
     pub shell: Option<&'static str>,
+}
+
+/// The crates on which every example depends, and how much a change in one of
+/// them selects.
+#[derive(Debug)]
+pub struct Foundation {
+    /// The directories of the crates.
+    pub crates: &'static [&'static str],
+    /// The examples of which every entry is selected. Of the other examples,
+    /// only the core crate is selected.
+    pub full_examples: &'static [&'static str],
+}
+
+impl Foundation {
+    /// Checks that every full example is in the repository. Without this check,
+    /// a renamed example would no longer run every entry. A test is not
+    /// sufficient. CI does not run the tests of this crate for a change that is
+    /// only in the examples.
+    pub fn check(&self, entries: &Entries) -> Result<(), String> {
+        for example in self.full_examples {
+            // An extra entry can name an example that is not in the repository,
+            // but it is not a core crate.
+            if !entries.iter().any(|e| e.core && e.example == *example) {
+                return Err(format!(
+                    "the full example `{example}` does not have a core crate. \
+                     Correct `full_examples` in {PATH}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub const CONFIG: Config = Config {
@@ -58,4 +93,8 @@ pub const CONFIG: Config = Config {
             shell: Some("tauri"),
         },
     ],
+    foundation: Foundation {
+        crates: &["crux_core", "crux_macros"],
+        full_examples: &["counter", "weather", "notes"],
+    },
 };

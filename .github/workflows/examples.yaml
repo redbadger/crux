@@ -32,12 +32,20 @@
 #     for each example that uses one of its packages.
 #   - Any other file in a root crate selects every entry of each example that
 #     depends on the crate, directly or through another package.
+#   - The foundation crates, crux_core and crux_macros, are an exception, because
+#     every example depends on them. A file in one of them selects every entry of
+#     counter, weather and notes. Of the other examples, it selects only the core
+#     crate.
 #   - Any other file (for example lib.just, the root Cargo.toml or a file in
 #     .github/) selects every entry.
 # A job without selected entries is skipped. If the selection fails, the `changes`
 # job fails, and the jobs that wait for it do not run.
 #
 # The last job, `examples-ok`, passes only if no job failed or was cancelled.
+#
+# To run every entry on a pull request, give it the label `ci:full`. A new label
+# does not start a run. After you add the label, push a commit or run all jobs
+# again.
 #
 # To see what a branch selects, run: just ci-selection
 #
@@ -73,6 +81,10 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: read
 
     outputs:
       shared: ${{ steps.select.outputs.shared }}
@@ -126,13 +138,25 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
+          args=(--all)
           if [ "$EVENT_NAME" = pull_request ]; then
-            args=(--base "$BASE_SHA" --head "$HEAD_SHA")
-          else
-            args=(--all)
+            # The labels in the event payload are as old as the event. The API
+            # gives the current labels, so a second run sees a new label.
+            if ! labels=$(timeout 30 gh api --paginate --jq '.[].name' \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels"); then
+              echo "::error::Cannot read the labels of the pull request"
+              exit 1
+            fi
+            if grep -qFx 'ci:full' <<< "$labels"; then
+              echo "The pull request has the label ci:full, so every entry runs"
+            else
+              args=(--base "$BASE_SHA" --head "$HEAD_SHA")
+            fi
           fi
 
           # The selection goes to a file first, so a failure does not write any
