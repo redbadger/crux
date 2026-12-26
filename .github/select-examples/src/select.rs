@@ -119,7 +119,7 @@ pub fn select(
         .map(|(scope, files)| {
             let count = entries
                 .iter()
-                .filter(|entry| selects(*scope, entry, graph, foundation))
+                .filter(|entry| selects(*scope, entry, graph, entries, foundation))
                 .count();
             let more = match files.len() - 1 {
                 0 => String::new(),
@@ -132,13 +132,13 @@ pub fn select(
     let jobs = entries
         .jobs
         .iter()
-        .map(|(job, entries)| {
-            let selected = entries
+        .map(|(job, job_entries)| {
+            let selected = job_entries
                 .iter()
                 .filter(|entry| {
                     scopes
                         .keys()
-                        .any(|scope| selects(*scope, entry, graph, foundation))
+                        .any(|scope| selects(*scope, entry, graph, entries, foundation))
                 })
                 .cloned()
                 .collect();
@@ -193,14 +193,22 @@ fn is_inert_in_crate(path: &str) -> bool {
 }
 
 /// Tells if a changed file with this scope selects `entry`.
-fn selects(scope: Scope, entry: &Entry, graph: &Graph, foundation: &Foundation) -> bool {
+fn selects(
+    scope: Scope,
+    entry: &Entry,
+    graph: &Graph,
+    entries: &Entries,
+    foundation: &Foundation,
+) -> bool {
     match scope {
         Scope::Nothing => false,
         Scope::Everything => true,
         Scope::Crate(dir) => graph.uses(&entry.example, dir),
         Scope::Foundation(dir) => {
             graph.uses(&entry.example, dir)
-                && (entry.core || foundation.full_examples.contains(&entry.example.as_str()))
+                && (entry.core
+                    || foundation.full_examples.contains(&entry.example.as_str())
+                    || !entries.has_core(&entry.example))
         }
         Scope::Example(example) | Scope::Dependent(example, _) => entry.example == example,
         Scope::Shell(example, shell) => {

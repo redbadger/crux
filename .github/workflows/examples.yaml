@@ -12,6 +12,8 @@
 #     .github/select-examples/src/config.rs gives the job for each shell name.
 #     If the name is not in that file, the `changes` job fails, so that no shell
 #     is left without a test.
+# If an example has a crate but no entry, the `changes` job fails too. It also
+# fails if the name of a file is `justfile` and not `Justfile`.
 # The windows-justfiles, windows-tauri and windows-android jobs run more tests
 # of the counter example. Their entries are also in config.rs.
 #
@@ -35,7 +37,7 @@
 #   - The foundation crates, crux_core and crux_macros, are an exception, because
 #     every example depends on them. A file in one of them selects every entry of
 #     counter, weather and notes. Of the other examples, it selects only the core
-#     crate.
+#     crate, or every entry if the example does not have a core crate.
 #   - Any other file (for example lib.just, the root Cargo.toml or a file in
 #     .github/) selects every entry.
 # A job without selected entries is skipped. If the selection fails, the `changes`
@@ -170,8 +172,8 @@ jobs:
           fi
           tee -a "$GITHUB_OUTPUT" < "$selection"
 
-  # Core crates and Rust-only shells (tui). Needs: Rust, wasm32 target, clippy,
-  # nextest.
+  # Core crates and Rust-only shells (cli, tui). Needs: Rust, wasm32 target,
+  # clippy, nextest.
   shared:
     needs: changes
     if: needs.changes.outputs.shared != '[]'

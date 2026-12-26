@@ -241,7 +241,7 @@ fn another_file_of_an_example_selects_every_entry_of_that_example() {
 }
 
 #[test]
-fn an_example_without_entries_selects_nothing() {
+fn a_deleted_example_selects_nothing() {
     assert_eq!(selected(&["examples/old/shared/src/lib.rs"]), NOTHING);
 }
 
@@ -292,6 +292,32 @@ fn a_foundation_crate_selects_the_full_examples_and_each_core_crate() {
     for file in ["crux_core/src/lib.rs", "crux_macros/Cargo.toml"] {
         assert_eq!(selected(&[file]), FOUNDATION, "{file}");
     }
+}
+
+#[test]
+fn a_foundation_crate_selects_an_example_without_a_core_crate() {
+    // Without its `boltffi.toml`, `http/app` is a shell, not a core crate.
+    let files: Vec<_> = FILES
+        .iter()
+        .filter(|file| **file != "examples/http/app/boltffi.toml")
+        .map(|file| file.replace("http/app/", "http/tui/"))
+        .collect();
+    let entries = Entries::discover(&files, &TEST_CONFIG).unwrap();
+    let selection = select(
+        &["crux_core/src/lib.rs".to_owned()],
+        &graph(),
+        &entries,
+        &TEST_CONFIG.foundation,
+        Options::default(),
+    );
+    let http: Vec<_> = selection
+        .jobs
+        .values()
+        .flatten()
+        .filter(|entry| entry.example == "http")
+        .map(name)
+        .collect();
+    assert_eq!(http, ["http/apple", "http/tui"]);
 }
 
 #[test]
@@ -519,6 +545,39 @@ fn a_shell_without_a_job_is_an_error() {
 }
 
 #[test]
+fn an_example_with_a_crate_but_no_entries_is_an_error() {
+    let error = discover(&[
+        "examples/a/tui/Cargo.toml",
+        "examples/a/tui/Justfile",
+        "examples/b/Cargo.toml",
+        // A `Justfile` at the top of the example does not give an entry.
+        "examples/b/Justfile",
+        "examples/c/app/Cargo.toml",
+    ])
+    .unwrap_err();
+    assert!(error.contains("examples/b, examples/c."), "{error}");
+    assert!(!error.contains("examples/a"), "{error}");
+
+    // A directory without a crate is not an example.
+    assert!(discover(&["examples/images/logo.png", "examples/README.md"]).is_ok());
+}
+
+#[test]
+fn a_justfile_with_the_wrong_case_is_an_error() {
+    let error = discover(&[
+        "examples/a/shared/Justfile",
+        "examples/a/tui/justfile",
+        "examples/b/justfile",
+    ])
+    .unwrap_err();
+    assert!(
+        error.contains("examples/a/tui/justfile, examples/b/justfile"),
+        "{error}"
+    );
+    assert!(!error.contains("shared"), "{error}");
+}
+
+#[test]
 fn the_arguments_name_the_change() {
     let parse = |args: &[&str]| parse_args(args.iter().map(ToString::to_string));
     let changes = |base: &str, head: Option<&str>| Args::Changes {
@@ -557,13 +616,13 @@ fn repository_entries() -> Entries {
 }
 
 #[test]
-fn every_example_in_the_repository_has_a_core_crate_that_uses_crux() {
+fn every_example_in_the_repository_uses_the_foundation_crates() {
     let entries = repository_entries();
     let graph = load_graph(repository(), &entries).unwrap();
     let foundation = CONFIG.foundation;
     for example in entries.examples() {
         let cores = entries.iter().filter(|e| e.core && e.example == example);
-        assert_eq!(cores.count(), 1, "{example}");
+        assert!(cores.count() <= 1, "{example}");
         for dir in foundation.crates {
             assert!(graph.uses(example, dir), "{example} {dir}");
         }
