@@ -119,6 +119,7 @@ mod plugins;
 mod tests;
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::Write,
     path::Path,
@@ -135,7 +136,10 @@ pub use facet_generate::reflection::format::{Format, QualifiedTypeName};
 use facet_generate::{
     Registry,
     generation::{bincode::BincodePlugin, csharp, kotlin, swift, typescript},
-    reflection::{RegistryBuilder, format::Namespace},
+    reflection::{
+        RegistryBuilder,
+        format::{Doc, FormatHolder, Namespace},
+    },
 };
 use log::info;
 use serde_json::json;
@@ -187,6 +191,20 @@ pub trait Export {
     /// Returns a [`TypeGenError`] if the type generation fails.
     #[doc(hidden)]
     fn register_types(registry: &mut TypeRegistry) -> Result<&mut TypeRegistry, TypeGenError>;
+
+    /// SPIKE: nested effects. Pins the types of each nested app to its namespace, at
+    /// every depth, but does not register them.
+    ///
+    /// [`TypeRegistry::register_app`] calls this method before it registers anything. Each
+    /// pin then comes before the first type that refers to the pinned type, whatever the
+    /// order of registration. For an effect with a nested variant, `#[effect(facet_typegen)]`
+    /// implements this method. The default does nothing.
+    /// # Errors
+    /// Returns a [`TypeGenError`] if a pin fails.
+    #[doc(hidden)]
+    fn pin_types(registry: &mut TypeRegistry) -> Result<&mut TypeRegistry, TypeGenError> {
+        Ok(registry)
+    }
 }
 
 impl Export for () {
@@ -261,6 +279,10 @@ pub struct TypeRegistry {
     /// The namespace in which [`register_type`](TypeRegistry::register_type) adds a type, if
     /// it is not ROOT. See [`TypeRegistry::register_in_namespace_of`].
     namespace: Option<Namespace>,
+    /// SPIKE: nested effects. The namespace of each type that
+    /// [`pin_in_namespace`](TypeRegistry::pin_in_namespace) pinned, by Rust type name. The
+    /// error for a second pin to a different namespace names the first.
+    pins: HashMap<&'static str, String>,
 }
 
 pub struct CodeGenerator {
@@ -288,6 +310,7 @@ impl TypeRegistry {
             effect: None,
             request: None,
             namespace: None,
+            pins: HashMap::new(),
         }
     }
 
@@ -300,6 +323,16 @@ impl TypeRegistry {
     ///
     /// A `TypeRegistry` holds one app. To generate the types of a second app, use a second
     /// `TypeRegistry`.
+    ///
+    /// SPIKE: nested effects. If the effect of `A` nests the effect of a child app, this method
+    /// also registers the types of the child, in the namespace that the
+    /// `#[effect(nested(...))]` of the variant gives. Before it registers anything, it pins the
+    /// types of every nested app, at every depth, with [`Export::pin_types`]. Each child type
+    /// then has its namespace before any type refers to it, for example an operation of the
+    /// host or of another nested app. If a child type has its own `fg::namespace`, the variant must give the same
+    /// namespace, else this method returns an error. If you register a child app with no
+    /// namespace attributes alone, with this method, its types are in ROOT, as the types of any
+    /// app are.
     ///
     /// Call this method before [`build`](Self::build). Usually, the codegen binary of the
     /// shared crate calls it. See
@@ -326,6 +359,9 @@ impl TypeRegistry {
             )));
         }
 
+        // SPIKE: nested effects. Pin the types of every nested app before anything refers
+        // to them.
+        A::Effect::pin_types(self)?;
         A::Effect::register_types(self)?;
 
         // Reflection gives each generic type one set of type arguments, so the registry can
@@ -397,13 +433,202 @@ impl TypeRegistry {
             None => builder.add_type::<T>(),
         };
         self.builder = added.map_err(|e| {
+            let hint = self.two_namespaces_hint(&e);
             TypeGenError::Generation(format!(
-                "couldn't register type {}: {e}",
+                "couldn't register type {}: {hint}{e}",
                 std::any::type_name::<T>()
             ))
         })?;
 
         Ok(self)
+    }
+
+    /// What to do about a `TwoNamespaces` error from facet-generate, in Crux
+    /// terms, followed by "Cause: ". Empty for any other error.
+    ///
+    /// The facet-generate message ends with advice to call
+    /// `RegistryBuilder::pin_type_in`, which a Crux app can't do.
+    fn two_namespaces_hint(&self, error: &facet_generate::Error) -> String {
+        let facet_generate::Error::TwoNamespaces {
+            rust_path,
+            first,
+            second,
+            ..
+        } = error
+        else {
+            return String::new();
+        };
+        // SPIKE: nested effects. A pin comes only from a nested effect.
+        let nested = if self.pins.is_empty() {
+            ""
+        } else {
+            " A type that both a nested app and its host use needs a namespace of its own."
+        };
+        format!(
+            "`{rust_path}` is in two namespaces, `{first}` and `{second}`, because types in both \
+             refer to it. Give it a namespace of its own with \
+             `#[facet(fg::namespace = \"...\")]`.{nested} Cause: "
+        )
+    }
+
+    /// SPIKE: nested effects. Gives `T` the namespace `namespace`, as a
+    /// `#[facet(fg::namespace = "...")]` on `T` does, but does not register `T`.
+    ///
+    /// The [`Export::pin_types`] that `#[effect(facet_typegen)]` generates calls this
+    /// method for each variant marked `#[effect(nested)]`. It pins the FFI enum of the
+    /// child effect and, with `nested(app = ...)`, the `Event` and the `ViewModel` of
+    /// the child app. Do not call it yourself.
+    ///
+    /// A second pin of `T` to the same namespace has no effect. The pins of a tree of
+    /// nested apps run more than once, because [`register_app`](Self::register_app) and
+    /// each `Export::register_types` call `pin_types`.
+    ///
+    /// The pin wins over the namespace of a field or an effect that refers to `T`.
+    /// The types that `T` refers to, and that have no namespace of their own, go
+    /// in `namespace` too. If `T` has its own `fg::namespace`, the pin must give
+    /// the same namespace.
+    ///
+    /// If `T` is a collection, such as `Vec<Item>` or `Option<Item>`, the pin goes to
+    /// each struct or enum in it (here `Item`). If `T` holds no struct or enum, for
+    /// example `()` or `Vec<u8>`, there is nothing to put in a namespace, and this
+    /// method does nothing.
+    ///
+    /// Pin a type before the registry reaches it.
+    ///
+    /// # Errors
+    /// Returns a [`TypeGenError`] in these cases:
+    /// - `T` has its own `fg::namespace`, with a different namespace.
+    /// - `T` has a pin to a different namespace.
+    /// - The registry already reached `T` in a different namespace.
+    /// - `namespace` is not a valid identifier.
+    ///
+    /// The message tells what to change in the `#[effect(nested(...))]` of the
+    /// host or in the child app. It names the type `name`, which is the type that
+    /// the user wrote. For the FFI enum of a child effect, that is the child
+    /// effect.
+    #[doc(hidden)]
+    pub fn pin_in_namespace<'a, T: Facet<'a>>(
+        &mut self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<&mut Self, TypeGenError> {
+        // A type that holds no struct or enum, such as `()` or `Vec<u8>`, has nothing to
+        // put in a namespace. `pin_type_in` takes the builder and returns an error for it,
+        // so check first. If `format_of` fails, the pin gives the error.
+        let format = self.builder.format_of::<T>().ok();
+        if format.as_ref().is_some_and(|format| !names_a_type(format)) {
+            return Ok(self);
+        }
+        // For `Vec<Item>`, the pin goes to `Item`, and an error is about `Item`.
+        let held = format
+            .as_ref()
+            .is_some_and(|format| !matches!(format, Format::TypeName(_)));
+        let type_name = std::any::type_name::<T>();
+        let builder = std::mem::take(&mut self.builder);
+        self.builder = builder.pin_type_in::<T>(namespace).map_err(|e| {
+            let pin = Pin {
+                type_name,
+                name,
+                own: own_namespace(T::SHAPE),
+                held,
+                namespace,
+            };
+            self.pin_error(&pin, &e)
+        })?;
+        self.pins.insert(type_name, namespace.to_string());
+
+        Ok(self)
+    }
+
+    /// SPIKE: nested effects. The error for the pin `pin` that facet-generate
+    /// rejected with `cause`.
+    ///
+    /// The cause tells a facet-generate user to call `RegistryBuilder::pin_type_in`,
+    /// which a Crux app can't do. So the message starts with the change to make in
+    /// Crux terms, and keeps the cause after it.
+    fn pin_error(&self, pin: &Pin<'_>, cause: &facet_generate::Error) -> TypeGenError {
+        let Pin {
+            type_name,
+            name,
+            own,
+            held,
+            namespace,
+        } = pin;
+        let remedy = match cause {
+            facet_generate::Error::TwoNamespaces {
+                rust_path,
+                first,
+                second,
+                ..
+            } => {
+                let earlier = self.pins.get(type_name);
+                if *held && earlier.is_none() {
+                    let reached = if first.as_str() == *namespace {
+                        second
+                    } else {
+                        first
+                    };
+                    // The type that conflicts is in a collection, for example the `Item` of
+                    // `Vec<Item>`. Its own `fg::namespace`, or a type of another nested app,
+                    // can put it in the other namespace. A struct around the collection
+                    // gets the pin, and the type in the collection keeps its own namespace.
+                    return TypeGenError::Generation(format!(
+                        "`{rust_path}`, which `{name}` holds, can't go in the namespace \
+                         `{namespace}`, because it is already in the namespace `{reached}`. \
+                         Make the `Event` or the `ViewModel` of the nested app a struct with a \
+                         field of type `{name}`, and give `{rust_path}` a namespace of its own \
+                         with `#[facet(fg::namespace = \"...\")]`. Cause: {cause}"
+                    ));
+                }
+                match (own.clone(), earlier) {
+                    (Some(Namespace::Named(own)), _) => format!(
+                        "`{name}` has its own namespace `{own}`, but the host puts it in the \
+                         namespace `{namespace}`. Use `#[effect(nested(namespace = \"{own}\"))]` \
+                         on the host, or remove the `fg::namespace` attribute from the type."
+                    ),
+                    (Some(Namespace::Root), _) => format!(
+                        "`{name}` has its own `#[facet(fg::namespace)]`, which puts it in ROOT, \
+                         but the host puts it in the namespace `{namespace}`. Remove the \
+                         `fg::namespace` attribute from the type."
+                    ),
+                    (None, Some(earlier)) => format!(
+                        "`{name}` is in two nested effects, in the namespaces `{earlier}` and \
+                         `{namespace}`. If two `#[effect(nested(...))]` variants hold the same \
+                         app or effect, give both the same `namespace = \"...\"`."
+                    ),
+                    (None, None) => {
+                        let reached = if first.as_str() == *namespace {
+                            second
+                        } else {
+                            first
+                        };
+                        if self.pins.values().any(|pinned| pinned == reached) {
+                            // The other namespace is one that a pin gave. So the types of
+                            // two nested apps hold the type that conflicts, for example
+                            // through `Vec<Item>` in one and `Option<Item>` in the other.
+                            format!(
+                                "`{rust_path}` is in two nested apps, in the namespaces \
+                                 `{reached}` and `{namespace}`, because types of both refer to \
+                                 it. Give it a namespace of its own with \
+                                 `#[facet(fg::namespace = \"...\")]`."
+                            )
+                        } else {
+                            // `register_app` pins every nested app before it registers
+                            // anything, so a type registered before `register_app` comes here.
+                            format!(
+                                "the host can't put `{name}` in the namespace `{namespace}`, \
+                                 because the registry already holds it in the namespace \
+                                 `{reached}`. A call to `register_type` before `register_app` \
+                                 can do this. Call `register_app` first, or give the type the \
+                                 attribute `#[facet(fg::namespace = \"{namespace}\")]`."
+                            )
+                        }
+                    }
+                }
+            }
+            _ => format!("couldn't put `{name}` in the namespace `{namespace}`."),
+        };
+        TypeGenError::Generation(format!("{remedy} Cause: {cause}"))
     }
 
     /// Calls `register`, and puts each type that it registers in the namespace of the effect
@@ -487,15 +712,27 @@ impl TypeRegistry {
             )));
         };
 
-        Ok(EffectBuilder::new(self, name))
+        // SPIKE: nested effects. The doc comment of each variant, for the
+        // nested variants.
+        let variant_docs = match E::SHAPE.ty {
+            facet::Type::User(facet::UserType::Enum(ref enum_type)) => enum_type
+                .variants
+                .iter()
+                .map(|variant| Doc::from(variant.doc).comments().to_vec())
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        Ok(EffectBuilder::new(self, name, variant_docs))
     }
 
     /// Builds the type registry and returns a [`CodeGenerator`] instance.
     /// # Errors
     /// Returns a [`TypeGenError`] if the type registration fails, if an effect
-    /// is registered without [`register_app`](Self::register_app), if more than
-    /// one effect is registered, or if a registered type or effect variant
-    /// claims a name that is already taken.
+    /// is registered without [`register_app`](Self::register_app), if an effect
+    /// other than the effect of the app is registered (SPIKE: nested effects,
+    /// except an effect that the effect of the app nests), or if a registered
+    /// type or effect variant claims a name that is already taken.
     pub fn build(&mut self) -> Result<CodeGenerator, TypeGenError> {
         if let Some(effect) = self.effects.first()
             && self.effect.is_none()
@@ -506,11 +743,22 @@ impl TypeRegistry {
                 effect.effect
             )));
         }
-        if let [first, second, ..] = self.effects.as_slice() {
+        // SPIKE: nested effects. A nested effect records its metadata before its
+        // host does, and the plugins treat the first effect as the root one.
+        if let Some(root) = &self.effect
+            && let Some(index) = self
+                .effects
+                .iter()
+                .position(|effect| &effect.effect == root)
+        {
+            let root = self.effects.remove(index);
+            self.effects.insert(0, root);
+        }
+        if let Some(stray) = stray_effect(&self.effects) {
             return Err(TypeGenError::Generation(format!(
                 "a TypeRegistry holds one effect, but the effects `{}` and `{}` are registered. \
                  Register only the effect of the app, with `TypeRegistry::register_app`.",
-                first.effect, second.effect
+                self.effects[0].effect, stray.effect
             )));
         }
         let effects: Arc<[EffectMeta]> = std::mem::take(&mut self.effects).into();
@@ -528,6 +776,7 @@ impl TypeRegistry {
         );
         if !effects.is_empty() {
             validate_names(&registry, &effects, root_effect.as_ref())?;
+            validate_nested_namespaces(&effects)?;
         }
 
         Ok(CodeGenerator {
@@ -541,6 +790,35 @@ impl TypeRegistry {
             boltffi: None,
         })
     }
+}
+
+/// The first effect after the root effect that is not nested in it, or `None`.
+///
+/// SPIKE: nested effects. A registry holds one effect, the root effect, which
+/// is first. It can also hold the effects that the root effect nests, at any
+/// depth, because the plugins emit their handler APIs too. Any other effect is
+/// a second app's effect, which a registry does not hold.
+fn stray_effect(effects: &[EffectMeta]) -> Option<&EffectMeta> {
+    let (root, rest) = effects.split_first()?;
+    let mut reachable = vec![&root.effect];
+    let mut next = 0;
+    while let Some(effect) = reachable.get(next).copied() {
+        next += 1;
+        let Some(meta) = effects.iter().find(|meta| &meta.effect == effect) else {
+            continue;
+        };
+        for child in meta
+            .variants
+            .iter()
+            .filter_map(|variant| variant.nested.as_ref())
+        {
+            if !reachable.contains(&child) {
+                reachable.push(child);
+            }
+        }
+    }
+    rest.iter()
+        .find(|effect| !reachable.contains(&&effect.effect))
 }
 
 /// The app's effect and its `Request`, from the registry names that
@@ -569,6 +847,75 @@ fn root_effect(
     })
 }
 
+/// SPIKE: nested effects. What [`TypeRegistry::pin_error`] needs to know about
+/// a pin that failed.
+struct Pin<'a> {
+    /// The Rust name of the pinned type, the key of `TypeRegistry::pins`.
+    type_name: &'a str,
+    /// The name of the type that the user wrote, for the message.
+    name: &'a str,
+    /// The own `fg::namespace` of the pinned type, if it has one.
+    own: Option<Namespace>,
+    /// Whether the pinned type is a collection, so that the pin goes to the structs
+    /// and enums in it.
+    held: bool,
+    /// The namespace of the pin.
+    namespace: &'a str,
+}
+
+/// SPIKE: nested effects. Whether `format` refers to a struct or an enum, at any
+/// depth.
+fn names_a_type(format: &Format) -> bool {
+    let mut found = false;
+    format.visit(&mut |format| found |= matches!(format, Format::TypeName(_)));
+    found
+}
+
+/// SPIKE: nested effects. The own `fg::namespace` of `shape`, or `None` if
+/// it doesn't have one. `#[facet(fg::namespace)]` gives ROOT.
+fn own_namespace(shape: &facet::Shape) -> Option<Namespace> {
+    shape
+        .attributes
+        .iter()
+        .find_map(|attr| match attr.get_as::<facet_generate_attrs::Attr>() {
+            Some(facet_generate_attrs::Attr::Namespace(Some(name))) => {
+                Some(Namespace::Named((*name).to_string()))
+            }
+            Some(facet_generate_attrs::Attr::Namespace(None)) => Some(Namespace::Root),
+            _ => None,
+        })
+}
+
+/// SPIKE: nested effects. Rejects two effects in one namespace, if any effect
+/// is nested. The plugins emit the handler API once in each namespace, so the
+/// second effect would get none. `EffectBuilder::nested` already rejects a
+/// child in the namespace of its host. This check also finds a grandchild in
+/// the namespace of the host, and two children in one namespace.
+fn validate_nested_namespaces(effects: &[EffectMeta]) -> Result<(), TypeGenError> {
+    let nested = effects
+        .iter()
+        .flat_map(|effect| &effect.variants)
+        .any(|variant| variant.nested.is_some());
+    if !nested {
+        return Ok(());
+    }
+    for (index, effect) in effects.iter().enumerate() {
+        if let Some(other) = effects[..index]
+            .iter()
+            .find(|other| other.effect.namespace == effect.effect.namespace)
+        {
+            return Err(TypeGenError::Generation(format!(
+                "the effects `{}` and `{}` are both in the namespace `{}`. \
+                 A nested effect needs its own namespace. Give each nested variant a \
+                 different one with `#[effect(nested(namespace = \"...\"))]`. If a child effect \
+                 has its own `fg::namespace` attribute, change that attribute too.",
+                other.effect.name, effect.effect.name, effect.effect.namespace
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Rejects registered types and effect variants that would collide with the
 /// generated effect handler API.
 fn validate_names(
@@ -576,12 +923,16 @@ fn validate_names(
     effects: &[EffectMeta],
     root_effect: Option<&RootEffect>,
 ) -> Result<(), TypeGenError> {
-    let Some(primary) = effects.first() else {
+    if effects.is_empty() {
         return Ok(());
-    };
+    }
 
     for name in registry.keys() {
-        let claimed = (name.namespace == primary.effect.namespace
+        // SPIKE: nested effects. The Swift plugins emit the handler API in the
+        // namespace of every effect.
+        let claimed = (effects
+            .iter()
+            .any(|effect| effect.effect.namespace == name.namespace)
             && EFFECT_TYPE_NAMES.contains(&name.name.as_str()))
             || root_effect.is_some_and(|root_effect| {
                 name.namespace == root_effect.request.namespace
@@ -857,7 +1208,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn swift(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating Swift types");
-        self.check_boltffi()?;
+        // SPIKE: nested effects. Only the Swift `Core` handles a nested render.
+        self.check_boltffi(true)?;
         let path = config.out_dir.join(&config.package_name);
 
         // remove the package of an earlier run, so that no file stays that this run does not write
@@ -903,7 +1255,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn kotlin(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating Kotlin types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("Kotlin")?;
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -960,7 +1313,8 @@ impl CodeGenerator {
     /// Errors that can occur during type generation.
     pub fn csharp(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating C# types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("C#")?;
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -1035,7 +1389,8 @@ impl CodeGenerator {
     /// anything.
     pub fn typescript(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating TypeScript types");
-        self.check_boltffi()?;
+        self.check_boltffi(false)?;
+        self.reject_nested_effects("TypeScript")?;
         if let Some(boltffi) = &self.boltffi
             && boltffi.typescript_ffi().is_some()
             && boltffi.typescript_runtime_version().trim().is_empty()
@@ -1189,7 +1544,11 @@ impl CodeGenerator {
     /// `Core` to put it in is a mistake worth saying out loud — silently
     /// generating nothing would leave the shell with a missing constructor and
     /// no clue why.
-    fn check_boltffi(&self) -> Result<(), TypeGenError> {
+    ///
+    /// SPIKE: nested effects. `nested_render` tells if the `Core` of the
+    /// language handles a render of a nested effect. It must match what the
+    /// language's `Core` plugin emits: only Swift passes `true`.
+    fn check_boltffi(&self, nested_render: bool) -> Result<(), TypeGenError> {
         if self.boltffi.is_none() {
             return Ok(());
         }
@@ -1200,8 +1559,12 @@ impl CodeGenerator {
             Some("`without_core()` turns the generated `Core` off")
         } else if self.app.is_none() || self.root_effect.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
-        } else if !self.emits_core() {
-            Some("the effect of the app has no render variant, so no `Core` is generated")
+        } else if !self.emits_core(nested_render) {
+            Some(if nested_render {
+                "the effect of the app has no render variant, and no nested effect has one, so no `Core` is generated"
+            } else {
+                "the effect of the app has no render variant, so no `Core` is generated"
+            })
         } else {
             None
         };
@@ -1213,12 +1576,32 @@ impl CodeGenerator {
         })
     }
 
-    /// Whether the first registered effect has a render variant, which is what
-    /// the `Core` plugin needs to emit anything.
-    fn emits_core(&self) -> bool {
-        self.effects
-            .first()
-            .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
+    /// Whether the first registered effect has a render variant, or (SPIKE:
+    /// nested effects, with `nested_render`) a nested effect has one at any
+    /// depth. The `Core` plugin needs one of them to emit anything.
+    fn emits_core(&self, nested_render: bool) -> bool {
+        self.effects.first().is_some_and(|effect| {
+            if nested_render {
+                !effect.render_paths(&self.effects).is_empty()
+            } else {
+                effect.variants.iter().any(|variant| variant.render)
+            }
+        })
+    }
+
+    /// SPIKE: nested effects. Only the Swift plugins support a nested effect.
+    /// The plugins of the other languages would treat a nested variant as an
+    /// operation, so `language` rejects it with an error.
+    fn reject_nested_effects(&self, language: &str) -> Result<(), TypeGenError> {
+        for effect in self.effects.iter() {
+            if let Some(variant) = effect.variants.iter().find(|v| v.nested.is_some()) {
+                return Err(TypeGenError::Generation(format!(
+                    "nested effects are not supported in {language} yet: variant `{}` of effect `{}` is marked `#[effect(nested)]`",
+                    variant.ident, effect.effect.name
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The plugin that emits the handler API.

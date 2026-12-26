@@ -44,6 +44,50 @@ use syn::{Ident, ItemEnum, parse_macro_input};
 ///     Http(HttpRequest),
 /// }
 /// ```
+///
+/// # Nested effects
+///
+/// SPIKE: nested effects. A host app can hold a packaged child app. Put
+/// `#[effect(nested(...))]` on a variant that holds the effect enum of the
+/// child, not a `Request`. The requests of the child then go over the bridge
+/// of the host. The attribute has these forms:
+///
+/// | Form | What it does |
+/// | --- | --- |
+/// | `nested(app = A)` | The variant must hold `<A as App>::Effect`. Type generation puts the effect, the `Event` and the `ViewModel` of `A` in a namespace with the name of the variant. |
+/// | `nested(app = A, namespace = "N")` | The same, in the namespace `N`. |
+/// | `nested` | Type generation puts only the effect of the child in a namespace with the name of the variant. |
+/// | `nested(namespace = "N")` | The same, in the namespace `N`. |
+///
+/// With `app`, the child app does not need type generation attributes of its
+/// own. If you leave out `app`, put the `Event` and the `ViewModel` of the
+/// child in the namespace yourself, for example with a
+/// `#[facet(fg::namespace = "N")]` on each field that holds them.
+///
+/// If a type of the child has its own `#[facet(fg::namespace = "...")]`, the
+/// namespace of the variant must be the same. If it is not, type generation
+/// gives an error. The types that the child effect, `Event` and `ViewModel`
+/// refer to, and that have no namespace of their own, go in the same
+/// namespace. Type generation gives each nested app, at every depth, its
+/// namespace before it registers any type. So an operation of the host, or
+/// of another nested app, can refer to a type of a nested app. A type with no
+/// namespace that both the host and the child use is
+/// an error in type generation, because a type can be in only one namespace.
+///
+/// With `app`, the `Event` and the `ViewModel` of the child can also be a
+/// collection, such as `Vec<Item>`. Then the namespace goes to each struct or
+/// enum in it (here `Item`). A type that holds no struct or enum, such as
+/// `()`, doesn't need a namespace, and type generation leaves it as it is.
+///
+/// ```rust,ignore
+/// #[effect(facet_typegen)]
+/// pub enum Effect {
+///     Render(RenderOperation),
+///     /// Sign the user in. The types of the child go in `Account`.
+///     #[effect(nested(app = account::App))]
+///     Account(account::Effect),
+/// }
+/// ```
 #[proc_macro_attribute]
 pub fn effect(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as Option<Ident>);

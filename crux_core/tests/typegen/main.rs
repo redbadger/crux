@@ -76,6 +76,41 @@ mod facet_effects_in_two_namespaces;
 #[cfg(feature = "facet_typegen")]
 mod facet_namespaced_root_effect;
 
+/// SPIKE: nested effects. A host app whose effect holds the effect of a
+/// packaged `Account` app in a variant marked `#[effect(nested)]`. The host and
+/// the child both carry `Http` and `Render`.
+///
+/// Only Swift supports a nested effect. The other languages reject it with an
+/// error.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect;
+
+/// SPIKE: nested effects. A host with no render variant of its own, and a
+/// child that has one. Swift still gets a `Core`, which handles the render of
+/// the child.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_render_only_in_the_child;
+
+/// SPIKE: nested effects. A child effect in the namespace of its host, with a
+/// different name (`AccountEffect` beside `Effect` in `App`), because the
+/// variant gives the child the namespace of the host. The plugins emit the
+/// handler API once in each namespace, so the child would get none.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_in_the_host_namespace;
+
+/// SPIKE: nested effects. A grandchild in the namespace of the host: the host
+/// in `App` holds `Account`, which gives `ProfileEffect` the namespace `App`.
+/// Each child is in a namespace other than its direct host's, but two effects
+/// share `App`. Also a grandchild whose own attribute puts it in ROOT.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_grandchild_in_the_host_namespace;
+
+/// SPIKE: nested effects. Two levels of nesting: the host holds `Account`,
+/// which holds `Profile`. Each of the three effects has a render variant, and
+/// each child gets the namespace of its variant.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_two_levels;
+
 /// An app whose effect uses every operation of `crux_http`, `crux_kv` and
 /// `crux_time`, including the deprecated enum-shaped ones. Each capability
 /// crate puts its types in a namespace named after the crate, and the
@@ -92,3 +127,9 @@ mod toolchain;
 /// An error from `register_app` has one `type generation failed:` prefix.
 #[cfg(feature = "facet_typegen")]
 mod facet_register_error;
+
+/// SPIKE: nested effects. A child effect in the same namespace as its host,
+/// where both FFI enums are called `Effect` in the registry. Also two children
+/// in one namespace.
+#[cfg(feature = "facet_typegen")]
+mod facet_nested_effect_in_the_same_namespace;
