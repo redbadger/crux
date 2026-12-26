@@ -6,38 +6,33 @@
 
 use std::io;
 
+use askama::Template;
 use facet_generate::generation::{
     csharp::{namespace_name, type_name, variant_record_name},
-    indent::{self, IndentWrite},
+    indent::IndentWrite,
     plugin::EmitContext,
 };
 
-use super::Matched;
+use super::{Case, Matched};
+use crate::{OperationKind, type_generation::facet::plugins::template::write_template};
+
+#[derive(Template)]
+#[template(path = "operation_kind/csharp_enum.j2")]
+struct EnumTemplate;
 
 pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     if !m.primary {
         return Ok(());
     }
+    write_template(w, &EnumTemplate)
+}
 
-    writeln!(w)?;
-    writeln!(w, "/// <summary>")?;
-    writeln!(
-        w,
-        "/// How many times the shell is expected to resolve a request."
-    )?;
-    writeln!(w, "/// </summary>")?;
-    writeln!(w, "public enum OperationKind")?;
-    indent::block(w, |w| {
-        writeln!(w, "/// <summary>Never — the core is not waiting.</summary>")?;
-        writeln!(w, "Notify,")?;
-        writeln!(w, "/// <summary>Exactly once.</summary>")?;
-        writeln!(w, "Request,")?;
-        writeln!(
-            w,
-            "/// <summary>Any number of times, until the shell stops sending.</summary>"
-        )?;
-        writeln!(w, "Stream")
-    })
+#[derive(Template)]
+#[template(path = "operation_kind/csharp_accessor.j2")]
+struct AccessorTemplate {
+    namespace: String,
+    effect: String,
+    cases: Vec<Case>,
 }
 
 pub(super) fn emit_accessor(
@@ -45,33 +40,26 @@ pub(super) fn emit_accessor(
     m: &Matched<'_>,
     ctx: &EmitContext,
 ) -> io::Result<()> {
-    let ns = &namespace_name(ctx.config.module_name());
-    let effect = type_name(m.name);
-
-    writeln!(w)?;
-    writeln!(w, "/// <summary>")?;
-    writeln!(
-        w,
-        "/// How many times the shell resolves a request carrying this effect,"
-    )?;
-    writeln!(
-        w,
-        "/// or <c>null</c> when the operation leaves that to the call site."
-    )?;
-    writeln!(w, "/// </summary>")?;
-    writeln!(w, "public {ns}.OperationKind? OperationKind => this switch")?;
-    indent::expr_block(w, |w| {
-        for variant in &m.variants {
-            let record = variant_record_name(m.name, variant.name);
-            let kind = match variant.kind {
-                Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
-                Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),
-                Some(crate::OperationKind::Stream) => format!("{ns}.OperationKind.Stream"),
+    let namespace = namespace_name(ctx.config.module_name());
+    let cases = m
+        .variants
+        .iter()
+        .map(|variant| Case {
+            name: variant_record_name(m.name, variant.name),
+            kind: match variant.kind {
+                Some(OperationKind::Notify) => format!("{namespace}.OperationKind.Notify"),
+                Some(OperationKind::Request) => format!("{namespace}.OperationKind.Request"),
+                Some(OperationKind::Stream) => format!("{namespace}.OperationKind.Stream"),
                 None => "null".to_string(),
-            };
-            writeln!(w, "{ns}.{effect}.{record} => {kind},")?;
-        }
-        writeln!(w, "_ => null,")
-    })?;
-    writeln!(w, ";")
+            },
+        })
+        .collect();
+    write_template(
+        w,
+        &AccessorTemplate {
+            effect: type_name(m.name),
+            cases,
+            namespace,
+        },
+    )
 }

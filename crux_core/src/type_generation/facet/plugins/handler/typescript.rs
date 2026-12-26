@@ -3,214 +3,127 @@
 
 use std::io;
 
+use askama::Template;
 use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::typescript::write_serialize_value,
-    indent::{self, IndentWrite},
+    indent::IndentWrite,
     typescript::{render_type, write_doc},
 };
 
-use super::{super::Variant, super::lower_camel, Matched};
+use super::{
+    super::{
+        Variant, lower_camel,
+        template::{fragment, write_template},
+    },
+    Matched,
+};
+
+#[derive(Template)]
+#[template(path = "handler/typescript.j2")]
+struct HandlerTemplate<'a> {
+    effect: &'a str,
+    methods: Vec<Method<'a>>,
+}
+
+/// A method of `EffectHandler`, and the `switch` case that calls it.
+struct Method<'a> {
+    name: String,
+    /// The name of the effect variant that the method handles.
+    variant: &'a str,
+    /// The TypeScript type of the operation.
+    operation: String,
+    /// The lines of the doc comment of the operation. `Core` handles the render
+    /// operation, and the template has a doc for that method, so there the
+    /// list is empty.
+    doc: Vec<String>,
+    shape: Shape,
+}
+
+/// The signature of a handler method, and how the dispatcher resolves the
+/// request.
+enum Shape {
+    /// The operation declares no kind, so the method gets a `resolve` callback.
+    Legacy,
+    Stream {
+        /// The TypeScript type of an item.
+        item: String,
+        /// The lines that serialize the variable `item`.
+        serialize_item: Vec<String>,
+    },
+    Request {
+        /// The TypeScript type of the output.
+        output: String,
+        /// The lines that serialize the variable `output`.
+        serialize_output: Vec<String>,
+    },
+    /// The method is optional, because `Core` handles the operation.
+    Render,
+    Notify,
+}
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    emit_sink(w)?;
-    emit_handler(w, m, config)?;
-    emit_dispatcher(w, m, config)
-}
-
-fn emit_sink(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
+    let methods = m
+        .variants
+        .iter()
+        .map(|variant| method(variant, config))
+        .collect::<io::Result<_>>()?;
+    write_template(
         w,
-        &[
-            "Receives the items of a streaming effect.",
-            "",
-            "Every item sent is one resolution of the request that started the stream.",
-        ],
-    )?;
-    write!(w, "export interface EffectSink<T> ")?;
-    indent::block(w, |w| writeln!(w, "send(item: T): void;"))
+        &HandlerTemplate {
+            effect: m.name,
+            methods,
+        },
+    )
 }
 
-fn emit_handler(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            &format!("Handles every effect `{}` can carry.", m.name),
-            "",
-            "`EffectDispatcher` resolves each request for you, so there is no",
-            "`resolve` to call at the wrong time or with the wrong bytes.",
-        ],
-    )?;
-    write!(w, "export interface EffectHandler ")?;
-    indent::block(w, |w| {
-        for variant in &m.variants {
-            let method = lower_camel(variant.name);
-            let operation = render_type(variant.operation, config);
-            // `Core` handles the render operation, and its method has a doc of its
-            // own, so only the other operations carry the operation's doc.
-            if !variant.render {
-                write_doc(w, variant.doc)?;
-            }
-            if variant.is_legacy() {
-                writeln!(
-                    w,
-                    "{method}(operation: {operation}, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;"
-                )?;
-            } else if variant.is_stream() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "{method}(operation: {operation}, sink: EffectSink<{output}>): void;"
-                )?;
-            } else if variant.is_request() {
-                let output = render_output(variant, config);
-                writeln!(w, "{method}(operation: {operation}): Promise<{output}>;")?;
-            } else if variant.render {
-                write_doc(
-                    w,
-                    &[
-                        &format!(
-                            "`Core` handles `{}` itself, so this is optional; implement it",
-                            variant.name
-                        ),
-                        "only if you drive `EffectDispatcher` yourself.",
-                    ],
-                )?;
-                writeln!(w, "{method}?(operation: {operation}): void;")?;
-            } else {
-                writeln!(w, "{method}(operation: {operation}): void;")?;
-            }
-        }
-        Ok(())
-    })
-}
-
-fn emit_dispatcher(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Routes each request to an `EffectHandler` and resolves it for you:",
-            "never for a notification, once for a request, once per item for a",
-            "stream.",
-        ],
-    )?;
-    write!(w, "export class EffectDispatcher ")?;
-    indent::block(w, |w| {
-        writeln!(w, "constructor(")?;
-        indent::indent(w, |w| {
-            writeln!(w, "private readonly handler: EffectHandler,")?;
-            writeln!(
-                w,
-                "private readonly resolve: (id: uint32, bytes: Uint8Array) => void,"
-            )
-        })?;
-        writeln!(w, ") {{}}")?;
-        writeln!(w)?;
-        // The module of the effect cannot import `Request` from ROOT, so the
-        // overload takes any value with the same shape as a `Request`.
-        let effect = m.name;
-        let request = format!("{{ readonly id: uint32; readonly effect: {effect} }}");
-        write_doc(
-            w,
-            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
-        )?;
-        writeln!(w, "public dispatch(request: {request}): void;")?;
-        write_doc(
-            w,
-            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
-        )?;
-        writeln!(w, "public dispatch(effect: {effect}, id: uint32): void;")?;
-        write!(
-            w,
-            "public dispatch(target: {effect} | {request}, requestId?: uint32): void "
-        )?;
-        indent::block(w, |w| {
-            write!(w, "if (requestId === undefined) ")?;
-            indent::block(w, |w| {
-                writeln!(w, "const request = target as {request};")?;
-                writeln!(w, "this.dispatch(request.effect, request.id);")?;
-                writeln!(w, "return;")
-            })?;
-            writeln!(w, "const id = requestId;")?;
-            writeln!(w, "const effect = target as {effect};")?;
-            write!(w, "switch (effect.kind) ")?;
-            indent::block(w, |w| {
-                for variant in &m.variants {
-                    write!(w, r#"case "{}": "#, variant.name)?;
-                    indent::block(w, |w| {
-                        emit_arm(w, variant, &lower_camel(variant.name), config)?;
-                        writeln!(w, "break;")
-                    })?;
-                }
-                Ok(())
-            })
-        })
-    })
-}
-
-fn emit_arm(
-    w: &mut dyn IndentWrite,
-    variant: &Variant<'_>,
-    method: &str,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    if variant.is_legacy() {
-        writeln!(
-            w,
-            "this.handler.{method}(effect.value, id, (bytes) => this.resolve(id, bytes));"
-        )?;
-    } else if variant.is_stream() {
-        write!(w, "this.handler.{method}(effect.value, ")?;
-        indent::expr_block(w, |w| {
-            write!(w, "send: (item) => ")?;
-            indent::expr_block(w, |w| emit_resolve(w, "item", variant, config))?;
-            writeln!(w, ",")
-        })?;
-        writeln!(w, ");")?;
-    } else if variant.is_request() {
-        write!(
-            w,
-            "void this.handler.{method}(effect.value).then((output) => "
-        )?;
-        indent::expr_block(w, |w| emit_resolve(w, "output", variant, config))?;
-        writeln!(w, ");")?;
-    } else if variant.render {
-        writeln!(w, "this.handler.{method}?.(effect.value);")?;
+fn method<'a>(variant: &Variant<'a>, config: &CodeGeneratorConfig) -> io::Result<Method<'a>> {
+    let doc = if variant.render {
+        vec![]
     } else {
-        writeln!(w, "this.handler.{method}(effect.value);")?;
-    }
-
-    Ok(())
+        fragment(|w| write_doc(w, variant.doc))?
+    };
+    let shape = if variant.is_legacy() {
+        Shape::Legacy
+    } else if variant.is_stream() {
+        Shape::Stream {
+            item: render_output(variant, config),
+            serialize_item: serialize("item", variant, config)?,
+        }
+    } else if variant.is_request() {
+        Shape::Request {
+            output: render_output(variant, config),
+            serialize_output: serialize("output", variant, config)?,
+        }
+    } else if variant.render {
+        Shape::Render
+    } else {
+        Shape::Notify
+    };
+    Ok(Method {
+        name: lower_camel(variant.name),
+        variant: variant.name,
+        operation: render_type(variant.operation, config),
+        doc,
+        shape,
+    })
 }
 
-fn emit_resolve(
-    w: &mut dyn IndentWrite,
+/// The lines that serialize the variable `value`, which holds the output of
+/// `variant`.
+fn serialize(
     value: &str,
     variant: &Variant<'_>,
     config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w, "const serializer = new BincodeSerializer();")?;
-    if let Some(output) = &variant.output {
-        write_serialize_value(w, value, output, config)?;
-    }
-    writeln!(w, "this.resolve(id, serializer.getBytes());")?;
-
-    Ok(())
+) -> io::Result<Vec<String>> {
+    variant.output.as_ref().map_or_else(
+        || Ok(vec![]),
+        |output| fragment(|w| write_serialize_value(w, value, output, config)),
+    )
 }
 
 fn render_output(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {

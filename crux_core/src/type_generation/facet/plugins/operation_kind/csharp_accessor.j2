@@ -1,0 +1,12 @@
+
+/// <summary>
+/// How many times the shell resolves a request carrying this effect,
+/// or <c>null</c> when the operation leaves that to the call site.
+/// </summary>
+public {{ namespace }}.OperationKind? OperationKind => this switch
+{
+    {%- for case in cases %}
+    {{ namespace }}.{{ effect }}.{{ case.name }} => {{ case.kind }},
+    {%- endfor %}
+    _ => null,
+};

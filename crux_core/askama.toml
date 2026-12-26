@@ -1,0 +1,9 @@
+# Configuration for the templates of the typegen plugins. Each template is next
+# to the Rust file that renders it.
+[general]
+dirs = ["src/type_generation/facet/plugins"]
+
+# The templates write source code, so nothing is escaped.
+[[escaper]]
+path = "askama::filters::Text"
+extensions = ["j2"]
