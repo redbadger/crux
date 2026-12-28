@@ -16,3 +16,9 @@ fn ui() {
     t.pass("tests/ui/pass/*.rs");
     t.compile_fail("tests/ui/fail/*.rs");
 }
+
+#[test]
+#[ignore = "`#[effect]` ignores `#[cfg]` on a variant"]
+fn cfg_on_an_effect_variant() {
+    trybuild::TestCases::new().pass("tests/ui/cfg/*.rs");
+}
