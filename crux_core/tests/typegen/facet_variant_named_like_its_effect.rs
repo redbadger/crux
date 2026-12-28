@@ -12,7 +12,7 @@ use crux_core::{
 use facet::Facet;
 use serde::{Deserialize, Serialize};
 
-use super::toolchain::{build, swift_build};
+use super::toolchain::{build, kotlinc_build, swift_build};
 
 #[derive(Facet)]
 #[repr(C)]
@@ -76,6 +76,17 @@ fn the_generated_csharp_compiles() {
         &["build", "--nologo"].map(std::ffi::OsStr::new),
         dir.path(),
     );
+}
+
+#[test]
+#[ignore = "kotlinc rejects a class with the name of its interface (redbadger/facet-generate#303)"]
+fn the_generated_kotlin_compiles() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator()
+        .kotlin(&Config::builder("com.crux.example", dir.path()).build())
+        .expect("kotlin type generation should succeed");
+
+    kotlinc_build(dir.path());
 }
 
 #[test]

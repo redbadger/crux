@@ -41,9 +41,8 @@ mod facet_swift_unit_output;
 /// `Effect.Effect_`, and the property of the record `Effect.Value` is
 /// `Value_`.
 ///
-/// These tests do not compile the Kotlin. For this effect, facet-generate
-/// writes a Kotlin class `Effect` inside the interface `Effect`, and `kotlinc`
-/// rejects it.
+/// Kotlin does not let a class have the name of the interface that holds it
+/// either, so the test that compiles the Kotlin is ignored.
 #[cfg(feature = "facet_typegen")]
 mod facet_variant_named_like_its_effect;
 
