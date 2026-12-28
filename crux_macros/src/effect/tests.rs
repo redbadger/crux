@@ -103,13 +103,13 @@ fn single_with_facet_typegen() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
             }
         }
     }
@@ -218,10 +218,9 @@ fn single_with_facet_typegen() {
                     Ok(generator)
                 })?;
             generator.register_type::<EffectFfi>()?;
-            generator
-                .register_effect::<EffectFfi>()?
-                .variant::<RenderOperation>("Render")?
-                .finish();
+            let effect = generator.register_effect::<EffectFfi>()?;
+            let effect = effect.variant::<RenderOperation>("Render")?;
+            effect.finish();
             Ok(generator)
         }
     }
@@ -256,13 +255,13 @@ fn single_facet_typegen_with_new_name() {
     }
     impl crux_core::Effect for MyEffect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
             }
         }
     }
@@ -371,10 +370,9 @@ fn single_facet_typegen_with_new_name() {
                     Ok(generator)
                 })?;
             generator.register_type::<MyEffectFfi>()?;
-            generator
-                .register_effect::<MyEffectFfi>()?
-                .variant::<RenderOperation>("Render")?
-                .finish();
+            let effect = generator.register_effect::<MyEffectFfi>()?;
+            let effect = effect.variant::<RenderOperation>("Render")?;
+            effect.finish();
             Ok(generator)
         }
     }
@@ -397,13 +395,13 @@ fn single_without_typegen() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
             }
         }
     }
@@ -508,15 +506,15 @@ fn multiple_with_facet_typegen() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
                 Self::Http(_) => "Http",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
-                Self::Http(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
+                Self::Http(ref request) => request.handle.kind(),
             }
         }
     }
@@ -687,11 +685,10 @@ fn multiple_with_facet_typegen() {
                     Ok(generator)
                 })?;
             generator.register_type::<EffectFfi>()?;
-            generator
-                .register_effect::<EffectFfi>()?
-                .variant::<RenderOperation>("Render")?
-                .variant::<HttpRequest>("Http")?
-                .finish();
+            let effect = generator.register_effect::<EffectFfi>()?;
+            let effect = effect.variant::<RenderOperation>("Render")?;
+            let effect = effect.variant::<HttpRequest>("Http")?;
+            effect.finish();
             Ok(generator)
         }
     }
@@ -716,15 +713,15 @@ fn multiple_without_typegen() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
                 Self::Http(_) => "Http",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
-                Self::Http(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
+                Self::Http(ref request) => request.handle.kind(),
             }
         }
     }
@@ -873,13 +870,13 @@ fn single_without_typegen_with_attributes() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
             }
         }
     }
@@ -982,13 +979,13 @@ fn facet_typegen_with_namespace_attribute() {
     }
     impl crux_core::Effect for Effect {
         fn name(&self) -> &'static str {
-            match self {
+            match *self {
                 Self::Render(_) => "Render",
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
-            match self {
-                Self::Render(request) => request.handle.kind(),
+            match *self {
+                Self::Render(ref request) => request.handle.kind(),
             }
         }
     }
@@ -1097,10 +1094,9 @@ fn facet_typegen_with_namespace_attribute() {
                     Ok(generator)
                 })?;
             generator.register_type::<EffectFfi>()?;
-            generator
-                .register_effect::<EffectFfi>()?
-                .variant::<RenderOperation>("Render")?
-                .finish();
+            let effect = generator.register_effect::<EffectFfi>()?;
+            let effect = effect.variant::<RenderOperation>("Render")?;
+            effect.finish();
             Ok(generator)
         }
     }

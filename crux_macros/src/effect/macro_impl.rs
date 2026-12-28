@@ -1,11 +1,15 @@
 use heck::ToSnakeCase;
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Ident, ItemEnum, Type, ext::IdentExt as _};
+use syn::{Attribute, Ident, ItemEnum, Type, ext::IdentExt as _};
 
 struct Effect {
     ident: Ident,
     operation: Type,
+    /// The `#[cfg]` attributes of the variant. They are copied to each item, match
+    /// arm and statement generated for the variant, so that they are removed
+    /// together by the compiler.
+    cfgs: Vec<Attribute>,
 }
 
 /// The request id carries the effect's variant index in 8 bits.
@@ -79,13 +83,22 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
     let effects = input.variants.into_iter().map(|variant| {
         let ident = variant.ident;
+        let cfgs = variant
+            .attrs
+            .into_iter()
+            .filter(|attr| attr.path().is_ident("cfg"))
+            .collect();
         let operation = variant
             .fields
             .into_iter()
             .next()
             .expect("each variant is expected to be a tuple with one field")
             .ty;
-        Effect { ident, operation }
+        Effect {
+            ident,
+            operation,
+            cfgs,
+        }
     });
 
     let effect_names = effects
@@ -93,21 +106,25 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         .map(|effect| {
             let ident = effect.ident;
             let ident_str = ident.to_string();
-            (ident, ident_str)
+            (ident, ident_str, effect.cfgs)
         })
         .collect::<Vec<_>>();
 
     let effect_variants = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
         let operation = &effect.operation;
+        let cfgs = &effect.cfgs;
         quote! {
+            #(#cfgs)*
             #effect_ident(::crux_core::Request<#operation>)
         }
     });
 
     let match_arms = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
+        let cfgs = &effect.cfgs;
         quote! {
+            #(#cfgs)*
             #enum_ident::#effect_ident(request) => request.serialize(#ffi_enum_ident::#effect_ident)
         }
     });
@@ -115,13 +132,16 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     let from_impls = effects.clone().map(|effect| {
         let effect_ident = &effect.ident;
         let operation = &effect.operation;
+        let cfgs = &effect.cfgs;
         quote! {
+            #(#cfgs)*
             impl From<::crux_core::Request<#operation>> for #enum_ident {
                 fn from(value: ::crux_core::Request<#operation>) -> Self {
                     Self::#effect_ident(value)
                 }
             }
 
+            #(#cfgs)*
             impl TryFrom<#enum_ident> for ::crux_core::Request<#operation> {
                 type Error = #enum_ident;
 
@@ -144,12 +164,18 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         let filter_fn = Ident::new(&format!("is_{effect_ident_snake}"), Span::call_site());
         let map_fn = Ident::new(&format!("into_{effect_ident_snake}"), Span::call_site());
         let expect_fn = Ident::new(&format!("expect_{effect_ident_snake}"), Span::call_site());
-        let variant_name_arms = effect_names.iter().map(|(effect_ident, effect_ident_str)| {
-            quote! {
-                #enum_ident::#effect_ident(_) => #effect_ident_str
-            }
-        });
+        let cfgs = &effect.cfgs;
+        let variant_name_arms =
+            effect_names
+                .iter()
+                .map(|(effect_ident, effect_ident_str, cfgs)| {
+                    quote! {
+                        #(#cfgs)*
+                        #enum_ident::#effect_ident(_) => #effect_ident_str
+                    }
+                });
         quote! {
+            #(#cfgs)*
             impl #enum_ident {
                 pub fn #filter_fn(&self) -> bool {
                     if let #enum_ident::#effect_ident(_) = self {
@@ -167,6 +193,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 }
             }
 
+            #(#cfgs)*
             ::crux_core::__crux_core_testing_items! {
                 impl #enum_ident {
                     #[doc(hidden)]
@@ -208,15 +235,21 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             Span::call_site(),
         );
         let resolve_fn = Ident::new(&format!("resolve_{effect_ident_snake}"), Span::call_site());
+        let cfgs = &effect.cfgs;
         quote! {
+            #(#cfgs)*
             fn #expect_fn(&mut self) -> &mut Self;
+            #(#cfgs)*
             fn #expect_with_fn<F>(&mut self, f: F) -> &mut Self
             where
                 F: ::core::ops::FnOnce(&#operation);
+            #(#cfgs)*
             fn #expect_only_fn(&mut self);
+            #(#cfgs)*
             fn #expect_only_with_fn<F>(&mut self, f: F)
             where
                 F: ::core::ops::FnOnce(&#operation);
+            #(#cfgs)*
             fn #resolve_fn<F>(&mut self, f: F) -> &mut Self
             where
                 F: ::core::ops::FnOnce(&#operation)
@@ -243,7 +276,9 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         );
         let resolve_fn = Ident::new(&format!("resolve_{effect_ident_snake}"), Span::call_site());
         let no_more_msg = format!("expected {effect_ident_str} effect but no more effects remain");
+        let cfgs = &effect.cfgs;
         quote! {
+            #(#cfgs)*
             #[track_caller]
             fn #expect_fn(&mut self) -> &mut Self {
                 let effect = self.effects().next()
@@ -252,6 +287,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 self
             }
 
+            #(#cfgs)*
             #[track_caller]
             fn #expect_with_fn<F>(&mut self, f: F) -> &mut Self
             where
@@ -264,6 +300,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 self
             }
 
+            #(#cfgs)*
             #[track_caller]
             fn #expect_only_fn(&mut self) {
                 let effect = self.effects().next()
@@ -277,6 +314,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 );
             }
 
+            #(#cfgs)*
             #[track_caller]
             fn #expect_only_with_fn<F>(&mut self, f: F)
             where
@@ -294,6 +332,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 );
             }
 
+            #(#cfgs)*
             #[track_caller]
             fn #resolve_fn<F>(&mut self, f: F) -> &mut Self
             where
@@ -350,7 +389,10 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
             let effect_gen = effects.clone().map(|effect| {
                 let operation = &effect.operation;
 
+                let cfgs = &effect.cfgs;
+
                 quote! {
+                    #(#cfgs)*
                     let generator = <#operation>::register_types_facet(generator)?;
                 }
             });
@@ -358,8 +400,11 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                 let ident_str = effect.ident.to_string();
                 let operation = &effect.operation;
 
+                let cfgs = &effect.cfgs;
+
                 quote! {
-                    .variant::<#operation>(#ident_str)?
+                    #(#cfgs)*
+                    let effect = effect.variant::<#operation>(#ident_str)?;
                 }
             });
             quote! {
@@ -379,10 +424,9 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
                         // `TypeRegistry::register_app` registers `Request` and `Requests`,
                         // because a registry can hold them for only one effect.
 
-                        generator
-                            .register_effect::<#ffi_enum_ident>()?
-                            #(#effect_variants_meta)*
-                            .finish();
+                        let effect = generator.register_effect::<#ffi_enum_ident>()?;
+                        #(#effect_variants_meta)*
+                        effect.finish();
 
                         Ok(generator)
                     }
@@ -392,21 +436,34 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         TypegenKind::None => quote! {},
     };
 
-    let variant_index_arms = effect_names.iter().enumerate().map(|(index, (ident, _))| {
-        let index = u8::try_from(index).expect("variant count checked above");
-        quote! {
-            #enum_ident::#ident(_) => #index
-        }
-    });
+    // The index is the position of the variant in the source. Variants removed by
+    // `#[cfg]` are counted too, because the macro cannot evaluate `#[cfg]`.
+    // The index is used only in request ids, where a gap is harmless. The shells
+    // use a different index, from serde and facet, which has no gaps.
+    let variant_index_arms = effect_names
+        .iter()
+        .enumerate()
+        .map(|(index, (ident, _, cfgs))| {
+            let index = u8::try_from(index).expect("variant count checked above");
+            quote! {
+                #(#cfgs)*
+                #enum_ident::#ident(_) => #index
+            }
+        });
 
     // The reverse of `variant_index`: a request id carries only the index, so
     // this is what lets an error about one name the effect it claims.
-    let variant_name_by_index_arms = effect_names.iter().enumerate().map(|(index, (_, name))| {
-        let index = u8::try_from(index).expect("variant count checked above");
-        quote! {
-            #index => Some(#name)
-        }
-    });
+    let variant_name_by_index_arms =
+        effect_names
+            .iter()
+            .enumerate()
+            .map(|(index, (_, name, cfgs))| {
+                let index = u8::try_from(index).expect("variant count checked above");
+                quote! {
+                    #(#cfgs)*
+                    #index => Some(#name)
+                }
+            });
 
     let effect_ffi_derive = if matches!(typegen_kind, TypegenKind::None) {
         quote! {}
@@ -444,23 +501,18 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
-    // A reference is never uninhabited, so an empty match must be on the place itself.
-    let scrutinee = if effect_names.is_empty() {
-        quote!(*self)
-    } else {
-        quote!(self)
-    };
-
-    let name_arms = effect_names.iter().map(|(ident, _)| {
+    let name_arms = effect_names.iter().map(|(ident, _, cfgs)| {
         let name = ident.unraw().to_string();
         quote! {
+            #(#cfgs)*
             Self::#ident(_) => #name
         }
     });
 
-    let kind_arms = effect_names.iter().map(|(ident, _)| {
+    let kind_arms = effect_names.iter().map(|(ident, _, cfgs)| {
         quote! {
-            Self::#ident(request) => request.handle.kind()
+            #(#cfgs)*
+            Self::#ident(ref request) => request.handle.kind()
         }
     });
 
@@ -471,6 +523,9 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
+    // `name` and `kind` match on `*self`, because the enum can have no variants, in
+    // the source or after `#[cfg]`. A reference is never uninhabited, so an empty
+    // match on `self` does not compile.
     quote! {
         #original_enum
 
@@ -478,13 +533,13 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
 
         impl crux_core::Effect for #enum_ident {
             fn name(&self) -> &'static str {
-                match #scrutinee {
+                match *self {
                     #(#name_arms,)*
                 }
             }
 
             fn kind(&self) -> ::crux_core::OperationKind {
-                match #scrutinee {
+                match *self {
                     #(#kind_arms,)*
                 }
             }

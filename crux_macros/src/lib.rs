@@ -45,6 +45,29 @@ use syn::{Ident, ItemEnum, parse_macro_input};
 ///     Http(HttpRequest),
 /// }
 /// ```
+///
+/// To leave an effect out of a build, put `#[cfg]` on its variant. If the
+/// condition is false, the variant is removed, together with the code generated
+/// for it:
+///
+/// ```rust
+/// # use crux_core::{macros::effect, render::RenderOperation};
+/// # use crux_http::protocol::HttpRequest;
+/// #[effect]
+/// pub enum MyEffect {
+///     Render(RenderOperation),
+///     #[cfg(feature = "http")]
+///     Http(HttpRequest),
+/// }
+/// ```
+///
+/// Generate the shell types with the same features as the core that the shell
+/// uses. If a variant is removed, the variants after it have a different index
+/// when they are serialized.
+///
+/// A `#[cfg]` inside `#[cfg_attr]` is not supported on a variant.
+///
+/// With `#[effect(facet_typegen)]`, at least one variant must stay in the build.
 #[proc_macro_attribute]
 pub fn effect(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as Option<Ident>);
