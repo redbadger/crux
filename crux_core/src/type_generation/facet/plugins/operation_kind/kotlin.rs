@@ -5,7 +5,7 @@ use std::io;
 
 use facet_generate::generation::{
     indent::{self, IndentWrite},
-    kotlin::{variant_class_name, write_doc},
+    kotlin::{nested_variant_class_name, write_doc},
     plugin::EmitContext,
 };
 
@@ -51,7 +51,7 @@ fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
         write!(w, "get() = when (this) ")?;
         indent::block(w, |w| {
             for variant in &m.variants {
-                let class = variant_class_name(variant.name);
+                let class = nested_variant_class_name(m.name, variant.name);
                 let kind = match variant.kind {
                     Some(crate::OperationKind::Notify) => "OperationKind.NOTIFY",
                     Some(crate::OperationKind::Request) => "OperationKind.REQUEST",

@@ -7,7 +7,7 @@ use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::kotlin::write_serialize_value,
     indent::{self, IndentWrite},
-    kotlin::{Kotlin, render_type, variant_class_name, write_doc},
+    kotlin::{Kotlin, nested_variant_class_name, render_type, write_doc},
 };
 
 use super::{
@@ -144,7 +144,7 @@ fn emit_dispatcher(
             write!(w, "when (effect) ")?;
             indent::block(w, |w| {
                 for variant in &m.variants {
-                    let class = variant_class_name(variant.name);
+                    let class = nested_variant_class_name(m.name, variant.name);
                     write!(w, "is {effect}.{class} -> ")?;
                     emit_arm(w, variant, &lower_camel(variant.name), config)?;
                 }

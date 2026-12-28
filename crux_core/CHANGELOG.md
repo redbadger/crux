@@ -45,6 +45,12 @@ and this project adheres to
   `@boltffi/runtime` at `DEFAULT_BOLTFFI_RUNTIME_VERSION` (0.32.1). If your
   app links a different version of `boltffi`, set the same version with
   `BoltFfi::typescript_runtime`.
+- **Kotlin: an effect with a variant named like the effect compiles.** The class
+  of the variant `Effect` in `enum Effect` is now `Effect.Effect_`, as in C#
+  ([redbadger/facet-generate#303](https://github.com/redbadger/facet-generate/issues/303)).
+  The generated `operationKind` property, `EffectDispatcher` and `Core` refer to
+  the class by that name. The Bincode variant index does not change. Facet type
+  generation now requires `facet_generate` 0.23.3.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

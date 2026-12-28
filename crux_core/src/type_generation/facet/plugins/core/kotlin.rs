@@ -6,7 +6,7 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         indent::{self, IndentWrite},
-        kotlin::{Kotlin, render_type, variant_class_name, write_doc},
+        kotlin::{Kotlin, nested_variant_class_name, render_type, write_doc},
     },
     reflection::format::Format,
 };
@@ -119,7 +119,7 @@ fn emit_core(
     let render = m
         .render_variant()
         .expect("the plugin only matches an effect with a render variant");
-    let render_class = variant_class_name(render.name);
+    let render_class = nested_variant_class_name(m.name, render.name);
     let effect = handler_api(m, config, m.name);
     let handler = handler_api(m, config, "EffectHandler");
     let dispatcher = handler_api(m, config, "EffectDispatcher");
