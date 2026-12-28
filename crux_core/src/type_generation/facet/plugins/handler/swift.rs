@@ -200,7 +200,13 @@ fn emit_dispatcher(
         write!(w, "public func dispatch(_ effect: {}, id: UInt32) ", m.name)?;
         indent::block(w, |w| {
             writeln!(w, "let handler = self.handler")?;
-            writeln!(w, "let resolve = self.resolve")?;
+            // A notification is never resolved, and Swift warns about an unused local.
+            if m.variants
+                .iter()
+                .any(|v| v.is_legacy() || v.is_stream() || v.is_request())
+            {
+                writeln!(w, "let resolve = self.resolve")?;
+            }
             write!(w, "switch effect ")?;
             indent::switch(w, |w| {
                 for variant in &m.variants {

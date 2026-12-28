@@ -113,7 +113,6 @@ arrives there too. Don't read the status yourself. Convert the response with
 and a rejection becomes `Err(HttpError::Http { .. })` in the same way:
 
 ```rust
-// Rust
 use crux_core::{Command, macros::Operation};
 use crux_http::{Response, protocol::HttpResult};
 use facet::Facet;

@@ -200,7 +200,7 @@ test:
 # Swift, Kotlin, TypeScript and C#. Plain `just test`
 # does not set it, so a contributor without one of the toolchains can still
 # run the tests.
-ci: check build
+ci: check build check-ci-selection
     @echo '{{ style("command") }}test:{{ NORMAL }}'
     CRUX_REQUIRE_SHELL_TOOLCHAINS=1 cargo nextest run --all-features
     cargo test --doc --all-features
@@ -209,6 +209,23 @@ ci: check build
     cargo test --doc -p crux_http --features crux_http/http-types
     @echo '{{ style("command") }}check (crux_http for wasm32-unknown-unknown):{{ NORMAL }}'
     cargo check -p crux_http --target wasm32-unknown-unknown
+
+# Check, lint and test the crate that selects the example CI entries
+check-ci-selection:
+    @echo '{{ style("command") }}check-ci-selection:{{ NORMAL }}'
+    cd .github/select-examples && cargo fmt --check
+    cd .github/select-examples && cargo clippy --locked --all-targets -- -Dwarnings
+    cd .github/select-examples && cargo test --locked
+
+# Show which example CI entries a pull request from this branch selects.
+#
+# Without `head`, the change is everything in the working tree since the merge
+# base with `base`. This includes the files that are not committed yet.
+# `base` and `head` are git revisions, not jj revsets.
+ci-selection base="master" head="":
+    @echo '{{ style("command") }}ci-selection:{{ NORMAL }}'
+    @cargo run --quiet --locked --manifest-path .github/select-examples/Cargo.toml -- \
+        --base {{ quote(base) }} {{ if head == "" { "" } else { "--head " + quote(head) } }}
 
 # Mirror the `examples` CI workflow — every example x shell, serially (very heavy)
 ci-examples:

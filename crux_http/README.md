@@ -7,7 +7,7 @@ This crate contains the `Http` capability, which can be used to ask the Shell to
 make an HTTP request.
 
 For an example of how to use the capability, see the
-[integration test](./tests/with_shell.rs).
+[integration test](./tests/command_with_shell.rs).
 
 > **Migrating from `crux_http` 0.18 or earlier?** As of 0.19, `crux_http` builds on
 > the standard [`http`](https://docs.rs/http) crate instead of `http-types`. This is

@@ -11,7 +11,6 @@ Capabilities don't return a `Command` directly; they return a command *builder*,
 The weather app's current-weather fetch shows the same pattern in production code:
 
 ```rust
-// Rust
 {{#include ../../../examples/weather/shared/src/effects/http/weather/mod.rs:fetch}}
 ```
 
@@ -28,7 +27,6 @@ Before we write any code, one rule shapes everything that follows: **an operatio
 The output is what the shell answers with. The `Operation` trait ties it to the operation:
 
 ```rust,ignore
-// Rust
 pub trait Operation: Send + 'static {
     type Output: Send + Unpin + 'static;
 }
@@ -47,7 +45,6 @@ The kind is part of the type, so the compiler holds every call site to it: sendi
 You declare both with `#[derive(Operation)]`:
 
 ```rust,ignore
-// Rust
 use crux_core::macros::Operation;
 
 /// Told to the shell, never answered.
@@ -75,7 +72,6 @@ concrete two-variant enum, like `crux_kv`'s `ValueResult` (the output of the
 `GetValue` example above):
 
 ```rust,ignore
-// Rust
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
 #[repr(C)]
 pub enum ValueResult {
@@ -109,7 +105,6 @@ A capability is two things:
 Here's the whole protocol for Location:
 
 ```rust
-// Rust
 {{#include ../../../examples/weather/shared/src/effects/location/mod.rs}}
 ```
 
@@ -120,7 +115,6 @@ Location has two operations, and each has its own output: the shell answers `IsL
 The developer API is equally small:
 
 ```rust
-// Rust
 {{#include ../../../examples/weather/shared/src/effects/location/command.rs}}
 ```
 
@@ -135,7 +129,6 @@ Location is about as minimal as a capability gets. Secret (storing, fetching, an
 Fetching a secret either finds it or doesn't. Storing one either succeeds or fails, and so does deleting one. Each operation names only its own outcomes:
 
 ```rust
-// Rust
 {{#include ../../../examples/weather/shared/src/effects/secret/mod.rs}}
 ```
 
@@ -146,7 +139,6 @@ The operation names carry the capability's name for a reason that has nothing to
 The developer API is correspondingly plain:
 
 ```rust
-// Rust
 {{#include ../../../examples/weather/shared/src/effects/secret/command.rs}}
 ```
 
@@ -159,7 +151,6 @@ Using these builders looks no different from the location ones: call `secret::co
 Both capabilities above are requests. The notes example's pub/sub capability has one of each of the other two kinds, which makes it the best place to see them.
 
 ```rust
-// Rust
 {{#include ../../../examples/notes/shared/src/capabilities/pub_sub.rs:operations}}
 ```
 
@@ -168,7 +159,6 @@ Both capabilities above are requests. The notes example's pub/sub capability has
 The builders differ in the same way:
 
 ```rust
-// Rust
 {{#include ../../../examples/notes/shared/src/capabilities/pub_sub.rs:builders}}
 ```
 

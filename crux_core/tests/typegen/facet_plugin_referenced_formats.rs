@@ -5,7 +5,7 @@ use crux_core::{
     Command,
     macros::{Operation, effect},
     render::RenderOperation,
-    type_generation::facet::{Config, TypeRegistry},
+    type_generation::facet::{BoltFfi, Config, TypeRegistry},
 };
 use facet::Facet;
 use serde::{Deserialize, Serialize};
@@ -69,6 +69,24 @@ fn the_generated_csharp_compiles() {
         &["build", "--nologo"].map(std::ffi::OsStr::new),
         dir.path(),
     );
+}
+
+#[test]
+fn the_generated_csharp_project_references_the_boltffi_package() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator()
+        .boltffi(
+            BoltFfi::new()
+                .csharp()
+                .csharp_package("Example.Shared.Ffi", "0.1.0"),
+        )
+        .csharp(&Config::builder("example.shared", dir.path()).build())
+        .expect("c# type generation should succeed");
+
+    let project = std::fs::read_to_string(dir.path().join("example.shared.csproj"))
+        .expect("should write the project file");
+    let reference = r#"<PackageReference Include="Example.Shared.Ffi" Version="0.1.0" />"#;
+    assert!(project.contains(reference), "{project}");
 }
 
 #[test]

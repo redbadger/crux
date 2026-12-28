@@ -275,7 +275,7 @@ pub enum Effect {
 
 | Effect              | Output                 | Kind     | Purpose                                  | Shell Implementation (Apple)      |
 |---------------------|------------------------|----------|------------------------------------------|-----------------------------------|
-| `Render`            | —                      | notify   | Trigger UI refresh with new ViewModel    | Calls `bridge.currentView()`      |
+| `Render`            | —                      | notify   | Trigger UI refresh with new ViewModel    | Calls `bridge.view()`             |
 | `Http`              | `HttpResult`           | request  | Weather + geocoding API calls            | `URLSession`                      |
 | `KvGet`             | `ValueResult`          | request  | Restore favorites                        | Core Data                         |
 | `KvSet`             | `ValueResult`          | request  | Persist favorites                        | Core Data                         |

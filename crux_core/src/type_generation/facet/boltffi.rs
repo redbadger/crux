@@ -37,6 +37,14 @@ pub struct BoltFfi {
     typescript: Option<TypeScriptFfi>,
     typescript_runtime: Option<String>,
     csharp: Option<CSharpFfi>,
+    csharp_package: Option<CSharpPackage>,
+}
+
+/// The `NuGet` package that `boltffi pack csharp` builds.
+#[derive(Debug, Clone)]
+struct CSharpPackage {
+    id: String,
+    version: String,
 }
 
 /// Where the Swift bindings live: a separate SPM package the generated one has
@@ -202,6 +210,30 @@ impl BoltFfi {
         self
     }
 
+    /// Adds a `PackageReference` to the generated C# project for the `NuGet`
+    /// package that holds the bindings, which `boltffi pack csharp` builds.
+    ///
+    /// Use the `package_id` of `[targets.csharp]` in `boltffi.toml`, and the
+    /// version of the package that `boltffi` packs.
+    ///
+    /// This setting has an effect only if [`csharp`](Self::csharp) or
+    /// [`csharp_namespace`](Self::csharp_namespace) names C#.
+    ///
+    /// ```rust
+    /// # use crux_core::type_generation::facet::BoltFfi;
+    /// let ffi = BoltFfi::new()
+    ///     .csharp()
+    ///     .csharp_package("CounterApp.Shared.Ffi", "0.1.0");
+    /// ```
+    #[must_use]
+    pub fn csharp_package(mut self, id: &str, version: &str) -> Self {
+        self.csharp_package = Some(CSharpPackage {
+            id: id.to_string(),
+            version: version.to_string(),
+        });
+        self
+    }
+
     /// The name of the `BoltFFI` class, defaulting to `CoreFfi`.
     #[must_use]
     pub fn class_name(&self) -> &str {
@@ -257,6 +289,23 @@ impl BoltFfi {
                 ]
             })
             .unwrap_or_default()
+    }
+
+    /// The `.csproj` line that the generated C# project needs for the package
+    /// that holds the bindings. Returns an empty list if C# or the package was
+    /// not named.
+    #[must_use]
+    pub(crate) fn csharp_manifest_dependencies(&self) -> Vec<String> {
+        self.csharp_ffi()
+            .and(self.csharp_package.as_ref())
+            .map(|package| {
+                format!(
+                    r#"<PackageReference Include="{}" Version="{}" />"#,
+                    package.id, package.version
+                )
+            })
+            .into_iter()
+            .collect()
     }
 }
 
@@ -408,6 +457,25 @@ mod tests {
             .trim_matches('"');
 
         assert_eq!(DEFAULT_BOLTFFI_RUNTIME_VERSION, pinned);
+    }
+
+    #[test]
+    fn a_csharp_package_becomes_a_package_reference() {
+        let ffi = BoltFfi::new()
+            .csharp()
+            .csharp_package("CounterApp.Shared.Ffi", "0.1.0");
+
+        assert_eq!(
+            ffi.csharp_manifest_dependencies(),
+            vec![r#"<PackageReference Include="CounterApp.Shared.Ffi" Version="0.1.0" />"#]
+        );
+    }
+
+    #[test]
+    fn a_csharp_package_is_not_a_dependency_without_csharp() {
+        let ffi = BoltFfi::new().csharp_package("CounterApp.Shared.Ffi", "0.1.0");
+
+        assert_eq!(ffi.csharp_manifest_dependencies(), Vec::<String>::new());
     }
 
     /// An unnamed language keeps today's output, so the absence has to survive

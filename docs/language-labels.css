@@ -1,0 +1,47 @@
+/*
+ * Show the language of each code block, taken from the `language-<name>` class
+ * that mdBook puts on the `<code>` element. The label is generated content, so
+ * the copy button doesn't copy it.
+ */
+pre > code.language-rust::before,
+pre > code.language-Rust::before,
+pre > code.language-swift::before,
+pre > code.language-kotlin::before,
+pre > code.language-typescript::before,
+pre > code.language-ts::before,
+pre > code.language-tsx::before,
+pre > code.language-csharp::before,
+pre > code.language-toml::before,
+pre > code.language-json::before,
+pre > code.language-yaml::before,
+pre > code.language-xml::before,
+pre > code.language-html::before,
+pre > code.language-makefile::before,
+pre > code.language-sh::before,
+pre > code.language-bash::before {
+    display: block;
+    margin-bottom: 0.5em;
+    font-family: "Open Sans", sans-serif;
+    font-size: 0.75em;
+    font-style: normal;
+    font-weight: 600;
+    opacity: 0.6;
+    user-select: none;
+}
+
+pre > code.language-rust::before { content: "Rust"; }
+pre > code.language-Rust::before { content: "Rust"; }
+pre > code.language-swift::before { content: "Swift"; }
+pre > code.language-kotlin::before { content: "Kotlin"; }
+pre > code.language-typescript::before { content: "TypeScript"; }
+pre > code.language-ts::before { content: "TypeScript"; }
+pre > code.language-tsx::before { content: "TSX"; }
+pre > code.language-csharp::before { content: "C#"; }
+pre > code.language-toml::before { content: "TOML"; }
+pre > code.language-json::before { content: "JSON"; }
+pre > code.language-yaml::before { content: "YAML"; }
+pre > code.language-xml::before { content: "XML"; }
+pre > code.language-html::before { content: "HTML"; }
+pre > code.language-makefile::before { content: "Makefile"; }
+pre > code.language-sh::before { content: "Terminal"; }
+pre > code.language-bash::before { content: "Terminal"; }
