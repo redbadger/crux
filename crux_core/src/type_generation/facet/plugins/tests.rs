@@ -1386,12 +1386,12 @@ fn handler_swift_notification_only() {
 }
 
 // ---------------------------------------------------------------------------
-// C# names
+// C# and Kotlin names
 // ---------------------------------------------------------------------------
 
 /// An effect with a variant named like the effect, and a variant named
-/// `Value`. In C#, the record of the first is `Effect.Effect_`, and the
-/// property of the record `Effect.Value` is `Value_`.
+/// `Value`. In C# and Kotlin, the type of the first is `Effect.Effect_`. In C#,
+/// the property of the record `Effect.Value` is `Value_`.
 fn variant_named_like_its_effect() -> (Registry, Vec<EffectMeta>) {
     #[derive(Facet)]
     #[repr(C)]
@@ -1467,6 +1467,40 @@ fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
     assert!(
         !source.contains("Shared.Effect.Effect "),
         "expected no reference to a record `Effect.Effect`:\n{source}"
+    );
+}
+
+/// Each Kotlin plugin refers to the class of a variant by the name that the
+/// emitter gives it.
+#[test]
+fn kotlin_refers_to_a_variant_named_like_its_effect_by_its_class() {
+    let source = emit_from::<Kotlin>(
+        variant_named_like_its_effect(),
+        &|w, ctx, effects, app, root_effect| {
+            let effects: std::sync::Arc<[EffectMeta]> = effects.to_vec().into();
+            let operation_kind = OperationKindPlugin::new(&effects);
+            let handler = EffectHandlerPlugin::new(&effects, Some(root_effect.clone()));
+            let core = CorePlugin::new(&effects, root_effect.clone(), app.clone(), None);
+            EmitterPlugin::<Kotlin>::after_type(&operation_kind, w, ctx)?;
+            EmitterPlugin::<Kotlin>::after_type(&handler, w, ctx)?;
+            EmitterPlugin::<Kotlin>::after_type(&core, w, ctx)
+        },
+    );
+
+    for expected in [
+        "is Effect.Effect_ -> OperationKind.REQUEST",
+        "is Effect.Effect_ -> {",
+        "is Effect.Value -> handler.value(effect.value)",
+        "if (request.effect is Effect.Render)",
+    ] {
+        assert!(
+            source.contains(expected),
+            "expected `{expected}` in the generated Kotlin:\n{source}"
+        );
+    }
+    assert!(
+        !source.contains("Effect.Effect "),
+        "expected no reference to a class `Effect.Effect`:\n{source}"
     );
 }
 

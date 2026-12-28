@@ -79,7 +79,6 @@ fn the_generated_csharp_compiles() {
 }
 
 #[test]
-#[ignore = "kotlinc rejects a class with the name of its interface (redbadger/facet-generate#303)"]
 fn the_generated_kotlin_compiles() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
     generator()

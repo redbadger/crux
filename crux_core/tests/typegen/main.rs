@@ -42,7 +42,7 @@ mod facet_swift_unit_output;
 /// `Value_`.
 ///
 /// Kotlin does not let a class have the name of the interface that holds it
-/// either, so the test that compiles the Kotlin is ignored.
+/// either, so the class of the variant `Effect` is also `Effect.Effect_`.
 #[cfg(feature = "facet_typegen")]
 mod facet_variant_named_like_its_effect;
 
