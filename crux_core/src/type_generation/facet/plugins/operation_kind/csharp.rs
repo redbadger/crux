@@ -7,37 +7,36 @@
 use std::io;
 
 use facet_generate::generation::{
-    csharp::{namespace_name, type_name, variant_record_name},
-    indent::{self, IndentWrite},
+    code::{Code, code},
+    csharp::code,
+    indent::IndentWrite,
     plugin::EmitContext,
 };
 
 use super::Matched;
+use crate::OperationKind;
 
 pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
     if !m.primary {
         return Ok(());
     }
 
-    writeln!(w)?;
-    writeln!(w, "/// <summary>")?;
-    writeln!(
-        w,
-        "/// How many times the shell is expected to resolve a request."
-    )?;
-    writeln!(w, "/// </summary>")?;
-    writeln!(w, "public enum OperationKind")?;
-    indent::block(w, |w| {
-        writeln!(w, "/// <summary>Never — the core is not waiting.</summary>")?;
-        writeln!(w, "Notify,")?;
-        writeln!(w, "/// <summary>Exactly once.</summary>")?;
-        writeln!(w, "Request,")?;
-        writeln!(
-            w,
-            "/// <summary>Any number of times, until the shell stops sending.</summary>"
-        )?;
-        writeln!(w, "Stream")
-    })
+    code! {
+
+        /// <summary>
+        /// How many times the shell is expected to resolve a request.
+        /// </summary>
+        public enum OperationKind
+        {
+            /// <summary>Never — the core is not waiting.</summary>
+            Notify,
+            /// <summary>Exactly once.</summary>
+            Request,
+            /// <summary>Any number of times, until the shell stops sending.</summary>
+            Stream
+        }
+    }
+    .write(w)
 }
 
 pub(super) fn emit_accessor(
@@ -45,33 +44,34 @@ pub(super) fn emit_accessor(
     m: &Matched<'_>,
     ctx: &EmitContext,
 ) -> io::Result<()> {
-    let ns = &namespace_name(ctx.config.module_name());
-    let effect = type_name(m.name);
-
-    writeln!(w)?;
-    writeln!(w, "/// <summary>")?;
-    writeln!(
-        w,
-        "/// How many times the shell resolves a request carrying this effect,"
-    )?;
-    writeln!(
-        w,
-        "/// or <c>null</c> when the operation leaves that to the call site."
-    )?;
-    writeln!(w, "/// </summary>")?;
-    writeln!(w, "public {ns}.OperationKind? OperationKind => this switch")?;
-    indent::expr_block(w, |w| {
-        for variant in &m.variants {
-            let record = variant_record_name(m.name, variant.name);
+    let ns = code::namespace_name(ctx.config.module_name());
+    let effect = code::type_name(m.name);
+    let arms: Vec<Code> = m
+        .variants
+        .iter()
+        .map(|variant| {
+            let record = code::variant_record_name(m.name, variant.name);
             let kind = match variant.kind {
-                Some(crate::OperationKind::Notify) => format!("{ns}.OperationKind.Notify"),
-                Some(crate::OperationKind::Request) => format!("{ns}.OperationKind.Request"),
-                Some(crate::OperationKind::Stream) => format!("{ns}.OperationKind.Stream"),
-                None => "null".to_string(),
+                Some(OperationKind::Notify) => code! { $ns.OperationKind.Notify },
+                Some(OperationKind::Request) => code! { $ns.OperationKind.Request },
+                Some(OperationKind::Stream) => code! { $ns.OperationKind.Stream },
+                None => code! { null },
             };
-            writeln!(w, "{ns}.{effect}.{record} => {kind},")?;
-        }
-        writeln!(w, "_ => null,")
-    })?;
-    writeln!(w, ";")
+            code! { $ns.$effect.$record => $kind, }
+        })
+        .collect();
+
+    code! {
+
+        /// <summary>
+        /// How many times the shell resolves a request carrying this effect,
+        /// or <c>null</c> when the operation leaves that to the call site.
+        /// </summary>
+        public $ns.OperationKind? OperationKind => this switch
+        {
+            $arms
+            _ => null,
+        };
+    }
+    .write(w)
 }
