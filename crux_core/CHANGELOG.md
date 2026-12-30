@@ -55,6 +55,10 @@ and this project adheres to
   of `EffectHandler` for a variant named `Class` or `Object` was `class` or
   `object`, which Kotlin doesn't accept. The name is now escaped with
   backticks, for example `` `class` ``.
+- **C#: an effect variant named `When` compiles.** In
+  `EffectDispatcher.Dispatch`, the variable of each `case` had the name of the
+  effect variant, and `when` starts a guard there. The variable is now always
+  `variant`.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

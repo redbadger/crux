@@ -68,7 +68,6 @@ fn generator() -> crux_core::type_generation::facet::CodeGenerator {
 }
 
 #[test]
-#[ignore = "the C# dispatcher uses `when` as a variable name in a `case`"]
 fn the_generated_csharp_compiles() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
     generator()
