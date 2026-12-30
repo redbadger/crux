@@ -14,16 +14,12 @@ use facet_generate::{
 };
 use heck::ToUpperCamelCase;
 
-use super::{
-    super::{Matched, qualify_for_namespace},
-    AppMeta, BoltFfi,
-};
+use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect};
 
-/// `app` names the event and view model in the emitter's spelling, as the
-/// formats in `m` are.
+/// `app` refers to the event and the view model as `config`'s module does.
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -33,7 +29,7 @@ pub(super) fn emit(
     // rather than into a companion file.
     let bridged = ffi.filter(|ffi| ffi.typescript_ffi().is_some());
     let ffi_bridge = bridged.map(|ffi| ffi_bridge(ffi.class_name()));
-    let core = core(m, app, config, bridged)?;
+    let core = core(effect, app, config, bridged)?;
 
     code! {
 
@@ -90,16 +86,13 @@ fn bridge() -> Code {
 }
 
 fn core(
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> io::Result<Code> {
-    let render_variant = m
-        .render_variant()
-        .expect("the plugin only matches an effect with a render variant");
-    let render = Code::raw(render_variant.name);
-    let render_kind = code::string_literal(render_variant.name);
+    let render = Code::raw(effect.render_variant);
+    let render_kind = code::string_literal(effect.render_variant);
     let event_format = Format::TypeName(app.event.clone());
     let event = code::render_type(&event_format, config);
     let serialize_event =
@@ -109,7 +102,7 @@ fn core(
     let handler_api = |name| {
         Code::raw(qualify_for_namespace::<TypeScript>(
             name,
-            m.namespace,
+            &effect.name.namespace,
             config,
             render_type,
         ))

@@ -10,7 +10,7 @@ use facet_generate::{
         indent::IndentWrite,
         swift::{Swift, code, render_type},
     },
-    reflection::format::Format,
+    reflection::format::{Format, Namespace},
 };
 
 use super::{
@@ -196,13 +196,13 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
 /// in the module of `Request`.
 pub(super) fn emit_dispatch_request(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    namespace: &Namespace,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     let availability = Code::raw(AVAILABILITY);
     let dispatcher = Code::raw(qualify_for_namespace::<Swift>(
         "EffectDispatcher",
-        m.namespace,
+        namespace,
         config,
         render_type,
     ));

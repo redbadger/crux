@@ -36,17 +36,14 @@ mod operation_kind;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeMap, io};
-
 use facet_generate::{
+    Registry,
     generation::{
         CodeGeneratorConfig,
         plugin::{EmitContext, Requalify},
         typescript,
     },
-    reflection::format::{
-        ContainerFormat, Format, Named, Namespace, QualifiedTypeName, VariantFormat,
-    },
+    reflection::format::{ContainerFormat, Format, QualifiedTypeName, VariantFormat},
 };
 
 pub(super) use core::{CorePlugin, FFI_BRIDGE_FILE};
@@ -99,9 +96,6 @@ pub struct Variant<'a> {
 pub struct Matched<'a> {
     /// The effect enum's emitted name.
     pub name: &'a str,
-    /// The namespace of the effect enum, which is also the namespace of its
-    /// handler API (see [`qualify_for_namespace`]).
-    pub namespace: &'a Namespace,
     /// Whether this is the first registered effect. The `OperationKind` type and
     /// the handler API use fixed names, so they are emitted only once per
     /// generated package.
@@ -122,22 +116,12 @@ pub fn matched<'a, Language: Requalify>(
     effects: &'a [EffectMeta],
     ctx: &EmitContext<'a>,
 ) -> Option<Matched<'a>> {
-    let ContainerFormat::Enum(variants, _, _) = ctx.container.format else {
+    let ContainerFormat::Enum(registry_variants, _, _) = ctx.container.format else {
         return None;
     };
-    match_effect::<Language>(effects, ctx.container.name, variants, ctx.config)
-}
-
-/// Builds the [`Matched`] for the effect enum that the registry calls `name`,
-/// from its `registry_variants`. Each output is respelled for the module that
-/// `config` describes. Returns `None` in the same cases as [`matched`].
-fn match_effect<'a, Language: Requalify>(
-    effects: &'a [EffectMeta],
-    name: &QualifiedTypeName,
-    registry_variants: &'a BTreeMap<u32, Named<VariantFormat>>,
-    config: &CodeGeneratorConfig,
-) -> Option<Matched<'a>> {
-    let index = effects.iter().position(|e| &e.effect == name)?;
+    let index = effects
+        .iter()
+        .position(|e| &e.effect == ctx.container.name)?;
 
     let recorded = &effects[index].variants;
     if recorded.len() != registry_variants.len() {
@@ -155,7 +139,7 @@ fn match_effect<'a, Language: Requalify>(
             kind: meta.kind,
             output: output_of(meta).map(|format| {
                 let mut format = format.clone();
-                Language::requalify_format(config, &mut format);
+                Language::requalify_format(ctx.config, &mut format);
                 format
             }),
             operation: operation.as_ref(),
@@ -166,7 +150,6 @@ fn match_effect<'a, Language: Requalify>(
 
     Some(Matched {
         name: effects[index].effect.name.as_str(),
-        namespace: &effects[index].effect.namespace,
         primary: index == 0,
         variants,
     })
@@ -176,39 +159,51 @@ fn match_effect<'a, Language: Requalify>(
 ///
 /// The plugins write `dispatch(request)`, `CoreBridge` and `Core` after
 /// `Request`, in its module. The hook sees only `Request` there, so this type
-/// carries the effect and its variants.
+/// holds what that code needs from the effect.
 #[derive(Debug, Clone)]
 pub struct RootEffect {
     /// The registry name of the effect enum.
     pub name: QualifiedTypeName,
-    /// The variants of the effect enum, as the registry spells them.
-    pub variants: BTreeMap<u32, Named<VariantFormat>>,
+    /// The registry name of the variant that carries `RenderOperation`, or
+    /// `None` if the effect has no such variant. `Core` is generated only for an
+    /// effect that has one.
+    pub render_variant: Option<String>,
     /// The registry name of `Request`.
     pub request: QualifiedTypeName,
 }
 
 impl RootEffect {
+    /// Returns `None` if `registry` has no enum for `effect`.
+    pub fn new(
+        registry: &Registry,
+        effect: &EffectMeta,
+        request: &QualifiedTypeName,
+    ) -> Option<Self> {
+        let ContainerFormat::Enum(variants, _, _) = registry.get(&effect.effect)? else {
+            return None;
+        };
+        let render_variant = effect
+            .variants
+            .iter()
+            .find(|variant| variant.render)
+            .and_then(|variant| variants.get(&u32::try_from(variant.index).ok()?))
+            .map(|variant| variant.name.clone());
+
+        Some(Self {
+            name: effect.effect.clone(),
+            render_variant,
+            request: request.clone(),
+        })
+    }
+
     /// Whether `Request` is in the module that `config` describes.
     pub fn generates_request(&self, config: &CodeGeneratorConfig) -> bool {
         config.generates(&self.request)
     }
 
-    /// Calls `emit` with the effect if `ctx` is for `Request`. For any other
-    /// container, it does nothing.
-    pub fn after_request<Language: Requalify>(
-        &self,
-        effects: &[EffectMeta],
-        ctx: &EmitContext,
-        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
-    ) -> io::Result<()> {
-        if ctx.container.name != &self.request {
-            return Ok(());
-        }
-        let mut variants = self.variants.clone();
-        naming::requalify_variants::<Language>(ctx.config, &mut variants);
-        match_effect::<Language>(effects, &self.name, &variants, ctx.config)
-            .filter(|m| m.primary)
-            .map_or(Ok(()), |m| emit(&m))
+    /// Whether `ctx` is for `Request`.
+    pub fn is_request(&self, ctx: &EmitContext) -> bool {
+        ctx.container.name == &self.request
     }
 }
 

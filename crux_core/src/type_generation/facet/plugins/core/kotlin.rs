@@ -12,16 +12,12 @@ use facet_generate::{
     reflection::format::Format,
 };
 
-use super::{
-    super::{Matched, qualify_for_namespace},
-    AppMeta, BoltFfi,
-};
+use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect};
 
-/// `app` names the event and view model in the emitter's spelling, as the
-/// formats in `m` are.
+/// `app` refers to the event and the view model as `config`'s module does.
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -30,7 +26,7 @@ pub(super) fn emit(
     // The secondary constructor is only correct when `FfiBridge` is written
     // beside the module, which is what naming the Kotlin bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.kotlin_ffi().is_some());
-    let core = core(m, app, config, bridged);
+    let core = core(effect, app, config, bridged);
 
     code! {
 
@@ -42,10 +38,10 @@ pub(super) fn emit(
 }
 
 /// Returns `name`, a type of the handler API, in the form used by the `Core`.
-fn handler_api(m: &Matched<'_>, config: &CodeGeneratorConfig, name: &str) -> Code {
+fn handler_api(effect: &CoreEffect<'_>, config: &CodeGeneratorConfig, name: &str) -> Code {
     Code::raw(qualify_for_namespace::<Kotlin>(
         name,
-        m.namespace,
+        &effect.name.namespace,
         config,
         render_type,
     ))
@@ -107,19 +103,16 @@ fn ffi_constructor(class: &str, handler: &Code) -> Code {
 }
 
 fn core(
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> Code {
-    let render_variant = m
-        .render_variant()
-        .expect("the plugin only matches an effect with a render variant");
-    let render = Code::raw(render_variant.name);
-    let render_class = code::nested_variant_class_name(m.name, render_variant.name);
-    let effect = handler_api(m, config, m.name);
-    let handler = handler_api(m, config, "EffectHandler");
-    let dispatcher = handler_api(m, config, "EffectDispatcher");
+    let render = Code::raw(effect.render_variant);
+    let render_class = code::nested_variant_class_name(&effect.name.name, effect.render_variant);
+    let effect_type = handler_api(effect, config, &effect.name.name);
+    let handler = handler_api(effect, config, "EffectHandler");
+    let dispatcher = handler_api(effect, config, "EffectDispatcher");
     let event = code::render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let ffi_constructor = ffi.map(|ffi| ffi_constructor(ffi.class_name(), &handler));
@@ -159,7 +152,7 @@ fn core(
 
             fun process(requests: List<Request>) {
                 for (request in requests) {
-                    if (request.effect is $effect.$render_class) {
+                    if (request.effect is $effect_type.$render_class) {
                         _view.value = $view_model.bincodeDeserialize(bridge.view())
                         continue
                     }

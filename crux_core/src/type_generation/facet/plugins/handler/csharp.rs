@@ -2,12 +2,15 @@
 
 use std::io;
 
-use facet_generate::generation::{
-    CodeGeneratorConfig,
-    bincode::csharp::write_serialize_value,
-    code::{Code, code},
-    csharp::{CSharp, code, render_type},
-    indent::IndentWrite,
+use facet_generate::{
+    generation::{
+        CodeGeneratorConfig,
+        bincode::csharp::write_serialize_value,
+        code::{Code, code},
+        csharp::{CSharp, code, render_type},
+        indent::IndentWrite,
+    },
+    reflection::format::Namespace,
 };
 
 use super::{
@@ -168,14 +171,14 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
 /// `EffectDispatcher` in the namespace of `Request`.
 pub(super) fn emit_dispatch_request(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    namespace: &Namespace,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     let ns = code::namespace_name(config.module_name());
     let extensions = Code::raw(CSHARP_DISPATCH_EXTENSIONS);
     let dispatcher = Code::raw(qualify_for_namespace::<CSharp>(
         "EffectDispatcher",
-        m.namespace,
+        namespace,
         config,
         render_type,
     ));

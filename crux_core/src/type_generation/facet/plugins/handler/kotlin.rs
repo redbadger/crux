@@ -3,12 +3,15 @@
 
 use std::io;
 
-use facet_generate::generation::{
-    CodeGeneratorConfig,
-    bincode::kotlin::write_serialize_value,
-    code::{Code, code},
-    indent::IndentWrite,
-    kotlin::{Kotlin, code, render_type},
+use facet_generate::{
+    generation::{
+        CodeGeneratorConfig,
+        bincode::kotlin::write_serialize_value,
+        code::{Code, code},
+        indent::IndentWrite,
+        kotlin::{Kotlin, code, render_type},
+    },
+    reflection::format::Namespace,
 };
 
 use super::{
@@ -159,12 +162,12 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
 /// `EffectDispatcher` in the package of `Request`.
 pub(super) fn emit_dispatch_request(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    namespace: &Namespace,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     let dispatcher = Code::raw(qualify_for_namespace::<Kotlin>(
         "EffectDispatcher",
-        m.namespace,
+        namespace,
         config,
         render_type,
     ));

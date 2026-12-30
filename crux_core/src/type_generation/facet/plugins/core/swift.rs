@@ -13,16 +13,15 @@ use facet_generate::{
 };
 
 use super::{
-    super::{Matched, SWIFT_OBSERVABLE_AVAILABILITY as AVAILABILITY, qualify_for_namespace},
-    AppMeta, BoltFfi,
+    super::{SWIFT_OBSERVABLE_AVAILABILITY as AVAILABILITY, qualify_for_namespace},
+    AppMeta, BoltFfi, CoreEffect,
 };
 use crate::type_generation::facet::SwiftFfi;
 
-/// `app` names the event and view model in the emitter's spelling, as the
-/// formats in `m` are.
+/// `app` refers to the event and the view model as `config`'s module does.
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -31,7 +30,7 @@ pub(super) fn emit(
     // The convenience initializer is only correct when `FfiBridge` is written
     // beside the module, which is what naming the Swift bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.swift_ffi().is_some());
-    let core = core(m, app, config, bridged);
+    let core = core(effect, app, config, bridged);
 
     code! {
 
@@ -115,23 +114,20 @@ fn ffi_initializer(class: &str, handler: &Code) -> Code {
 }
 
 fn core(
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
 ) -> Code {
     let availability = Code::raw(AVAILABILITY);
-    let render_variant = m
-        .render_variant()
-        .expect("the plugin only matches an effect with a render variant");
-    let render = Code::raw(render_variant.name);
-    let render_case = code::case_name(render_variant.name);
+    let render = Code::raw(effect.render_variant);
+    let render_case = code::case_name(effect.render_variant);
     let event = code::render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let handler_api = |name| {
         Code::raw(qualify_for_namespace::<Swift>(
             name,
-            m.namespace,
+            &effect.name.namespace,
             config,
             render_type,
         ))

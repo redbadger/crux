@@ -40,7 +40,7 @@ use facet_generate::{
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::Format,
+    reflection::format::{Format, Namespace},
 };
 
 use super::{
@@ -123,15 +123,13 @@ impl EffectHandlerPlugin {
         matched::<Language>(&self.effects, ctx).filter(|m| m.primary)
     }
 
-    /// Calls `emit` after `Request`, for the `dispatch(request)` entry point.
-    fn at_request<Language: Requalify>(
-        &self,
-        ctx: &EmitContext,
-        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
-    ) -> io::Result<()> {
-        self.root_effect.as_ref().map_or(Ok(()), |root_effect| {
-            root_effect.after_request::<Language>(&self.effects, ctx, emit)
-        })
+    /// The namespace of the dispatcher that `dispatch(request)` calls, if `ctx`
+    /// is for `Request`.
+    fn dispatcher_at_request(&self, ctx: &EmitContext) -> Option<&Namespace> {
+        self.root_effect
+            .as_ref()
+            .filter(|root_effect| root_effect.is_request(ctx))
+            .map(|root_effect| &root_effect.name.namespace)
     }
 
     /// Whether the handler has an asynchronous method, which is what needs
@@ -154,7 +152,9 @@ impl EmitterPlugin<Swift> for EffectHandlerPlugin {
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Swift>(ctx)
             .map_or(Ok(()), |m| swift::emit(w, &m, ctx.config))?;
-        self.at_request::<Swift>(ctx, |m| swift::emit_dispatch_request(w, m, ctx.config))
+        self.dispatcher_at_request(ctx).map_or(Ok(()), |namespace| {
+            swift::emit_dispatch_request(w, namespace, ctx.config)
+        })
     }
 }
 
@@ -166,7 +166,9 @@ impl EmitterPlugin<Kotlin> for EffectHandlerPlugin {
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<Kotlin>(ctx)
             .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx.config))?;
-        self.at_request::<Kotlin>(ctx, |m| kotlin::emit_dispatch_request(w, m, ctx.config))
+        self.dispatcher_at_request(ctx).map_or(Ok(()), |namespace| {
+            kotlin::emit_dispatch_request(w, namespace, ctx.config)
+        })
     }
 }
 
@@ -216,6 +218,8 @@ impl EmitterPlugin<CSharp> for EffectHandlerPlugin {
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
         self.matched::<CSharp>(ctx)
             .map_or(Ok(()), |m| csharp::emit(w, &m, ctx.config))?;
-        self.at_request::<CSharp>(ctx, |m| csharp::emit_dispatch_request(w, m, ctx.config))
+        self.dispatcher_at_request(ctx).map_or(Ok(()), |namespace| {
+            csharp::emit_dispatch_request(w, namespace, ctx.config)
+        })
     }
 }

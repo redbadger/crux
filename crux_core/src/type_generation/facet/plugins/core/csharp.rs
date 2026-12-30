@@ -14,15 +14,14 @@ use facet_generate::{
 };
 
 use super::{
-    super::{Matched, generates_namespace, qualify_for_namespace},
-    AppMeta, BoltFfi,
+    super::{generates_namespace, qualify_for_namespace},
+    AppMeta, BoltFfi, CoreEffect,
 };
 
-/// `app` names the event and view model in the emitter's spelling, as the
-/// formats in `m` are.
+/// `app` refers to the event and the view model as `config`'s module does.
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -31,7 +30,7 @@ pub(super) fn emit(
     // The one-argument constructor is only correct when `FfiBridge` is written
     // beside the module, which is what naming the C# bindings asks for.
     let bridged = ffi.filter(|ffi| ffi.csharp_ffi().is_some());
-    let core = core(m, app, config, bridged)?;
+    let core = core(effect, app, config, bridged)?;
 
     code! {
 
@@ -101,21 +100,21 @@ struct HandlerApi {
 }
 
 impl HandlerApi {
-    fn new(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Self {
+    fn new(effect: &CoreEffect<'_>, config: &CodeGeneratorConfig) -> Self {
         let spell = |name: &str| {
             Code::raw(qualify_for_namespace::<CSharp>(
                 name,
-                m.namespace,
+                &effect.name.namespace,
                 config,
                 render_type,
             ))
         };
-        let effect_type = if generates_namespace(config, m.namespace) {
+        let effect_type = if generates_namespace(config, &effect.name.namespace) {
             let ns = code::namespace_name(config.module_name());
-            let effect = code::type_name(m.name);
+            let effect = code::type_name(&effect.name.name);
             code! { $ns.$effect }
         } else {
-            spell(m.name)
+            spell(&effect.name.name)
         };
         Self {
             effect_type,
@@ -126,7 +125,7 @@ impl HandlerApi {
 }
 
 fn core(
-    m: &Matched<'_>,
+    effect: &CoreEffect<'_>,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
     ffi: Option<&BoltFfi>,
@@ -135,15 +134,12 @@ fn core(
         effect_type,
         handler,
         dispatcher,
-    } = HandlerApi::new(m, config);
-    let render_variant = m
-        .render_variant()
-        .expect("the plugin only matches an effect with a render variant");
-    let render = Code::raw(render_variant.name);
+    } = HandlerApi::new(effect, config);
+    let render = Code::raw(effect.render_variant);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let view_property = view_property(&render, &view_model);
     let ffi_constructor = ffi.map(|ffi| ffi_constructor(ffi.class_name(), &handler));
-    let render_record = code::variant_record_name(m.name, render_variant.name);
+    let render_record = code::variant_record_name(&effect.name.name, effect.render_variant);
     let methods = methods(app, config, &effect_type, &render_record, &view_model)?;
 
     Ok(code! {
