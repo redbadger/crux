@@ -797,6 +797,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "facet-generate-macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27c510ac72ee0c37116c061db8a18531dc1876a6e73d98ac8b6a401c3e222bf9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "facet-macro-parse"
 version = "0.46.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -874,13 +885,14 @@ dependencies = [
 
 [[package]]
 name = "facet_generate"
-version = "0.23.3"
+version = "0.23.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10a1589d7d2d898668a16447c3c3b897178ed439e6869e2c02d770031c9257b4"
+checksum = "d2246f1047e1bd326ccee3853d9a95d5ba92bf0ed75d19367cd1aebd1edd9e6a"
 dependencies = [
  "derive_builder",
  "facet 0.46.5",
  "facet-generate-attrs",
+ "facet-generate-macros",
  "heck",
  "include_dir",
  "indoc",
