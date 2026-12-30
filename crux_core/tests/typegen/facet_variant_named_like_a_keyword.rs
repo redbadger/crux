@@ -83,7 +83,6 @@ fn the_generated_csharp_compiles() {
 }
 
 #[test]
-#[ignore = "the Kotlin handler API does not escape a method name that is a keyword"]
 fn the_generated_kotlin_compiles() {
     let dir = tempfile::tempdir().expect("should create a temp dir");
     generator()
