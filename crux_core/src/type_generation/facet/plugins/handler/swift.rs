@@ -6,218 +6,189 @@ use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         bincode::swift::write_serialize_value,
-        indent::{self, IndentWrite},
-        swift::{Swift, case_name, render_type, write_doc},
+        code::{Code, code},
+        indent::IndentWrite,
+        swift::{Swift, code, render_type},
     },
     reflection::format::Format,
 };
 
 use super::{
-    super::{SWIFT_AVAILABILITY as AVAILABILITY, qualify_for_namespace},
+    super::{SWIFT_AVAILABILITY as AVAILABILITY, Variant, qualify_for_namespace},
     Matched,
 };
+use crate::OperationKind;
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    emit_sink(w)?;
-    emit_serialize_helper(w)?;
-    emit_handler(w, m, config)?;
-    emit_dispatcher(w, m, config)
+    let sink = sink();
+    let serialize_helper = serialize_helper();
+    let handler = handler(m, config);
+    let default_render = m
+        .render_variant()
+        .map(|variant| default_render(variant, config));
+    let dispatcher = dispatcher(m, config)?;
+
+    code! {
+
+        $sink
+
+        $serialize_helper
+
+        $handler
+
+        $default_render
+
+        $dispatcher
+    }
+    .write(w)
 }
 
-fn emit_sink(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Receives the items of a streaming effect.",
-            "",
-            "Every item sent is one resolution of the request that started the stream.",
-        ],
-    )?;
-    write!(w, "public struct EffectSink<Item>: Sendable ")?;
-    indent::block(w, |w| {
-        writeln!(w, "private let _send: @Sendable (Item) -> Void")?;
-        writeln!(w)?;
-        write!(
-            w,
-            "public init(_ send: @escaping @Sendable (Item) -> Void) "
-        )?;
-        indent::block(w, |w| writeln!(w, "self._send = send"))?;
-        writeln!(w)?;
-        write_doc(w, &["Send one item back to the core."])?;
-        write!(w, "public func send(_ item: Item) ")?;
-        indent::block(w, |w| writeln!(w, "self._send(item)"))
-    })
-}
+fn sink() -> Code {
+    code! {
+        /// Receives the items of a streaming effect.
+        ///
+        /// Every item sent is one resolution of the request that started the stream.
+        public struct EffectSink<Item>: Sendable {
+            private let _send: @Sendable (Item) -> Void
 
-fn emit_serialize_helper(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Serializing an effect output cannot fail for any value the core can",
-            "accept, so the dispatcher traps rather than making every handler",
-            "method throw.",
-        ],
-    )?;
-    write!(
-        w,
-        "private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] "
-    )?;
-    indent::block(w, |w| {
-        writeln!(w, "let serializer = BincodeSerializer.init()")?;
-        writeln!(w, "try! body(serializer)")?;
-        writeln!(w, "return serializer.get_bytes()")
-    })
-}
-
-fn emit_handler(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            &format!("Handles every effect `{}` can carry.", m.name),
-            "",
-            "`EffectDispatcher` resolves each request for you, so there is no",
-            "`resolve` to call at the wrong time or with the wrong bytes.",
-        ],
-    )?;
-    writeln!(w, "{AVAILABILITY}")?;
-    write!(w, "public protocol EffectHandler: Sendable ")?;
-    indent::block(w, |w| {
-        for variant in &m.variants {
-            let method = case_name(variant.name);
-            let operation = render_type(variant.operation, config);
-            // `Core` handles the render operation, and its method has a doc of its
-            // own, so only the other operations carry the operation's doc.
-            if !variant.render {
-                write_doc(w, variant.doc)?;
+            public init(_ send: @escaping @Sendable (Item) -> Void) {
+                self._send = send
             }
-            if variant.is_legacy() {
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)"
-                )?;
-            } else if variant.is_stream() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}, into sink: EffectSink<{output}>)"
-                )?;
-            } else if variant.is_request() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "func {method}(_ operation: {operation}) async -> {output}"
-                )?;
-            } else {
-                writeln!(w, "func {method}(_ operation: {operation})")?;
+
+            /// Send one item back to the core.
+            public func send(_ item: Item) {
+                self._send(item)
             }
         }
-        Ok(())
-    })?;
-
-    emit_default_render(w, m, config)?;
-
-    Ok(())
+    }
 }
 
+fn serialize_helper() -> Code {
+    code! {
+        /// Serializing an effect output cannot fail for any value the core can
+        /// accept, so the dispatcher traps rather than making every handler
+        /// method throw.
+        private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] {
+            let serializer = BincodeSerializer.init()
+            try! body(serializer)
+            return serializer.get_bytes()
+        }
+    }
+}
+
+fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
+    let availability = Code::raw(AVAILABILITY);
+    let effect = code::type_name(m.name);
+    let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /// Handles every effect `«effect»` can carry.
+        ///
+        /// `EffectDispatcher` resolves each request for you, so there is no
+        /// `resolve` to call at the wrong time or with the wrong bytes.
+        $availability
+        public protocol EffectHandler: Sendable {
+            $methods
+        }
+    }
+}
+
+/// The method of `EffectHandler` for `variant`.
+fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    // `Core` handles the render operation, and its method has a doc of its
+    // own, so only the other operations carry the operation's doc.
+    let doc = (!variant.render).then(|| code::doc(variant.doc));
+    let method = code::case_name(variant.name);
+    let operation = code::render_type(variant.operation, config);
+
+    match variant.kind {
+        None => code! {
+            $doc
+            func $method(_ operation: $operation, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)
+        },
+        Some(OperationKind::Stream) => {
+            let output = output_type(variant, config);
+            code! {
+                $doc
+                func $method(_ operation: $operation, into sink: EffectSink<$output>)
+            }
+        }
+        Some(OperationKind::Request) => {
+            let output = output_type(variant, config);
+            code! {
+                $doc
+                func $method(_ operation: $operation) async -> $output
+            }
+        }
+        Some(OperationKind::Notify) => code! {
+            $doc
+            func $method(_ operation: $operation)
+        },
+    }
+}
+
+/// The default implementation of the method for the render `variant`.
+///
 /// `Core` handles the render variant itself, so a handler written for it never
 /// implements that method.
-fn emit_default_render(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let Some(variant) = m.render_variant() else {
-        return Ok(());
-    };
-    let method = case_name(variant.name);
-    let operation = render_type(variant.operation, config);
+fn default_render(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    let availability = Code::raw(AVAILABILITY);
+    let name = Code::raw(variant.name);
+    let method = code::case_name(variant.name);
+    let operation = code::render_type(variant.operation, config);
 
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            &format!(
-                "`Core` handles `{}` itself, so this does nothing; implement it",
-                variant.name
-            ),
-            "only if you drive `EffectDispatcher` yourself.",
-        ],
-    )?;
-    writeln!(w, "{AVAILABILITY}")?;
-    write!(w, "extension EffectHandler ")?;
-    indent::block(w, |w| {
-        writeln!(w, "public func {method}(_ operation: {operation}) {{}}")
-    })
+    code! {
+        /// `Core` handles `«name»` itself, so this does nothing; implement it
+        /// only if you drive `EffectDispatcher` yourself.
+        $availability
+        extension EffectHandler {
+            public func $method(_ operation: $operation) {}
+        }
+    }
 }
 
-fn emit_dispatcher(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Routes each request to an `EffectHandler` and resolves it for you:",
-            "never for a notification, once for a request, once per item for a",
-            "stream.",
-        ],
-    )?;
-    writeln!(w, "{AVAILABILITY}")?;
-    write!(w, "public struct EffectDispatcher: Sendable ")?;
-    indent::block(w, |w| {
-        writeln!(w, "private let handler: any EffectHandler")?;
-        writeln!(
-            w,
-            "private let resolve: @Sendable (UInt32, [UInt8]) -> Void"
-        )?;
-        writeln!(w)?;
-        write!(
-            w,
-            "public init(handler: any EffectHandler, resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void) "
-        )?;
-        indent::block(w, |w| {
-            writeln!(w, "self.handler = handler")?;
-            writeln!(w, "self.resolve = resolve")
-        })?;
-        writeln!(w)?;
-        write_doc(
-            w,
-            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
-        )?;
-        write!(w, "public func dispatch(_ effect: {}, id: UInt32) ", m.name)?;
-        indent::block(w, |w| {
-            writeln!(w, "let handler = self.handler")?;
-            // A notification is never resolved, and Swift warns about an unused local.
-            if m.variants
-                .iter()
-                .any(|v| v.is_legacy() || v.is_stream() || v.is_request())
-            {
-                writeln!(w, "let resolve = self.resolve")?;
+fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let availability = Code::raw(AVAILABILITY);
+    let effect = code::type_name(m.name);
+    // A notification is never resolved, and Swift warns about an unused local.
+    let let_resolve = m
+        .variants
+        .iter()
+        .any(|v| v.kind != Some(OperationKind::Notify))
+        .then(|| code! { let resolve = self.resolve });
+    let cases = m
+        .variants
+        .iter()
+        .map(|v| case(v, config))
+        .collect::<io::Result<Vec<Code>>>()?;
+
+    Ok(code! {
+        /// Routes each request to an `EffectHandler` and resolves it for you:
+        /// never for a notification, once for a request, once per item for a
+        /// stream.
+        $availability
+        public struct EffectDispatcher: Sendable {
+            private let handler: any EffectHandler
+            private let resolve: @Sendable (UInt32, [UInt8]) -> Void
+
+            public init(handler: any EffectHandler, resolve: @escaping @Sendable (UInt32, [UInt8]) -> Void) {
+                self.handler = handler
+                self.resolve = resolve
             }
-            write!(w, "switch effect ")?;
-            indent::switch(w, |w| {
-                for variant in &m.variants {
-                    let case = case_name(variant.name);
-                    indent::case(w, format_args!(".{case}(let operation)"), |w| {
-                        emit_arm(w, variant, &case, config)
-                    })?;
+
+            /// Route `effect`, the effect of the request `id`, to the `EffectHandler`.
+            public func dispatch(_ effect: $effect, id: UInt32) {
+                let handler = self.handler
+                $let_resolve
+                switch effect {
+                $cases
                 }
-                Ok(())
-            })
-        })
+            }
+        }
     })
 }
 
@@ -228,75 +199,97 @@ pub(super) fn emit_dispatch_request(
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    let dispatcher =
-        qualify_for_namespace::<Swift>("EffectDispatcher", m.namespace, config, render_type);
+    let availability = Code::raw(AVAILABILITY);
+    let dispatcher = Code::raw(qualify_for_namespace::<Swift>(
+        "EffectDispatcher",
+        m.namespace,
+        config,
+        render_type,
+    ));
 
-    writeln!(w)?;
-    writeln!(w, "{AVAILABILITY}")?;
-    write!(w, "extension {dispatcher} ")?;
-    indent::block(w, |w| {
-        write_doc(
-            w,
-            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
-        )?;
-        write!(w, "public func dispatch(_ request: Request) ")?;
-        indent::block(w, |w| {
-            writeln!(w, "dispatch(request.effect, id: request.id)")
+    code! {
+
+        $availability
+        extension $dispatcher {
+            /// Route `request` to the `EffectHandler`, and resolve it with its `id`.
+            public func dispatch(_ request: Request) {
+                dispatch(request.effect, id: request.id)
+            }
+        }
+    }
+    .write(w)
+}
+
+/// The `case` of the dispatcher for `variant`.
+fn case(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let case = code::case_name(variant.name);
+    let call = call(variant, config)?;
+
+    Ok(code! {
+        case .$case(let operation):
+            $call
+    })
+}
+
+/// The call of the handler method for `variant`.
+fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let method = code::case_name(variant.name);
+
+    Ok(match variant.kind {
+        None => code! {
+            handler.$method(operation, requestId: id) { bytes in
+                resolve(id, bytes)
+            }
+        },
+        Some(OperationKind::Stream) => {
+            let resolve = resolve("item", variant, config)?;
+            code! {
+                handler.$method(operation, into: EffectSink { item in
+                    $resolve
+                })
+            }
+        }
+        Some(OperationKind::Request) if matches!(variant.output, Some(Format::Unit)) => {
+            let resolve = resolve("()", variant, config)?;
+            code! {
+                Task {
+                    await handler.$method(operation)
+                    $resolve
+                }
+            }
+        }
+        Some(OperationKind::Request) => {
+            let resolve = resolve("output", variant, config)?;
+            code! {
+                Task {
+                    let output = await handler.$method(operation)
+                    $resolve
+                }
+            }
+        }
+        Some(OperationKind::Notify) => code! { handler.$method(operation) },
+    })
+}
+
+/// Resolves the request with the expression `value`, which gives the output of
+/// `variant`.
+fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let serialize = variant
+        .output
+        .as_ref()
+        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
+        .transpose()?;
+
+    Ok(code! {
+        resolve(id, serializeEffectOutput { serializer in
+            $serialize
         })
     })
 }
 
-fn emit_arm(
-    w: &mut dyn IndentWrite,
-    variant: &super::super::Variant<'_>,
-    method: &str,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    if variant.is_legacy() {
-        write!(w, "handler.{method}(operation, requestId: id) ")?;
-        indent::lambda(w, "bytes in", |w| writeln!(w, "resolve(id, bytes)"))?;
-        writeln!(w)?;
-    } else if variant.is_stream() {
-        write!(w, "handler.{method}(operation, into: EffectSink ")?;
-        indent::lambda(w, "item in", |w| emit_resolve(w, "item", variant, config))?;
-        writeln!(w, ")")?;
-    } else if variant.is_request() {
-        write!(w, "Task ")?;
-        indent::block(w, |w| {
-            if matches!(variant.output, Some(Format::Unit)) {
-                writeln!(w, "await handler.{method}(operation)")?;
-                emit_resolve(w, "()", variant, config)
-            } else {
-                writeln!(w, "let output = await handler.{method}(operation)")?;
-                emit_resolve(w, "output", variant, config)
-            }
-        })?;
-    } else {
-        writeln!(w, "handler.{method}(operation)")?;
-    }
-
-    Ok(())
-}
-
-fn emit_resolve(
-    w: &mut dyn IndentWrite,
-    value: &str,
-    variant: &super::super::Variant<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    write!(w, "resolve(id, serializeEffectOutput ")?;
-    indent::lambda(w, "serializer in", |w| {
-        if let Some(output) = &variant.output {
-            write_serialize_value(w, value, output, config)?;
-        }
-        Ok(())
-    })?;
-    writeln!(w, ")")
-}
-
-fn render_output(variant: &super::super::Variant<'_>, config: &CodeGeneratorConfig) -> String {
-    variant
-        .output
-        .as_ref()
-        .map_or_else(|| "Unit".to_string(), |format| render_type(format, config))
+fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    variant.output.as_ref().map_or_else(
+        || Code::raw("Unit"),
+        |format| code::render_type(format, config),
+    )
 }

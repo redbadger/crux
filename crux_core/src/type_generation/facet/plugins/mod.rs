@@ -276,22 +276,3 @@ impl<'a> Matched<'a> {
         self.variants.iter().find(|variant| variant.render)
     }
 }
-
-impl Variant<'_> {
-    /// Whether the shell resolves this request exactly once with a typed
-    /// output.
-    pub const fn is_request(&self) -> bool {
-        matches!(self.kind, Some(OperationKind::Request))
-    }
-
-    /// Whether the shell resolves this request many times with a typed output.
-    pub const fn is_stream(&self) -> bool {
-        matches!(self.kind, Some(OperationKind::Stream))
-    }
-
-    /// Whether the operation leaves the kind to the call site, so the shell
-    /// gets the raw request id and resolves it by hand.
-    pub const fn is_legacy(&self) -> bool {
-        self.kind.is_none()
-    }
-}
