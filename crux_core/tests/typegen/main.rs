@@ -46,6 +46,13 @@ mod facet_swift_unit_output;
 #[cfg(feature = "facet_typegen")]
 mod facet_variant_named_like_its_effect;
 
+/// An app whose effect has variants with the names of keywords, such as `Class`
+/// and `When`. The generated code uses the name of a variant, in
+/// `lowerCamelCase`, for a handler method and for a variable. The name must be
+/// changed or escaped where the language does not accept it.
+#[cfg(feature = "facet_typegen")]
+mod facet_variant_named_like_a_keyword;
+
 /// An app whose effect has a name that is not in `UpperCamelCase`. In C#, the
 /// record of the effect `my_effect` is `MyEffect`. The C# module name
 /// `example.shared` is also not in `UpperCamelCase`, and its namespace is
