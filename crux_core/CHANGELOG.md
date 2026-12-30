@@ -51,6 +51,14 @@ and this project adheres to
   The generated `operationKind` property, `EffectDispatcher` and `Core` refer to
   the class by that name. The Bincode variant index does not change. Facet type
   generation now requires `facet_generate` 0.23.3.
+- **Kotlin: an effect variant with the name of a keyword compiles.** The method
+  of `EffectHandler` for a variant named `Class` or `Object` was `class` or
+  `object`, which Kotlin doesn't accept. The name is now escaped with
+  backticks, for example `` `class` ``.
+- **C#: an effect variant named `When` compiles.** In
+  `EffectDispatcher.Dispatch`, the variable of each `case` had the name of the
+  effect variant, and `when` starts a guard there. The variable is now always
+  `variant`.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

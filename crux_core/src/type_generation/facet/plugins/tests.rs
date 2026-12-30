@@ -1452,11 +1452,10 @@ fn csharp_refers_to_a_variant_named_like_its_effect_by_its_record() {
 
     for expected in [
         "Shared.Effect.Effect_ => Shared.OperationKind.Request,",
-        // `Dispatch` has a parameter `effect`, so the binding is `effect_`.
-        "case Shared.Effect.Effect_ effect_:",
-        "_ = DispatchEffect(effect_.Value, id);",
-        "case Shared.Effect.Value value:",
-        "_handler.Value(value.Value_, new DelegateEffectSink<Message>(item =>",
+        "case Shared.Effect.Effect_ variant:",
+        "_ = DispatchEffect(variant.Value, id);",
+        "case Shared.Effect.Value variant:",
+        "_handler.Value(variant.Value_, new DelegateEffectSink<Message>(item =>",
         "if (request.Effect is Shared.Effect.Render)",
     ] {
         assert!(
@@ -1561,7 +1560,7 @@ fn csharp_refers_to_an_effect_by_its_record() {
 
     for expected in [
         "Shared.MyEffect.Http => Shared.OperationKind.Request,",
-        "case Shared.MyEffect.Http http:",
+        "case Shared.MyEffect.Http variant:",
         "if (request.Effect is Shared.MyEffect.Render)",
     ] {
         assert!(

@@ -63,22 +63,22 @@ public sealed class EffectDispatcher
     {
         switch (effect)
         {
-            case Shared.Feature.Effect.Render render:
-                _handler.Render(render.Value);
+            case Shared.Feature.Effect.Render variant:
+                _handler.Render(variant.Value);
                 break;
-            case Shared.Feature.Effect.Http http:
-                _ = DispatchHttp(http.Value, id);
+            case Shared.Feature.Effect.Http variant:
+                _ = DispatchHttp(variant.Value, id);
                 break;
-            case Shared.Feature.Effect.Subscribe subscribe:
-                _handler.Subscribe(subscribe.Value, new DelegateEffectSink<Message>(item =>
+            case Shared.Feature.Effect.Subscribe variant:
+                _handler.Subscribe(variant.Value, new DelegateEffectSink<Message>(item =>
                 {
                     var serializer = new BincodeSerializer();
                     item.Serialize(serializer);
                     _resolve(id, serializer.GetBytes());
                 }));
                 break;
-            case Shared.Feature.Effect.Legacy legacy:
-                _handler.Legacy(legacy.Value, id, bytes => _resolve(id, bytes));
+            case Shared.Feature.Effect.Legacy variant:
+                _handler.Legacy(variant.Value, id, bytes => _resolve(id, bytes));
                 break;
         }
     }

@@ -13,7 +13,7 @@ use facet_generate::generation::{
 };
 
 use super::{
-    super::{Variant, lower_camel, qualify_for_namespace},
+    super::{Variant, qualify_for_namespace},
     CSHARP_DISPATCH_EXTENSIONS, Matched,
 };
 
@@ -158,14 +158,16 @@ fn emit_dispatcher(
         indent::block(w, |w| {
             writeln!(w, "switch (effect)")?;
             indent::block(w, |w| {
+                // The variable of each `case` is `variant`, not a name from the
+                // Rust variant. Such a name can collide with a parameter, or be
+                // `when`, which starts a guard.
                 for variant in &m.variants {
-                    let binding = arm_binding(variant.name);
                     let record = variant_record_name(m.name, variant.name);
                     let operation = format!(
-                        "{binding}.{}",
+                        "variant.{}",
                         variant_property_name(m.name, variant.name, "value")
                     );
-                    indent::case(w, format_args!("{ns}.{effect}.{record} {binding}"), |w| {
+                    indent::case(w, format_args!("{ns}.{effect}.{record} variant"), |w| {
                         emit_arm(w, variant, &operation, config)?;
                         writeln!(w, "break;")
                     })?;
@@ -184,19 +186,6 @@ fn emit_dispatcher(
 
         emit_delegate_sink(w)
     })
-}
-
-/// The variable name for the record of `variant` in a `case` of `Dispatch`.
-///
-/// The name is `variant` in `lowerCamelCase`. `effect` and `id` get a trailing
-/// underscore, because `Dispatch` has parameters with those names.
-fn arm_binding(variant: &str) -> String {
-    let binding = escape_identifier(&lower_camel(variant)).into_owned();
-    if binding == "effect" || binding == "id" {
-        format!("{binding}_")
-    } else {
-        binding
-    }
 }
 
 /// The `Dispatch(request)` entry point, as an extension method of

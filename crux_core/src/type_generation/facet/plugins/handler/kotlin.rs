@@ -7,7 +7,7 @@ use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::kotlin::write_serialize_value,
     indent::{self, IndentWrite},
-    kotlin::{Kotlin, nested_variant_class_name, render_type, write_doc},
+    kotlin::{Kotlin, escape_identifier, nested_variant_class_name, render_type, write_doc},
 };
 
 use super::{
@@ -71,7 +71,7 @@ fn emit_handler(
     write!(w, "interface EffectHandler ")?;
     indent::block(w, |w| {
         for variant in &m.variants {
-            let method = lower_camel(variant.name);
+            let method = method_name(variant);
             let operation = render_type(variant.operation, config);
             // `Core` handles the render operation, and its method has a doc of its
             // own, so only the other operations carry the operation's doc.
@@ -146,7 +146,7 @@ fn emit_dispatcher(
                 for variant in &m.variants {
                     let class = nested_variant_class_name(m.name, variant.name);
                     write!(w, "is {effect}.{class} -> ")?;
-                    emit_arm(w, variant, &lower_camel(variant.name), config)?;
+                    emit_arm(w, variant, &method_name(variant), config)?;
                 }
                 Ok(())
             })
@@ -175,6 +175,12 @@ pub(super) fn emit_dispatch_request(
     )?;
 
     Ok(())
+}
+
+/// The name of the handler method for `variant`, escaped if it is a Kotlin
+/// keyword.
+fn method_name(variant: &Variant<'_>) -> String {
+    escape_identifier(&lower_camel(variant.name)).into_owned()
 }
 
 fn emit_arm(
