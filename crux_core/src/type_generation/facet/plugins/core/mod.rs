@@ -33,6 +33,7 @@ use std::{io, sync::Arc};
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
+        code::Code,
         csharp::CSharp,
         indent::{IndentWrite, IndentedWriter},
         kotlin::Kotlin,
@@ -163,15 +164,9 @@ impl CorePlugin {
 
 /// Render a companion file's body into a string, indented the way the module
 /// it sits beside is.
-fn render(
-    config: &CodeGeneratorConfig,
-    write: impl FnOnce(&mut dyn IndentWrite) -> io::Result<()>,
-) -> io::Result<String> {
+fn render(config: &CodeGeneratorConfig, code: &Code) -> io::Result<String> {
     let mut buffer = Vec::new();
-    {
-        let mut w = IndentedWriter::new(&mut buffer, config.indent());
-        write(&mut w)?;
-    }
+    code.write(&mut IndentedWriter::new(&mut buffer, config.indent()))?;
     String::from_utf8(buffer).map_err(io::Error::other)
 }
 
@@ -209,7 +204,7 @@ impl EmitterPlugin<Swift> for CorePlugin {
             return vec![];
         };
 
-        swift::ffi_bridge(swift, ffi.class_name(), config).map_or_else(
+        render(config, &swift::ffi_bridge(swift, ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 vec![CompanionFile::new(
@@ -293,7 +288,7 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
             return vec![];
         };
 
-        kotlin::ffi_bridge(ffi.class_name(), config).map_or_else(
+        render(config, &kotlin::ffi_bridge(ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 // `CoreFfi` resolves without an import when BoltFFI generated
@@ -402,7 +397,7 @@ impl EmitterPlugin<CSharp> for CorePlugin {
             return vec![];
         };
 
-        csharp::ffi_bridge(ffi.class_name(), config).map_or_else(
+        render(config, &csharp::ffi_bridge(ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 // The module header already declares the generated namespace,
