@@ -8,6 +8,14 @@ and this project adheres to
 
 ## Unreleased
 
+### 💥 Breaking Changes
+
+- **A shell must answer a clear request for a timer that it doesn't know.** If
+  the app starts a timer and clears it in the same call to the core, `crux_core`
+  no longer sends the request that starts the timer. The shell gets only the
+  `ClearTimer` request, or `TimeRequest::Clear` with the enum-based API. If the
+  shell doesn't answer it, the future of the timer never completes.
+
 ### 🚀 Features
 
 - **`clock::Time::notify_every` starts a repeating timer.** It sends one

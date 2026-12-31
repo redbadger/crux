@@ -2,7 +2,7 @@
 
 use std::time::{Duration as StdDuration, SystemTime};
 
-use crux_core::{App, Command, macros::effect};
+use crux_core::{App, Command, Core, macros::effect};
 use crux_time::{Duration, Instant, TimerHandle, TimerId, TimerOutcome, clock::Time, operation};
 use futures::StreamExt;
 
@@ -24,6 +24,8 @@ pub enum Event {
     StartEvery,
     StartEveryOnce,
     Cancel,
+    /// Handle the event, then cancel its timer before the shell gets an effect.
+    ThenCancel(Box<Self>),
 
     // from the core
     Now(SystemTime),
@@ -32,8 +34,8 @@ pub enum Event {
     FirstTick(Option<TimerOutcome>),
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
-enum Status {
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Status {
     #[default]
     Idle,
     Pending,
@@ -55,7 +57,7 @@ struct Timer;
 impl App for Timer {
     type Event = Event;
     type Model = Model;
-    type ViewModel = ();
+    type ViewModel = Status;
     type Effect = Effect;
 
     fn update(
@@ -120,10 +122,15 @@ impl App for Timer {
                 }
                 Command::done()
             }
+            Event::ThenCancel(event) => self
+                .update(*event, model)
+                .and(Command::event(Event::Cancel)),
         }
     }
 
-    fn view(&self, _model: &Self::Model) -> Self::ViewModel {}
+    fn view(&self, model: &Self::Model) -> Self::ViewModel {
+        model.status
+    }
 }
 
 #[test]
@@ -231,6 +238,30 @@ fn clearing_a_timer_asks_the_shell_and_waits_for_its_answer() {
 
     app.update(event, &mut model).expect_done();
     assert_eq!(model.status, Status::Cleared);
+}
+
+#[test]
+fn the_shell_can_get_a_clear_for_a_timer_that_it_did_not_start() {
+    for start in [
+        Event::Start,
+        Event::StartAt(SystemTime::UNIX_EPOCH),
+        Event::StartEvery,
+    ] {
+        let core: Core<Timer> = Core::new();
+
+        // the app starts the timer and clears it in one call, so the core drops
+        // the request that starts the timer
+        let mut effects = core.process_event(Event::ThenCancel(Box::new(start)));
+        assert_eq!(effects.len(), 1);
+        let mut clear = effects.remove(0).expect_clear();
+        assert_eq!(core.view(), Status::Pending);
+
+        // the timer ends only when the shell answers for the id it does not know
+        let id = clear.operation.id;
+        let effects = core.resolve(&mut clear, id).expect("effect should resolve");
+        assert!(effects.is_empty());
+        assert_eq!(core.view(), Status::Cleared);
+    }
 }
 
 #[test]

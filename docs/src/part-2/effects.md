@@ -323,10 +323,14 @@ so a shell behind the FFI keeps its timer running. Prefer `clear`.
 
 For `operation::NotifyEvery`, the shell starts a repeating timer and resolves
 the request with the timer's `id` once per period. When a `ClearTimer` request
-for that `id` arrives, it stops the timer and answers with the `id`. A shell
-written in Rust also gets an error from the resolve once the core no longer
-listens, and can stop the timer then. A shell behind the FFI doesn't get that
-error, because the bridge ignores a late tick.
+for that `id` arrives, it stops the timer and answers with the `id`. The shell
+must answer even if it doesn't know the `id`. If the app starts a timer and
+clears it in the same call to the core, the shell gets only the `ClearTimer`,
+and the stream waits for the answer.
+
+A shell written in Rust also gets an error from the resolve once the core no
+longer listens, and can stop the timer then. A shell behind the FFI doesn't get
+that error, because the bridge ignores a late tick.
 
 You could also build a repeating timer as a loop of events, where handling each
 `Tick` starts the next `notify_after`. `notify_every` is better for this: one

@@ -93,6 +93,11 @@ pub struct NotifyEvery {
 /// request arrives. The core stops listening for ticks before it sends the
 /// request. If the shell resolves a tick after that, the resolve returns an
 /// error, and the shell can ignore that error.
+///
+/// The shell must answer this request even if it does not know `id`. If the app
+/// starts a timer and clears it in the same call to the core, the core does not
+/// send the request that starts the timer. The shell then gets only this
+/// request, and the future of the timer waits until the shell answers.
 #[derive(Operation, Facet, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[operation(request, output = TimerId)]
 #[facet(fg::namespace = "crux_time")]
