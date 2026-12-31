@@ -25,6 +25,9 @@ pub struct CommandContext<Effect, Event> {
     pub(crate) events: Sender<CommandEvent<Event>>,
     pub(crate) tasks: Sender<Task>,
     pub(crate) rc: Arc<()>,
+    // On a multithreaded runtime, another task can use this context outside a
+    // run of the command's executor. Wake the host after enqueueing each output
+    // so it polls the command again and sees the queued item.
     pub(crate) host_waker: Arc<AtomicWaker>,
 }
 // ANCHOR_END: command_context
@@ -129,6 +132,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                 dispatch_sender: None,
             })
             .expect("Command could not send notification, effect channel disconnected");
+        self.host_waker.wake();
     }
 
     /// Create a one-off request for an operation. Returns a future which eventually resolves
@@ -178,6 +182,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
+            let host_waker = self.host_waker.clone();
             move || {
                 effects
                     .send(CommandEffect {
@@ -186,6 +191,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                         dispatch_sender: Some(dispatch_sender),
                     })
                     .expect("Command could not send request effect, effect channel disconnected");
+                host_waker.wake();
             }
         };
 
@@ -241,6 +247,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
+            let host_waker = self.host_waker.clone();
             move || {
                 effects
                     .send(CommandEffect {
@@ -249,6 +256,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                         dispatch_sender: Some(dispatch_sender),
                     })
                     .expect("Command could not send stream effect, effect channel disconnected");
+                host_waker.wake();
             }
         };
 
@@ -270,6 +278,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                 caused_by: None,
             })
             .expect("Command could not send event, event channel disconnected");
+        self.host_waker.wake();
     }
 
     /// Spawn a new task within the same command. The task will execute concurrently with other tasks within the

@@ -209,3 +209,121 @@ fn into_stream_yields_effects_then_events_and_terminates() {
         assert!(stream.next().await.is_none());
     });
 }
+
+mod pending_stream {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        task::{Context, Wake, Waker},
+    };
+
+    use futures::{FutureExt as _, StreamExt as _};
+
+    use super::{Command, CommandContext, Effect, Event, Op};
+    use crate::{OperationKind, command::CommandOutput};
+
+    struct WakeFlag(AtomicBool);
+
+    impl Wake for WakeFlag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // The main task finishes on the first poll. Only the saved context keeps
+    // the command open, so no other task can wake the stream for us.
+    fn park_command() -> (
+        CommandContext<Effect, Event>,
+        impl FnOnce() -> Option<CommandOutput<Effect, Event>>,
+    ) {
+        let mut saved = None;
+        let command = Command::new(|ctx| {
+            saved = Some(ctx);
+            std::future::ready(())
+        });
+        let mut stream = command.into_stream();
+        let flag = Arc::new(WakeFlag(AtomicBool::new(false)));
+        let waker = Waker::from(flag.clone());
+        assert!(
+            stream
+                .poll_next_unpin(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        flag.0.store(false, Ordering::Relaxed);
+
+        (saved.unwrap(), move || {
+            // Polling unconditionally would deliver queued items even without a wake.
+            assert!(
+                flag.0.load(Ordering::Relaxed),
+                "pending command stream was not woken"
+            );
+            stream
+                .next()
+                .now_or_never()
+                .expect("stream should be ready after wake")
+        })
+    }
+
+    #[test]
+    fn spawning_a_task_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let _handle = ctx.spawn(|ctx| async move {
+            ctx.send_event(Event::Count(42));
+        });
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+    }
+
+    #[test]
+    fn sending_an_event_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        ctx.send_event(Event::Count(42));
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+    }
+
+    #[test]
+    fn notifying_the_shell_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        ctx.notify_shell(Op);
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected notification");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Notify);
+    }
+
+    #[test]
+    fn polling_a_request_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut wait = ctx.request_from_shell(Op);
+        assert!((&mut wait).now_or_never().is_none());
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected request");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Request);
+    }
+
+    #[test]
+    fn polling_a_subscription_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut subscription = ctx.stream_from_shell(Op);
+        assert!(subscription.next().now_or_never().is_none());
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected subscription");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Stream);
+    }
+
+    #[test]
+    fn dropping_the_last_saved_context_wakes_the_stream_to_finish() {
+        let (ctx, next) = park_command();
+        drop(ctx);
+        assert!(next().is_none());
+    }
+}

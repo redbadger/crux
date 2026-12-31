@@ -22,6 +22,7 @@ enum Event {
 #[derive(Default)]
 struct Model {
     abort: Option<AbortHandle>,
+    saved: Option<crux_core::command::CommandContext<Effect, Event>>,
     handled: Vec<&'static str>,
 }
 
@@ -65,6 +66,27 @@ fn take_request(effects: &mut Vec<Effect>, name: &str) -> Request<Work> {
         .unwrap();
     let Effect::Work(request) = effects.remove(index);
     request
+}
+
+#[test]
+fn a_later_command_can_send_an_event_through_an_earlier_commands_context() {
+    let core = core(|event, model| match event {
+        Event::Start => Command::new(|ctx| {
+            model.saved = Some(ctx);
+            std::future::ready(())
+        }),
+        Event::First => {
+            let saved = model.saved.clone().unwrap();
+            Command::new(move |_| async move {
+                saved.send_event(Event::Completed("delivered"));
+            })
+        }
+        _ => unreachable!(),
+    });
+
+    assert!(core.process_event(Event::Start).is_empty());
+    assert!(core.process_event(Event::First).is_empty());
+    assert_eq!(core.view(), ["delivered"]);
 }
 
 #[test]
