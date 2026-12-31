@@ -17,8 +17,13 @@ use crate::{OperationKind, Request};
 use super::executor::{JoinHandle, Task, TaskCompletion};
 use super::observation::SpanGuard;
 
-/// Context enabling tasks to communicate with the parent Command,
-/// specifically submit effects, events and spawn further tasks
+/// A context for sending events and effects and spawning tasks on a [`Command`](crate::Command).
+///
+/// You can clone a context and use it from another task. Sending an event or
+/// effect through a saved context wakes the command's host.
+///
+/// A command cannot finish while any of its contexts are held. Drop saved
+/// contexts when you no longer need them so the command can finish.
 // ANCHOR: command_context
 pub struct CommandContext<Effect, Event> {
     pub(crate) effects: Sender<CommandEffect<Effect>>,
