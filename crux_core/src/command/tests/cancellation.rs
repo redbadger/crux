@@ -358,8 +358,8 @@ fn aborting_a_suspended_task_wakes_its_joiner() {
 
 #[test]
 fn try_spawn_on_dropped_command_drops_the_future_without_polling() {
-    let command: Command<(), ()> = Command::done();
-    let context = command.context.clone();
+    let mut command: Command<(), ()> = Command::done();
+    let context = command.context_builder.build();
     drop(command);
 
     let (sender, mut receiver) = futures::channel::oneshot::channel::<()>();
@@ -396,7 +396,7 @@ fn try_spawn_returns_a_joinable_task() {
 #[test]
 fn aborting_the_owner_wakes_a_join_handle_in_another_command() {
     let mut owner: Command<Effect, Event> = Command::done();
-    let handle = owner.context.spawn(|ctx| async move {
+    let handle = owner.context_builder.build().spawn(|ctx| async move {
         ctx.request_from_shell(Op::Basic).await;
     });
     let request = owner.effects().next().expect("the task requests Op");
@@ -433,7 +433,7 @@ fn try_spawn_after_abort_wakes_a_join_handle_in_another_command() {
         ctx.request_from_shell(Op::Basic).await;
     });
     let request = owner.effects().next().expect("the task requests Op");
-    let context = owner.context.clone();
+    let context = owner.context_builder.build();
 
     owner.abort_handle().abort();
     let handle = context
@@ -497,7 +497,7 @@ fn dropping_owner_wakes_all_joiners_after_future_cleanup() {
         let cleaned = Arc::new(AtomicBool::new(false));
         let cleanup = Cleanup(cleaned.clone());
         let mut owner: Command<Effect, Event> = Command::done();
-        let mut first = owner.context.spawn(move |ctx| async move {
+        let mut first = owner.context_builder.build().spawn(move |ctx| async move {
             let _cleanup = cleanup;
             ctx.request_from_shell(Op::Basic).await;
         });

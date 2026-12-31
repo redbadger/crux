@@ -188,6 +188,26 @@ fn is_not_done_until_all_contexts_are_dropped() {
 }
 
 #[test]
+fn spawning_after_completion_tracks_all_saved_contexts() {
+    let mut command = Command::<(), ()>::done();
+    assert!(command.is_done());
+
+    let mut saved = Vec::new();
+    for _ in 0..2 {
+        command.spawn(|ctx| {
+            saved.push(ctx);
+            future::ready(())
+        });
+    }
+
+    assert!(!command.is_done());
+    drop(saved.pop().unwrap());
+    assert!(!command.is_done(), "the earlier context is still live");
+    drop(saved);
+    assert!(command.is_done());
+}
+
+#[test]
 fn into_stream_yields_effects_then_events_and_terminates() {
     use crate::command::CommandOutput;
     use futures::StreamExt as _;
@@ -325,5 +345,31 @@ mod pending_stream {
         let (ctx, next) = park_command();
         drop(ctx);
         assert!(next().is_none());
+    }
+
+    #[test]
+    fn concurrent_context_drops_wake_the_stream_to_finish() {
+        let (ctx, next) = park_command();
+        let other = ctx.clone();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                drop(other);
+            });
+            barrier.wait();
+            drop(ctx);
+        });
+        assert!(next().is_none());
+    }
+
+    #[test]
+    fn unpolled_shell_operations_do_not_keep_the_command_alive() {
+        let (ctx, next) = park_command();
+        let request = ctx.request_from_shell(Op);
+        let subscription = ctx.stream_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+        drop((request, subscription));
     }
 }

@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 
 use crossbeam_channel::Sender;
@@ -23,14 +23,79 @@ use super::observation::SpanGuard;
 pub struct CommandContext<Effect, Event> {
     pub(crate) effects: Sender<CommandEffect<Effect>>,
     pub(crate) events: Sender<CommandEvent<Event>>,
-    pub(crate) tasks: Sender<Task>,
-    pub(crate) rc: Arc<()>,
+    tasks: Sender<Task>,
+    lifetime: Arc<ContextLifetime>,
+}
+// ANCHOR_END: command_context
+
+// Only live contexts own this token. Deferred shell operations clone the
+// waker alone so they don't keep the command open.
+struct ContextLifetime {
+    host_waker: Arc<AtomicWaker>,
+}
+
+impl ContextLifetime {
     // On a multithreaded runtime, another task can use this context outside a
     // run of the command's executor. Wake the host after enqueueing each output
     // so it polls the command again and sees the queued item.
-    pub(crate) host_waker: Arc<AtomicWaker>,
+    fn wake_host(&self) {
+        self.host_waker.wake();
+    }
 }
-// ANCHOR_END: command_context
+
+impl Drop for ContextLifetime {
+    fn drop(&mut self) {
+        // The last context disappearing can make a pending stream complete.
+        self.wake_host();
+    }
+}
+
+pub(super) struct ContextBuilder<Effect, Event> {
+    effects: Sender<CommandEffect<Effect>>,
+    events: Sender<CommandEvent<Event>>,
+    tasks: Sender<Task>,
+    host_waker: Arc<AtomicWaker>,
+    lifetime: Weak<ContextLifetime>,
+}
+
+impl<Effect, Event> ContextBuilder<Effect, Event> {
+    pub(super) const fn new(
+        effects: Sender<CommandEffect<Effect>>,
+        events: Sender<CommandEvent<Event>>,
+        tasks: Sender<Task>,
+        host_waker: Arc<AtomicWaker>,
+    ) -> Self {
+        Self {
+            effects,
+            events,
+            tasks,
+            host_waker,
+            lifetime: Weak::new(),
+        }
+    }
+
+    pub(super) fn build(&mut self) -> CommandContext<Effect, Event> {
+        // Command::spawn can start new work after all previous contexts have gone.
+        let lifetime = self.lifetime.upgrade().unwrap_or_else(|| {
+            let lifetime = Arc::new(ContextLifetime {
+                host_waker: self.host_waker.clone(),
+            });
+            self.lifetime = Arc::downgrade(&lifetime);
+            lifetime
+        });
+
+        CommandContext {
+            effects: self.effects.clone(),
+            events: self.events.clone(),
+            tasks: self.tasks.clone(),
+            lifetime,
+        }
+    }
+
+    pub(super) fn has_live_contexts(&self) -> bool {
+        self.lifetime.strong_count() != 0
+    }
+}
 
 /// Effect payload and the ID assigned by its update's command host.
 /// Command composition preserves this attribution.
@@ -95,8 +160,7 @@ impl<Effect, Event> Clone for CommandContext<Effect, Event> {
             effects: self.effects.clone(),
             events: self.events.clone(),
             tasks: self.tasks.clone(),
-            rc: self.rc.clone(),
-            host_waker: self.host_waker.clone(),
+            lifetime: self.lifetime.clone(),
         }
     }
 }
@@ -132,7 +196,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                 dispatch_sender: None,
             })
             .expect("Command could not send notification, effect channel disconnected");
-        self.host_waker.wake();
+        self.lifetime.wake_host();
     }
 
     /// Create a one-off request for an operation. Returns a future which eventually resolves
@@ -182,7 +246,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
-            let host_waker = self.host_waker.clone();
+            let host_waker = self.lifetime.host_waker.clone();
             move || {
                 effects
                     .send(CommandEffect {
@@ -247,7 +311,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
-            let host_waker = self.host_waker.clone();
+            let host_waker = self.lifetime.host_waker.clone();
             move || {
                 effects
                     .send(CommandEffect {
@@ -278,7 +342,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                 caused_by: None,
             })
             .expect("Command could not send event, event channel disconnected");
-        self.host_waker.wake();
+        self.lifetime.wake_host();
     }
 
     /// Spawn a new task within the same command. The task will execute concurrently with other tasks within the
@@ -346,7 +410,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
 
         // spawn can be called outside of the run loop, we need to make
         // sure the host of this command knows to poll it again
-        self.host_waker.wake();
+        self.lifetime.wake_host();
 
         Ok(handle)
     }
