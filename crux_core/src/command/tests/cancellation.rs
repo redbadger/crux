@@ -73,8 +73,11 @@ fn stream_discards_abandoned_waits_and_preserves_other_outputs() {
     use crate::command::CommandOutput;
 
     for stream in [false, true] {
-        let outputs =
-            futures::executor::block_on(command_with_abandoned_wait(stream).collect::<Vec<_>>());
+        let outputs = futures::executor::block_on(
+            command_with_abandoned_wait(stream)
+                .into_stream()
+                .collect::<Vec<_>>(),
+        );
         assert_eq!(outputs.len(), 2);
         assert!(matches!(outputs[0], CommandOutput::Event(Event::Ping)));
         let CommandOutput::Effect(Effect::Op(request)) = &outputs[1] else {
