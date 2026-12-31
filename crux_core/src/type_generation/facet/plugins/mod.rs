@@ -103,7 +103,7 @@ pub struct Member<'a> {
     /// The group name.
     pub name: &'a str,
     /// The variants in this group, in declaration order. Never the render
-    /// variant.
+    /// variant or a nested variant.
     pub variants: Vec<&'a Variant<'a>>,
 }
 

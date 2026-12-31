@@ -72,8 +72,9 @@ use syn::{Ident, ItemEnum, parse_macro_input};
 /// With `facet_typegen`, a variant can also have `#[typegen(group = "Name")]`.
 /// The attribute puts the variant into a handler group of the generated shell
 /// code (`<Name>Handler`), and changes nothing in Rust. The name must be in
-/// upper camel case, and a variant can be in one group only. The macro removes
-/// the attribute from the enums that it emits. Without `facet_typegen`, the
+/// upper camel case, and a variant can be in one group only. A nested effect
+/// cannot be in a group, because it already has a handler of its own. The macro
+/// removes the attribute from the enums that it emits. Without `facet_typegen`, the
 /// attribute is a compile error, and so is an empty `#[typegen()]`. A
 /// `#[typegen]` inside `#[cfg_attr]` is not supported.
 ///

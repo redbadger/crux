@@ -1382,3 +1382,93 @@ fn two_children_that_hold_one_struct_with_its_own_namespace_are_accepted() {
         );
     }
 }
+
+/// A host with a handler group and a nested effect.
+mod grouped_host {
+    #![allow(clippy::unsafe_derive_deserialize)]
+
+    use crux_core::{Command, macros::effect, render::RenderOperation};
+    use crux_http::protocol::HttpRequest;
+    use facet::Facet;
+
+    use super::account;
+
+    #[derive(Facet)]
+    #[repr(C)]
+    #[allow(dead_code)]
+    pub enum Event {
+        Account(account::Event),
+    }
+
+    #[derive(Facet)]
+    pub struct ViewModel {
+        pub account: account::ViewModel,
+    }
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[typegen(group = "Network")]
+        Http(HttpRequest),
+        #[effect(nested(app = account::App))]
+        Account(account::Effect),
+    }
+
+    #[derive(Default)]
+    pub struct App;
+
+    impl crux_core::App for App {
+        type Event = Event;
+        type Model = ();
+        type ViewModel = ViewModel;
+        type Effect = Effect;
+
+        fn update(&self, _event: Event, _model: &mut Self::Model) -> Command<Effect, Event> {
+            Command::done()
+        }
+
+        fn view(&self, _model: &Self::Model) -> Self::ViewModel {
+            ViewModel {
+                account: account::ViewModel { signed_in: false },
+            }
+        }
+    }
+}
+
+/// The handler of the shell has one property for the group and one for the
+/// nested effect. It forwards the methods of the group, and the methods of the
+/// nested effect stay in the handler of the child.
+const SWIFT_GROUPED_SHELL: &str = r"import Account
+import App
+import CruxHttp
+
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+struct HostHandler: App.GroupedEffectHandler {
+    let network: any App.NetworkHandler
+    let account: any Account.EffectHandler
+}
+
+@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
+func dispatcher(
+    network: any App.NetworkHandler,
+    account: any Account.EffectHandler
+) -> App.EffectDispatcher {
+    App.EffectDispatcher(handler: HostHandler(network: network, account: account)) { _, _ in }
+}
+";
+
+#[test]
+fn swift_forwards_a_group_next_to_a_nested_effect() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    TypeRegistry::new()
+        .register_app::<grouped_host::App>()
+        .expect("should register the host app")
+        .build()
+        .expect("should build the registry")
+        .swift(&Config::builder("App", dir.path()).build())
+        .expect("swift type generation should succeed");
+    let package = dir.path().join("App");
+    add_shell_target(&package, SWIFT_GROUPED_SHELL);
+
+    swift_build(&package);
+}

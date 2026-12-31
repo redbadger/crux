@@ -150,9 +150,18 @@ const TYPEGEN: &str = "typegen";
 ///
 /// The group name becomes part of a type name in each shell language
 /// (`<Name>Handler`), so it must be in upper camel case.
-fn variant_group(attrs: &[Attribute]) -> syn::Result<Option<String>> {
+///
+/// A `nested` variant cannot be in a group, because its child effect already has
+/// a handler of its own.
+fn variant_group(attrs: &[Attribute], nested: bool) -> syn::Result<Option<String>> {
     let mut group: Option<String> = None;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident(TYPEGEN)) {
+        if nested {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "a nested effect cannot be in a group, because it already has a handler of its own",
+            ));
+        }
         let mut empty = true;
         attr.parse_nested_meta(|meta| {
             empty = false;
@@ -325,7 +334,7 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         .zip(nested_args)
         .map(|(variant, nested)| {
             let group = if facet_typegen {
-                variant_group(&variant.attrs).unwrap_or_else(|error| {
+                variant_group(&variant.attrs, nested.is_some()).unwrap_or_else(|error| {
                     errors.push(error.to_compile_error());
                     None
                 })

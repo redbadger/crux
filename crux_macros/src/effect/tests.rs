@@ -1775,3 +1775,22 @@ fn an_error_still_emits_the_enum() {
     assert!(actual.contains("pub enum Effect {"));
     assert!(actual.contains("impl crux_core::EffectFFI for Effect"));
 }
+
+#[test]
+fn a_nested_variant_cannot_be_in_a_group() {
+    let input = parse_quote! {
+        pub enum Effect {
+            Render(RenderOperation),
+            #[typegen(group = "Store")]
+            #[effect(nested)]
+            Account(account::Effect),
+        }
+    };
+
+    let actual = effect_impl(Some(format_ident!("facet_typegen")), input).to_string();
+
+    assert!(
+        actual.contains("a nested effect cannot be in a group"),
+        "{actual}"
+    );
+}

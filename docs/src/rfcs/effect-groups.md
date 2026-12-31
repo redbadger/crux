@@ -57,6 +57,8 @@ The rules for the attribute are:
   other names and unknown keys inside `typegen(...)`. It also rejects an empty
   `#[typegen()]`, and the attribute in an effect enum that does not have
   `#[effect(facet_typegen)]`.
+- A nested effect (`#[effect(nested)]`) cannot be in a group, because it already
+  has a handler of its own. The macro rejects this too.
 - A variant can be in one group only. Variants with the same name are in the
   same group.
 - The attribute changes only the generated shell code. The `#[effect]` macro
