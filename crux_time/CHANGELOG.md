@@ -10,11 +10,14 @@ and this project adheres to
 
 ### 💥 Breaking Changes
 
-- **A shell must answer a clear request for a timer that it doesn't know.** If
-  the app starts a timer and clears it in the same call to the core, `crux_core`
-  no longer sends the request that starts the timer. The shell gets only the
-  `ClearTimer` request, or `TimeRequest::Clear` with the enum-based API. If the
-  shell doesn't answer it, the future of the timer never completes.
+- **The shell no longer sees timers started and cleared in the same call to
+  the core.** The app can clear a timer after the core queues its start request
+  (`NotifyAt` or `NotifyAfter`) but before the core sends it to the shell.
+  In `crux_time` 0.18 with `crux_core` 0.20, the shell then received both the
+  start request and `TimeRequest::Clear`. The core now sends neither request, and
+  the timer yields `TimerOutcome::Cleared` without waiting for a reply.
+  If the shell has already received the start request, it must still answer
+  the clear request.
 
 ### 🚀 Features
 

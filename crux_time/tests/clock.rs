@@ -15,7 +15,7 @@ pub enum Effect {
     Clear(operation::ClearTimer),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, crux_core::macros::EventName)]
 pub enum Event {
     // from the shell
     GetNow,
@@ -240,26 +240,40 @@ fn clearing_a_timer_asks_the_shell_and_waits_for_its_answer() {
     assert_eq!(model.status, Status::Cleared);
 }
 
+struct Observer;
+
+impl crux_core::CoreRuntimeObserver for Observer {}
+
 #[test]
-fn the_shell_can_get_a_clear_for_a_timer_that_it_did_not_start() {
+fn clearing_before_dispatch_completes_locally() {
     for start in [
         Event::Start,
         Event::StartAt(SystemTime::UNIX_EPOCH),
         Event::StartEvery,
     ] {
         let core: Core<Timer> = Core::new();
+        let effects = core.process_event(Event::ThenCancel(Box::new(start)));
+        assert!(effects.is_empty());
+        assert_eq!(core.view(), Status::Cleared);
+    }
+}
 
-        // the app starts the timer and clears it in one call, so the core drops
-        // the request that starts the timer
-        let mut effects = core.process_event(Event::ThenCancel(Box::new(start)));
+#[test]
+fn clearing_after_dispatch_waits_for_the_shell_with_or_without_observation() {
+    for core in [
+        Core::<Timer>::new(),
+        Core::new().with_runtime_observer(Observer),
+    ] {
+        let mut starts = core.process_event(Event::Start);
+        assert_eq!(starts.len(), 1);
+        let start = starts.remove(0).expect_notify_after();
+        let id = start.operation.id;
+        let mut effects = core.process_event(Event::Cancel);
         assert_eq!(effects.len(), 1);
         let mut clear = effects.remove(0).expect_clear();
+        assert_eq!(clear.operation.id, id);
         assert_eq!(core.view(), Status::Pending);
-
-        // the timer ends only when the shell answers for the id it does not know
-        let id = clear.operation.id;
-        let effects = core.resolve(&mut clear, id).expect("effect should resolve");
-        assert!(effects.is_empty());
+        assert!(core.resolve(&mut clear, id).unwrap().is_empty());
         assert_eq!(core.view(), Status::Cleared);
     }
 }

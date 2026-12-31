@@ -30,11 +30,9 @@ use crate::{CompletedTimerHandle, TimerHandle, TimerOutcome, get_timer_id, opera
 /// built from the per-operation types in [`operation`]: each method sends its
 /// own operation type, whose single output type the shell cannot get wrong.
 ///
-/// Cancellation works exactly as it does with the enum-based API: the
-/// [`TimerHandle`] returned by [`notify_at`](Time::notify_at) and
-/// [`notify_after`](Time::notify_after) clears the timer, which asks the shell
-/// to release it with an [`operation::ClearTimer`] request and resolves the
-/// timer's future with [`TimerOutcome::Cleared`] once the shell has answered.
+/// Clearing a timer with its [`TimerHandle`] before dispatch resolves the
+/// timer locally with [`TimerOutcome::Cleared`]. After dispatch, the timer
+/// waits for the shell to answer [`operation::ClearTimer`] before resolving.
 ///
 /// [`notify_every`](Time::notify_every) starts a repeating timer. It returns a
 /// stream builder that yields [`TimerOutcome::Completed`] once each period.
@@ -116,13 +114,12 @@ where
                 return TimerOutcome::Cleared;
             }
 
+            let mut timer = ctx.request_from_shell(operation::NotifyAt {
+                id: timer_id,
+                instant: system_time.into(),
+            });
             select_biased! {
-                id = ctx.request_from_shell(
-                    operation::NotifyAt {
-                        id: timer_id,
-                        instant: system_time.into(),
-                    }
-                ).fuse() => {
+                id = (&mut timer).fuse() => {
                     assert_eq!(id, timer_id, "NotifyAt resolved with an unexpected timer ID");
 
                     TimerOutcome::Completed(completed_handle)
@@ -134,6 +131,11 @@ where
                     // so this branch of the select will
                     // never run for the Err case
                     cleared.unwrap();
+
+                    if !timer.state().is_dispatched() {
+                        return TimerOutcome::Cleared;
+                    }
+                    drop(timer);
 
                     // Ask the shell to clear the timer, so it can clean up, and
                     // wait for it to say it has.
@@ -180,13 +182,12 @@ where
                 return TimerOutcome::Cleared;
             }
 
+            let mut timer = ctx.request_from_shell(operation::NotifyAfter {
+                id: timer_id,
+                duration: duration.into(),
+            });
             select_biased! {
-                id = ctx.request_from_shell(
-                    operation::NotifyAfter {
-                        id: timer_id,
-                        duration: duration.into(),
-                    }
-                ).fuse() => {
+                id = (&mut timer).fuse() => {
                     assert_eq!(id, timer_id, "NotifyAfter resolved with an unexpected timer ID");
 
                     TimerOutcome::Completed(completed_handle)
@@ -198,6 +199,11 @@ where
                     // so this branch of the select will
                     // never run for the Err case
                     cleared.unwrap();
+
+                    if !timer.state().is_dispatched() {
+                        return TimerOutcome::Cleared;
+                    }
+                    drop(timer);
 
                     // Ask the shell to clear the timer, so it can clean up, and
                     // wait for it to say it has.
@@ -315,16 +321,19 @@ where
                     }
                 }
 
-                // Stop listening for ticks, then ask the shell to clear the
-                // timer and wait for it to say it has.
+                // Stop listening for ticks before asking the shell to release the timer.
+                let dispatched = ticks.state().is_dispatched();
                 drop(ticks);
-                let id = ctx
-                    .request_from_shell(operation::ClearTimer { id: timer_id })
-                    .await;
-                assert_eq!(
-                    id, timer_id,
-                    "ClearTimer resolved with an unexpected timer ID"
-                );
+
+                if dispatched {
+                    let id = ctx
+                        .request_from_shell(operation::ClearTimer { id: timer_id })
+                        .await;
+                    assert_eq!(
+                        id, timer_id,
+                        "ClearTimer resolved with an unexpected timer ID"
+                    );
+                }
                 let _ = items.unbounded_send(TimerOutcome::Cleared);
             };
 

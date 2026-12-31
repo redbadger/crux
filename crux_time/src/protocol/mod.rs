@@ -41,9 +41,8 @@ pub enum TimeRequest {
     /// Ask the shell to release the resources behind the timer `id`.
     ///
     /// The shell must answer with [`TimeResponse::Cleared`] even if it does not
-    /// know `id`. If the app starts a timer and clears it in the same call to the
-    /// core, the core does not send the request that starts the timer. The shell
-    /// then gets only this request.
+    /// know `id`. If the app clears the timer before dispatch, the core sends
+    /// neither request.
     Clear {
         id: TimerId,
     },

@@ -115,13 +115,12 @@ where
                     return TimerOutcome::Cleared;
                 }
 
+                let mut timer = ctx.request_from_shell(TimeRequest::NotifyAt {
+                    id: timer_id,
+                    instant: system_time.into(),
+                });
                 select_biased! {
-                    response = ctx.request_from_shell(
-                        TimeRequest::NotifyAt {
-                            id: timer_id,
-                            instant: system_time.into()
-                        }
-                    ).fuse() =>  {
+                    response = (&mut timer).fuse() => {
                         let TimeResponse::InstantArrived { id } = response else {
                             panic!("Unexpected response to TimeRequest::NotifyAt");
                         };
@@ -137,6 +136,11 @@ where
                         // so this branch of the select will
                         // never run for the Err case
                         cleared.unwrap();
+
+                        if !timer.state().is_dispatched() {
+                            return TimerOutcome::Cleared;
+                        }
+                        drop(timer);
 
                         // Follow up by asking the shell to clear the timer
                         let TimeResponse::Cleared { id } = ctx.request_from_shell(TimeRequest::Clear { id: timer_id }).await else {
@@ -183,13 +187,12 @@ where
                 return TimerOutcome::Cleared;
             }
 
+            let mut timer = ctx.request_from_shell(TimeRequest::NotifyAfter {
+                id: timer_id,
+                duration: duration.into(),
+            });
             select_biased! {
-                response = ctx.request_from_shell(
-                    TimeRequest::NotifyAfter {
-                        id: timer_id,
-                        duration: duration.into()
-                    }
-                ).fuse() => {
+                response = (&mut timer).fuse() => {
                     let TimeResponse::DurationElapsed { id } = response else {
                         panic!("Unexpected response to TimeRequest::NotifyAt");
                     };
@@ -205,6 +208,11 @@ where
                     // so this branch of the select will
                     // never run for the Err case
                     cleared.unwrap();
+
+                    if !timer.state().is_dispatched() {
+                        return TimerOutcome::Cleared;
+                    }
+                    drop(timer);
 
                     // Follow up by asking the shell to clear the timer
                     let TimeResponse::Cleared { id } = ctx.request_from_shell(TimeRequest::Clear { id: timer_id }).await else {
@@ -233,7 +241,10 @@ pub struct TimerHandle {
 impl TimerHandle {
     /// Clear the associated timer request.
     ///
-    /// The shell is asked to clear the timer, so it can clean up the resources
+    /// Before dispatch, the timer resolves locally with [`TimerOutcome::Cleared`]
+    /// and the shell receives neither request.
+    ///
+    /// After dispatch, the shell is asked to release the resources
     /// behind it, and the original task resolves with
     /// [`TimerOutcome::Cleared`] once the shell has answered — a
     /// `TimeRequest::Clear { id }` answered with `TimeResponse::Cleared { id }`
@@ -445,6 +456,26 @@ mod test {
     #[derive(Debug, PartialEq)]
     enum Event {
         Elapsed(TimerOutcome),
+    }
+
+    #[test]
+    fn clearing_a_queued_timer_completes_without_a_shell_request() {
+        let (after, after_handle) =
+            Time::<Effect, Event>::notify_after(time::Duration::from_secs(1));
+        let (at, at_handle) = Time::notify_at(time::SystemTime::UNIX_EPOCH);
+        for (mut command, handle) in [
+            (after.then_send(Event::Elapsed), after_handle),
+            (at.then_send(Event::Elapsed), at_handle),
+        ] {
+            // Poll the timer without draining the queued effect.
+            assert!(command.events().next().is_none());
+            handle.clear();
+            assert!(command.effects().next().is_none());
+            assert_eq!(
+                command.events().next(),
+                Some(Event::Elapsed(TimerOutcome::Cleared))
+            );
+        }
     }
 
     #[test]

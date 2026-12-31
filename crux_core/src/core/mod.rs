@@ -203,43 +203,39 @@ where
     // ANCHOR_END: process
 
     /// Discard abandoned effects, then observe dispatch and release the payload.
-    /// If the wait ended before guard delivery, discard the effect instead.
+    /// If the wait ended before dispatch acknowledgement, discard the effect instead.
     fn dispatch_effect(
         &self,
-        mut effect: crate::command::CommandEffect<A::Effect>,
+        effect: crate::command::CommandEffect<A::Effect>,
     ) -> Option<A::Effect> {
         if !effect.is_pending() {
             return None;
         }
 
         let Some(observation) = &self.observation_context else {
-            return Some(effect.into_effect());
+            return effect.set_dispatched(None);
         };
 
         let parent = effect.parent_context_id.unwrap_or(RuntimeContextId::ROOT);
-        match effect.effect.kind() {
+        let guard = match effect.effect.kind() {
             OperationKind::Notify => {
                 observation
                     .observer
                     .notification(parent, effect.effect.name());
+                None
             }
             kind @ (OperationKind::Request | OperationKind::Stream) => {
                 let id = observation.next_context_id();
                 observation
                     .observer
                     .effect_started(id, parent, effect.effect.name(), kind);
-                let guard = crate::command::SpanGuard {
+                Some(crate::command::SpanGuard {
                     id,
                     observer: observation.observer.clone(),
-                };
-                if let Err(guard) = effect.set_guard(guard) {
-                    drop(guard);
-                    return None;
-                }
+                })
             }
-        }
-
-        Some(effect.into_effect())
+        };
+        effect.set_dispatched(guard)
     }
 
     /// Start the combined update/command span before entering `App::update`.

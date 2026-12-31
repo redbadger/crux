@@ -255,8 +255,9 @@ Each task in a command has access to a `CommandContext`, which holds
 the sending ends of channels for effects and events. When a task
 calls `request_from_shell`, the context creates a `Request`
 containing the operation and a resolve callback, wraps it in the
-app's `Effect` type (via the `From` trait), and sends it through the
-effects channel. The callback the `Request` carries is what fixes how
+app's `Effect` type (via the `From` trait), and returns a `ShellRequest` future.
+The first poll queues the effect on the effects channel. The callback the
+`Request` carries is what fixes how
 many times the request can be resolved (never, once, or repeatedly),
 and the `RequestHandle` remembers it as an `OperationKind`, readable with
 `handle.kind()`. Notifications are never registered at all: the bridge
@@ -345,9 +346,18 @@ Here's how the resolve callback is set up in `request_from_shell`:
 {{#include ../../../crux_core/src/command/context.rs:request_from_shell}}
 ```
 
-The effect is sent with a `guard_sender`. The other end of that channel is
-kept with the `ShellRequest` future by `observe_request`, so the channel closes
-when the future is dropped. This is how the core knows that nothing waits for the request.
+The queued effect carries a `dispatch_sender`. The `ShellRequest` or
+`ShellStream` owns the receiver. Dropping the future or stream closes the
+channel, so the core can discard the effect before dispatch. Nested commands
+forward the sender along with the effect.
+
+At dispatch, `set_dispatched` sends an acknowledgement through this channel.
+It carries `Some(SpanGuard)` when a runtime observer is installed and `None`
+otherwise. Either value lets the waiting side move from `Queued` to
+`AwaitingOutput`. Calling [`state()`](../part-2/effects.md#checking-whether-an-effect-was-dispatched)
+checks for that acknowledgement without polling the output channel.
+When driving a command directly, taking an effect from `Command::effects`
+or `Command::into_stream` acknowledges dispatch in the same way.
 
 The callback sends the output through an `mpsc` channel. On the
 receiving end, the `ShellRequest` future is waiting, and when the value

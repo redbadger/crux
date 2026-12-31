@@ -635,3 +635,42 @@ fn completed_waits_end_their_spans_while_the_wrappers_are_retained() {
         assert_eq!(log.count(EffectEnded(effect)), 1);
     }
 }
+
+#[test]
+fn a_dropped_reply_ends_only_its_own_span_while_select_keeps_waiting() {
+    let log = Recorder::default();
+    let core = core(|_| {
+        Command::new(|ctx| async move {
+            let mut first = ctx.request_from_shell(Op);
+            let mut second = ctx.request_from_shell(Op);
+            // Fix the dispatch order and re-poll the abandoned request before the winner.
+            futures::select_biased! {
+                () = (&mut first).fuse() => panic!("the shell never replied to the first request"),
+                () = (&mut second).fuse() => {}
+            }
+            assert_eq!(first.state(), crate::command::EffectState::Done);
+            assert_eq!(second.state(), crate::command::EffectState::Done);
+        })
+    })
+    .with_runtime_observer(log.clone());
+
+    let mut effects = core.process_event(Event::Start);
+    let started = log.take();
+    let [
+        CommandStarted(command, _, "Start"),
+        EffectStarted(first, _, RequestKind),
+        EffectStarted(second, _, RequestKind),
+    ] = started.as_slice()
+    else {
+        panic!("expected two requests in one command, got {started:?}");
+    };
+    assert_ne!(first, second);
+
+    drop(effects.remove(0));
+    assert!(core.process().is_empty());
+    assert_eq!(log.take(), [EffectEnded(*first)]);
+
+    let Effect(mut other, _) = effects.remove(0);
+    assert!(core.resolve(&mut other, ()).unwrap().is_empty());
+    assert_eq!(log.take(), [EffectEnded(*second), CommandEnded(*command)]);
+}

@@ -16,9 +16,7 @@ and this project adheres to
   future loses a `select`. In 0.20, the shell got the request, and the core
   ignored the answer. `Command::effects` drops these requests too, so a test can
   see fewer effects. Notifications are always sent. If work doesn't need an
-  answer, declare its operation as `notify` and send it with `notify_shell`. A
-  shell can now get a `ClearTimer` for a timer that it didn't start, and it must
-  answer that request
+  answer, declare its operation as `notify` and send it with `notify_shell`
   ([#677](https://github.com/redbadger/crux/pull/677)).
 - **`Command` no longer implements `Stream`.** To consume a command as a stream
   of `CommandOutput` values, call `Command::into_stream`
@@ -31,6 +29,12 @@ and this project adheres to
 
 ### 🚀 Features
 
+- **Commands can check whether an effect has been dispatched.** The
+  `ShellRequest` and `ShellStream` returned by `CommandContext` now expose
+  `state()`, which returns an `EffectState`. Before cancelling an effect, use
+  `state().is_dispatched()` to decide whether the shell needs a cleanup request.
+  `state().is_completed()` tells you whether the effect has ended. Both work
+  without a runtime observer.
 - **A `Core` can report what its runtime does.** Implement
   `CoreRuntimeObserver`, and give it to `Core::with_runtime_observer`. The
   observer is told when each command and each effect starts and ends, when a

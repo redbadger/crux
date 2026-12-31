@@ -108,10 +108,8 @@ request, and the core ignored the answer.
       answer, declare the operation as `notify` and send it with `notify_shell`.
 - [ ] If a test expects the effects of an aborted command, change it.
       `Command::effects` drops these requests too.
-- [ ] Make sure that your shell answers a request to clear a timer even if it
-      doesn't know the timer's `id`. If the app starts a timer and clears it in
-      the same call, the shell now gets only the `ClearTimer` request (or
-      `TimeRequest::Clear`), and the timer's future waits for the answer.
+- [ ] If a test starts and clears a timer in one call to the core, expect no
+      timer effects. The timer completes locally with `TimerOutcome::Cleared`.
 
 ### `Command` is no longer a `Stream`
 

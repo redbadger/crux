@@ -656,9 +656,9 @@ event and no error.
 So a shell has two obligations, and neither is about safety: cancel the timer,
 so it does not sit there until it fires, and answer the `ClearTimer`. Under `Time`
 that answer was `TimeResponse::Cleared { id }`; now it is the bare `TimerId`.
-Answer a `ClearTimer` even if the shell doesn't know its `id`. If the app starts
-a timer and clears it in the same call to the core, the core sends only the
-`ClearTimer`, and the timer's future waits for the answer.
+Answer a `ClearTimer` even if the shell doesn't know its `id`. If the app clears
+a timer before the core dispatches the start request, the timer completes
+locally and the shell receives neither request.
 
 What a shell must not do is answer the same request twice, which is a
 `NotFound` from the bridge and a panic in most FFI wrappers, or answer a

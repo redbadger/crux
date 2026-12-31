@@ -248,6 +248,37 @@ also cancels its pending `.then` continuation.
 Cancellation is cooperative. It does not retract events already queued in Core
 or stop work already handed to an external shell.
 
+### Checking whether an effect was dispatched
+
+When you write a capability, you may need to cancel work in the shell as well
+as stop waiting for its result. For example, a timer only needs a clear request
+if the core has already sent the start request.
+
+`ctx.request_from_shell(...)` returns a `ShellRequest` and
+`ctx.stream_from_shell(...)` returns a `ShellStream`. Both expose `state()`,
+which returns a `crux_core::command::EffectState` without consuming an output.
+Keep the request or stream in a mutable variable so you can check its state
+before dropping it. For example, a repeating timer can check whether
+it needs to send a clear request before it stops listening for ticks.
+
+```rust,ignore
+let dispatched = ticks.state().is_dispatched();
+drop(ticks);
+if dispatched {
+    ctx.request_from_shell(operation::ClearTimer { id: timer_id }).await;
+}
+```
+
+The first poll moves the effect from `ReadyToSend` to `Queued`. Forwarding it
+from a child command to a parent leaves it queued. Once the core hands it off
+for delivery to the shell, it becomes `AwaitingOutput`. Dispatch doesn't tell
+you whether the shell has processed the request yet.
+
+`is_completed()` is true for both terminal states. `Done` means the effect
+ended after dispatch, so `is_dispatched()` is still true. `Aborted` means it
+ended before dispatch. A one-off request can end without a reply if the shell
+drops its handle. In that case the future stays pending.
+
 There is more to the `async` effect API than we can or should cover here. Most of what you'd expect in async rust is supported – join handles, aborting tasks (and even Commands), spawning tasks and communicating between them, etc. Again, we recommend the [Command API docs](https://docs.rs/crux_core/latest/crux_core/command/index.html) for the full coverage.
 
 ```admonish note title="Coming from an earlier version?"
@@ -324,9 +355,9 @@ so a shell behind the FFI keeps its timer running. Prefer `clear`.
 For `operation::NotifyEvery`, the shell starts a repeating timer and resolves
 the request with the timer's `id` once per period. When a `ClearTimer` request
 for that `id` arrives, it stops the timer and answers with the `id`. The shell
-must answer even if it doesn't know the `id`. If the app starts a timer and
-clears it in the same call to the core, the shell gets only the `ClearTimer`,
-and the stream waits for the answer.
+must answer even if it doesn't know the `id`. If the app clears the timer
+before the core dispatches the start request, the stream yields
+`TimerOutcome::Cleared` and ends without sending either request.
 
 A shell written in Rust also gets an error from the resolve once the core no
 longer listens, and can stop the timer then. A shell behind the FFI doesn't get
