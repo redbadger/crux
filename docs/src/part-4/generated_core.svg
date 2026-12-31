@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 950 675" width="950" height="675" role="img" aria-labelledby="title desc">
 <title id="title">Crux: the generated Core</title>
-<desc id="desc">The layers of a shell that uses the generated Core, from the UI at the top to the Rust core at the bottom. Purple boxes are generated, blue boxes are the shell's own code, and green boxes are the Rust shared crate. The UI reads the view from Core and calls update with an event. Core serializes the event and calls update on the bridge. The bridge is FfiBridge, which implements CoreBridge over the CoreFfi bindings that BoltFFI generates. Without a BoltFFI config, the shell writes its own CoreBridge. The bytes cross the FFI to CoreFfi in ffi.rs, which wraps Bridge&lt;App&gt; and Core&lt;App&gt;. The requests come back up to Core. Core handles Render itself and gives the other requests to EffectDispatcher. The dispatcher calls a method of the shell's EffectHandler, which returns the output. The dispatcher resolves the request through the bridge, and the new requests come back up to Core.</desc>
+<desc id="desc">The layers of a shell that uses the generated Core, from the UI at the top to the Rust core at the bottom. Purple boxes are generated, blue boxes are the shell's own code, and green boxes are the Rust shared crate. The UI reads the view from Core and calls update with an event. Core serializes the event and calls update on the bridge. The bridge is FfiBridge, which implements CoreBridge over the CoreFfi bindings that BoltFFI generates. Without a BoltFFI config, the shell writes its own CoreBridge. The bytes cross the FFI to CoreFfi in the shared crate, which wraps Bridge&lt;App&gt; and Core&lt;App&gt;. The requests come back up to Core. Core handles Render itself and gives the other requests to EffectDispatcher. The dispatcher calls a method of the shell's EffectHandler, which returns the output. The dispatcher resolves the request through the bridge, and the new requests come back up to Core.</desc>
 <style>
 text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1a1a1a; }
 .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-ligatures: none; }
@@ -45,7 +45,7 @@ text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans
 <text x="305" y="469.3" text-anchor="middle" class="s">bindings that BoltFFI generates</text>
 <rect x="40" y="580" width="150" height="60" rx="10" fill="#bbf7d0" stroke="#22c55e" stroke-width="1.5"/>
 <text x="115" y="607.3" text-anchor="middle" class="b m">CoreFfi</text>
-<text x="115" y="625.3" text-anchor="middle" class="s">ffi.rs</text>
+<text x="115" y="625.3" text-anchor="middle" class="s">ffi! macro</text>
 <rect x="230" y="580" width="150" height="60" rx="10" fill="#bbf7d0" stroke="#22c55e" stroke-width="1.5"/>
 <text x="305" y="607.3" text-anchor="middle" class="b m">Bridge&lt;App&gt;</text>
 <text x="305" y="625.3" text-anchor="middle" class="s">bytes to types</text>

@@ -29,6 +29,12 @@ and this project adheres to
 
 ### 🚀 Features
 
+- **The `ffi!` macro writes `CoreFfi` for your app.** Call
+  `crux_core::ffi!(MyApp);` once, at the root of the shared crate. Then remove
+  your `ffi.rs` and your call to `boltffi::scaffolding!()`, because the macro
+  calls it. The macro needs BoltFFI 0.32 or later. If your app uses an
+  `EffectRouter`, keep the `CoreFfi` that you wrote by hand
+  ([#770](https://github.com/redbadger/crux/pull/770)).
 - **Commands can check whether an effect has been dispatched.** The
   `ShellRequest` and `ShellStream` returned by `CommandContext` now expose
   `state()`, which returns an `EffectState`. Before cancelling an effect, use
