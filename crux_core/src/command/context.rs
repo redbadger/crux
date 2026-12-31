@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -17,7 +17,7 @@ use crate::core::RuntimeContextId;
 use crate::{OperationKind, Request};
 
 use super::executor::{JoinHandle, Task, TaskCompletion};
-use super::observation::{SpanGuard, observe_request, observe_stream};
+use super::observation::SpanGuard;
 
 /// Context enabling tasks to communicate with the parent Command,
 /// specifically submit effects, events and spawn further tasks
@@ -194,15 +194,16 @@ impl<Effect, Event> CommandContext<Effect, Event> {
             }
         };
 
-        observe_request(
-            ShellRequest::new(Box::new(send_request), output_receiver),
+        ShellRequest::new(EffectState::new(
+            send_request,
+            output_receiver,
             guard_receiver,
-        )
+        ))
     }
     // ANCHOR_END: request_from_shell
 
-    /// Create a stream request for an operation. Returns a stream producing the
-    /// with the output of the operation every time it is provided by the shell.
+    /// Request a stream of outputs from the shell. The stream yields an item
+    /// each time the shell provides an output for the operation.
     ///
     /// # Cancellation behaviour
     ///
@@ -211,10 +212,8 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// the stream loses a `select`. For work that does not need an answer, use
     /// [`notify_shell`](Self::notify_shell).
     ///
-    /// `ShellStream` futures may never resolve, if the corresponding [`crate::RequestHandle`]
-    /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.
-    /// That is to say - any `.await` point on a `ShellRequest` is a potential abort point for the
-    /// enclosing future.
+    /// When the shell drops the corresponding [`crate::RequestHandle`], the stream
+    /// yields any remaining buffered items and then ends.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Stream`]. The check is a post-monomorphisation constant
@@ -262,10 +261,9 @@ impl<Effect, Event> CommandContext<Effect, Event> {
             }
         };
 
-        observe_stream(
-            ShellStream::new(send_request, output_receiver),
-            guard_receiver,
-        )
+        ShellStream {
+            inner: EffectState::new(send_request, output_receiver, guard_receiver),
+        }
     }
 
     /// Send an event which should be handed to the update function. This is used to communicate the result
@@ -362,66 +360,135 @@ pub enum SpawnError {
     CommandDropped,
 }
 
-pub enum ShellStream<T: Unpin + Send> {
-    ReadyToSend(Box<dyn FnOnce() + Send>, mpsc::UnboundedReceiver<T>),
-    Sent(mpsc::UnboundedReceiver<T>),
+enum EffectState<T: Unpin + Send> {
+    ReadyToSend {
+        send_request: Box<dyn FnOnce() + Send>,
+        outputs: mpsc::UnboundedReceiver<T>,
+        guard_receiver: oneshot::Receiver<SpanGuard>,
+    },
+    AwaitingOutput {
+        // Fields drop in declaration order. Close the output channel before
+        // ending the span, whether the guard is still in the receiver or cached.
+        outputs: mpsc::UnboundedReceiver<T>,
+        guard_receiver: oneshot::Receiver<SpanGuard>,
+        guard: Option<SpanGuard>,
+    },
     Done,
 }
 
-impl<T: Unpin + Send> ShellStream<T> {
+impl<T: Unpin + Send> EffectState<T> {
     fn new(
         send_request: impl FnOnce() + Send + 'static,
-        output_receiver: mpsc::UnboundedReceiver<T>,
+        outputs: mpsc::UnboundedReceiver<T>,
+        guard_receiver: oneshot::Receiver<SpanGuard>,
     ) -> Self {
-        Self::ReadyToSend(Box::new(send_request), output_receiver)
+        Self::ReadyToSend {
+            send_request: Box::new(send_request),
+            outputs,
+            guard_receiver,
+        }
     }
 
+    /// Send the request and transition to `AwaitingOutput`.
     fn send(&mut self) {
         // Move out the sending closure without allocating a placeholder channel.
-        let Self::ReadyToSend(send_request, output_receiver) = std::mem::replace(self, Self::Done)
+        let Self::ReadyToSend {
+            send_request,
+            outputs,
+            guard_receiver,
+        } = std::mem::replace(self, Self::Done)
         else {
             unreachable!("cannot send");
         };
 
-        *self = Self::Sent(output_receiver);
+        *self = Self::AwaitingOutput {
+            outputs,
+            guard_receiver,
+            guard: None,
+        };
 
         send_request();
     }
+
+    /// Return the cached guard or try to receive it from [`CommandEffect::set_guard`].
+    fn guard(&mut self) -> Option<&SpanGuard> {
+        let Self::AwaitingOutput {
+            guard_receiver,
+            guard,
+            ..
+        } = self
+        else {
+            return None;
+        };
+
+        if guard.is_none() {
+            *guard = guard_receiver.try_recv().ok().flatten();
+        }
+
+        guard.as_ref()
+    }
 }
 
-impl<T: Unpin + Send> Stream for ShellStream<T> {
+/// Both `ShellRequest` and `ShellStream` consume this stream of outputs.
+impl<T: Unpin + Send> Stream for EffectState<T> {
     type Item = T;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match *self {
-            Self::ReadyToSend(_, ref mut output_receiver) => {
-                let poll = pin!(output_receiver).poll_next(cx);
-                assert!(matches!(poll, Poll::Pending)); // we have not sent the request yet
-
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        match &mut *self {
+            Self::ReadyToSend { outputs, .. } => {
+                // Register the waker before sending the request.
+                assert!(outputs.poll_next_unpin(cx).is_pending());
                 self.send();
-
                 Poll::Pending
             }
-            Self::Sent(ref mut output_receiver) => pin!(output_receiver).poll_next(cx),
+            Self::AwaitingOutput { outputs, .. } => {
+                let output = std::task::ready!(outputs.poll_next_unpin(cx));
+                if output.is_none() {
+                    // An empty stream may still have its guard in the receiver.
+                    *self = Self::Done;
+                }
+                Poll::Ready(output)
+            }
             Self::Done => Poll::Ready(None),
         }
     }
 }
 
-pub struct ShellRequest<T: Unpin + Send> {
-    inner: Fuse<StreamFuture<ShellStream<T>>>,
+/// A stream returned by [`CommandContext::stream_from_shell`] that yields an item
+/// each time the shell provides an output for the operation.
+pub struct ShellStream<T: Unpin + Send> {
+    inner: EffectState<T>,
 }
 
-impl<T: Unpin + Send + 'static> ShellRequest<T> {
-    fn new(
-        send_request: impl FnOnce() + Send + 'static,
-        output_receiver: mpsc::UnboundedReceiver<T>,
-    ) -> Self {
-        let inner = ShellStream::new(send_request, output_receiver)
-            .into_future()
-            .fuse();
+impl<T: Unpin + Send> Stream for ShellStream<T> {
+    type Item = T;
 
-        Self { inner }
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        let output = std::task::ready!(self.inner.poll_next_unpin(cx));
+
+        if output.is_some()
+            && let Some(guard) = self.inner.guard()
+        {
+            guard.observer.stream_item(guard.id);
+        }
+
+        Poll::Ready(output)
+    }
+}
+
+/// A future returned by [`CommandContext::request_from_shell`] that resolves
+/// with the shell's output for a one-off operation.
+pub struct ShellRequest<T: Unpin + Send> {
+    inner: Fuse<StreamFuture<EffectState<T>>>,
+}
+
+impl<T: Unpin + Send> ShellRequest<T> {
+    fn new(state: EffectState<T>) -> Self {
+        // If the channel closes without a reply, we keep returning Pending
+        // and must not poll the completed StreamFuture again.
+        Self {
+            inner: state.into_future().fuse(),
+        }
     }
 }
 
