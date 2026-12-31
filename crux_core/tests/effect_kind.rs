@@ -41,7 +41,6 @@ mod with_a_raw_variant {
 }
 
 #[test]
-#[ignore = "the macro reports a raw identifier with its `r#` prefix"]
 fn generated_effect_name_of_a_raw_identifier_has_no_prefix() {
     let effect = with_a_raw_variant::Effect::r#Move(Request {
         operation: Op,

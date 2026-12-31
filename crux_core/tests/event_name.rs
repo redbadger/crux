@@ -34,7 +34,6 @@ enum RawVariant {
 struct r#Move;
 
 #[test]
-#[ignore = "the derive reports a raw identifier with its `r#` prefix"]
 fn derives_the_name_of_a_raw_identifier_without_its_prefix() {
     assert_eq!(RawVariant::r#Move.event_name(), "Move");
     assert_eq!(r#Move.event_name(), "Move");

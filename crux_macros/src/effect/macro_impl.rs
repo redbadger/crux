@@ -1,7 +1,7 @@
 use heck::ToSnakeCase;
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Ident, ItemEnum, Type};
+use syn::{Ident, ItemEnum, Type, ext::IdentExt as _};
 
 struct Effect {
     ident: Ident,
@@ -451,7 +451,8 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         quote!(self)
     };
 
-    let name_arms = effect_names.iter().map(|(ident, name)| {
+    let name_arms = effect_names.iter().map(|(ident, _)| {
+        let name = ident.unraw().to_string();
         quote! {
             Self::#ident(_) => #name
         }
