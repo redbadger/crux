@@ -105,7 +105,7 @@ fn ffi_initializer(class: &str, handler: &Code) -> Code {
     let class = Code::raw(class);
 
     code! {
-        /// Build a `Core` over the `«class»` the Rust crate exports — the shell
+        /// Build a `Core` over the `«class»` exported by the Rust crate — the shell
         /// writes the handler and never sees the bridge.
         public convenience init(handler: any $handler) {
             self.init(bridge: FfiBridge(), handler: handler)

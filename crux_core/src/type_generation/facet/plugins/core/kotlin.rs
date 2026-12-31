@@ -95,7 +95,7 @@ fn ffi_constructor(class: &str, handler: &Code) -> Code {
 
     code! {
         /**
-         * Build a `Core` over the `«class»` the Rust crate exports — the shell
+         * Build a `Core` over the `«class»` exported by the Rust crate — the shell
          * writes the handler and never sees the bridge.
          */
         constructor(handler: $handler, scope: CoroutineScope) : this(FfiBridge(), handler, scope)

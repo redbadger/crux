@@ -179,7 +179,7 @@ fn create(class: &str, handler: &Code, view_model: &Code) -> Code {
     // reached for explicitly.
     code! {
         /**
-         * Build a `Core` over the `«class»` the Rust crate exports, once the
+         * Build a `Core` over the `«class»` exported by the Rust crate, once the
          * wasm module has loaded.
          */
         public static async create(
