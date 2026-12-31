@@ -37,7 +37,8 @@ pub trait EffectFFI: Effect {
     /// but instead of carrying a `Request<Op>` they carry the `Op` directly
     type Ffi: Serialize;
 
-    /// How many variants the effect enum has.
+    /// How many variants the effect enum has in the source. Variants removed by
+    /// `#[cfg]` are counted too.
     ///
     /// The [`Bridge`](crate::bridge::Bridge) uses it to reject a request id
     /// naming a variant that does not exist. The default pairs with the

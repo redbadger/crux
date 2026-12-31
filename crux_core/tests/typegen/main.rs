@@ -60,6 +60,12 @@ mod facet_variant_named_like_a_keyword;
 #[cfg(feature = "facet_typegen")]
 mod facet_effect_named_in_snake_case;
 
+/// An app whose effect has a variant removed by `#[cfg]`, followed by a variant
+/// that stays. The generated code must not refer to the removed variant, and it
+/// must read the variant indexes written by serde.
+#[cfg(feature = "facet_typegen")]
+mod facet_effect_with_cfg;
+
 /// Effects in two namespaces that carry the same capability operations
 /// (crux#710). The ROOT effect and the `Feature` effect both carry
 /// `RenderOperation` and `HttpRequest`. Each capability type has one home,

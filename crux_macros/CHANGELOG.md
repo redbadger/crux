@@ -18,6 +18,13 @@ and this project adheres to
   The trait now requires both methods
   ([#645](https://github.com/redbadger/crux/pull/645)).
 
+### 🐛 Bug Fixes
+
+- **`#[effect]` now supports `#[cfg]` on a variant.** An app can use a Cargo
+  feature to leave an effect out of a build. Before, the enum did not compile when
+  the feature was off, because the generated code still referred to the variant.
+  Generate the shell types with the same features as the core that the shell uses.
+
 ## [0.11.0](https://github.com/redbadger/crux/compare/crux_macros-v0.10.1...crux_macros-v0.11.0) - 2026-09-06
 
 ### 💥 Breaking Changes
