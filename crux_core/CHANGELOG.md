@@ -108,6 +108,12 @@ and this project adheres to
   `EffectDispatcher.Dispatch`, the variable of each `case` had the name of the
   effect variant, and `when` starts a guard there. The variable is now always
   `variant`.
+- **The executor no longer evicts a task that is woken by another thread at the
+  end of a poll.** If nothing can wake a suspended task, the executor evicts it.
+  The executor checked for a wake and for remaining wakers in two steps. If the
+  task was woken by another thread between the two steps, it was evicted without
+  an error and didn't complete
+  ([#577](https://github.com/redbadger/crux/issues/577)).
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 
