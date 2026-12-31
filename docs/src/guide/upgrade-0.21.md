@@ -97,6 +97,33 @@ notification shares id 0.
       wraps the id that its shell passes back, change `EffectId(id)` to
       `EffectId::from(id)`.
 
+### Requests that nothing waits for are not sent
+
+The core now drops a request if its future or stream is dropped before the core
+returns its effects to the shell. This occurs if an event in the same call aborts
+the command, or if the future loses a `select`. In 0.20, the shell got the
+request, and the core ignored the answer.
+
+- [ ] If the shell must do the work in any case, and the app doesn't need the
+      answer, declare the operation as `notify` and send it with `notify_shell`.
+- [ ] If a test expects the effects of an aborted command, change it.
+      `Command::effects` drops these requests too.
+- [ ] Make sure that your shell answers a request to clear a timer even if it
+      doesn't know the timer's `id`. If the app starts a timer and clears it in
+      the same call, the shell now gets only the `ClearTimer` request (or
+      `TimeRequest::Clear`), and the timer's future waits for the answer.
+
+### `Command` is no longer a `Stream`
+
+- [ ] If you poll a `Command` as a stream, call `into_stream()` on it first. The
+      items are still `CommandOutput` values.
+
+### The `Effect` trait has two required methods
+
+- [ ] If you implement `crux_core::Effect` by hand, add `name`, which returns the
+      name of the variant, and `kind`, which returns the `OperationKind` of the
+      request (`request.handle.kind()`). The `#[effect]` macro writes both.
+
 ### An effect enum has at most 256 variants
 
 - [ ] `#[effect]` rejects an enum with more, because the variant index takes
@@ -188,6 +215,11 @@ None of this is required, but it removes most of the code a shell writes.
 - [ ] **The operation kind in middleware.** `resolver.kind()` tells effect
       middleware whether it holds a notification, a request or a stream. See
       [Middleware](../part-3/middleware.md).
+- [ ] **Runtime observation.** `Core::with_runtime_observer` reports when each
+      command and effect starts and ends. Your event type needs
+      `#[derive(EventName)]`. The
+      [`counter-observability`](https://github.com/redbadger/crux/tree/master/examples/counter-observability)
+      example records a trace.
 - [ ] **HTTP from your own operations.** If you have an operation of your own
       that the shell answers with `HttpResult`, `crux_http` can now turn it
       into the same `Response` or `HttpError` a `crux_http` request gives you.

@@ -8,6 +8,51 @@ and this project adheres to
 
 ## Unreleased
 
+### 💥 Breaking Changes
+
+- **The core doesn't send a request that nothing waits for.** A request is
+  dropped if its future or stream is dropped before the core returns its effects
+  to the shell. For example, an event in the same call aborts the command, or the
+  future loses a `select`. In 0.20, the shell got the request, and the core
+  ignored the answer. `Command::effects` drops these requests too, so a test can
+  see fewer effects. Notifications are always sent. If work doesn't need an
+  answer, declare its operation as `notify` and send it with `notify_shell`. A
+  shell can now get a `ClearTimer` for a timer that it didn't start, and it must
+  answer that request
+  ([#677](https://github.com/redbadger/crux/pull/677)).
+- **`Command` no longer implements `Stream`.** To consume a command as a stream
+  of `CommandOutput` values, call `Command::into_stream`
+  ([#645](https://github.com/redbadger/crux/pull/645)).
+- **The `Effect` trait has two required methods, `name` and `kind`.** `name`
+  returns the name of the effect variant, and `kind` returns the `OperationKind`
+  of its request. The `#[effect]` macro writes both, so only an implementation
+  that you wrote by hand must change
+  ([#645](https://github.com/redbadger/crux/pull/645)).
+
+### 🚀 Features
+
+- **A `Core` can report what its runtime does.** Implement
+  `CoreRuntimeObserver`, and give it to `Core::with_runtime_observer`. The
+  observer is told when each command and each effect starts and ends, when a
+  command consumes a stream item, and when a notification is sent. It is also
+  told which command caused each event. Commands are named after their events, so
+  the event type must implement the new `EventName` trait:
+
+  ```rust
+  #[derive(crux_core::macros::EventName)]
+  enum Event {
+      Increment,
+      Set(usize),
+  }
+
+  let core: Core<App> = Core::new().with_runtime_observer(MyObserver::new());
+  ```
+
+  An app without an observer doesn't need `EventName`. The
+  [`counter-observability`](https://github.com/redbadger/crux/tree/master/examples/counter-observability)
+  example records the observations as a trace
+  ([#645](https://github.com/redbadger/crux/pull/645)).
+
 ### 🐛 Bug Fixes
 
 - **The generated C# project can now reference the `BoltFFI` package.**
