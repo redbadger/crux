@@ -4,63 +4,67 @@
 use std::io;
 
 use facet_generate::generation::{
-    indent::{self, IndentWrite},
-    kotlin::{nested_variant_class_name, write_doc},
+    code::{Code, code},
+    indent::IndentWrite,
+    kotlin::code,
     plugin::EmitContext,
 };
 
 use super::Matched;
+use crate::OperationKind;
 
 pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext) -> io::Result<()> {
-    if m.primary {
-        emit_kind(w)?;
+    let kind = m.primary.then(kind);
+    let accessor = accessor(m);
+
+    code! {
+
+        $kind
+
+        $accessor
     }
-    emit_accessor(w, m)
+    .write(w)
 }
 
-fn emit_kind(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &["How many times the shell is expected to resolve a request."],
-    )?;
-    write!(w, "enum class OperationKind ")?;
-    indent::block(w, |w| {
-        write_doc(w, &["Never — the core is not waiting for an answer."])?;
-        writeln!(w, "NOTIFY,")?;
-        write_doc(w, &["Exactly once."])?;
-        writeln!(w, "REQUEST,")?;
-        write_doc(w, &["Any number of times, until the shell stops sending."])?;
-        writeln!(w, "STREAM,")
-    })
+fn kind() -> Code {
+    code! {
+        /** How many times the shell is expected to resolve a request. */
+        enum class OperationKind {
+            /** Never — the core is not waiting for an answer. */
+            NOTIFY,
+            /** Exactly once. */
+            REQUEST,
+            /** Any number of times, until the shell stops sending. */
+            STREAM,
+        }
+    }
 }
 
-fn emit_accessor(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    let effect = m.name;
-
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "How many times the shell resolves a request carrying this effect,",
-            "or `null` when the operation leaves that to the call site.",
-        ],
-    )?;
-    writeln!(w, "val {effect}.operationKind: OperationKind?")?;
-    indent::indent(w, |w| {
-        write!(w, "get() = when (this) ")?;
-        indent::block(w, |w| {
-            for variant in &m.variants {
-                let class = nested_variant_class_name(m.name, variant.name);
-                let kind = match variant.kind {
-                    Some(crate::OperationKind::Notify) => "OperationKind.NOTIFY",
-                    Some(crate::OperationKind::Request) => "OperationKind.REQUEST",
-                    Some(crate::OperationKind::Stream) => "OperationKind.STREAM",
-                    None => "null",
-                };
-                writeln!(w, "is {effect}.{class} -> {kind}")?;
-            }
-            Ok(())
+fn accessor(m: &Matched<'_>) -> Code {
+    let effect = code::type_name(m.name);
+    let arms: Vec<Code> = m
+        .variants
+        .iter()
+        .map(|variant| {
+            let class = code::nested_variant_class_name(m.name, variant.name);
+            let kind = match variant.kind {
+                Some(OperationKind::Notify) => code! { OperationKind.NOTIFY },
+                Some(OperationKind::Request) => code! { OperationKind.REQUEST },
+                Some(OperationKind::Stream) => code! { OperationKind.STREAM },
+                None => code! { null },
+            };
+            code! { is $effect.$class -> $kind }
         })
-    })
+        .collect();
+
+    code! {
+        /**
+         * How many times the shell resolves a request carrying this effect,
+         * or `null` when the operation leaves that to the call site.
+         */
+        val $effect.operationKind: OperationKind?
+            get() = when (this) {
+                $arms
+            }
+    }
 }

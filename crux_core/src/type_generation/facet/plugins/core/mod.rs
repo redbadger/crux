@@ -33,6 +33,7 @@ use std::{io, sync::Arc};
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
+        code::Code,
         csharp::CSharp,
         indent::{IndentWrite, IndentedWriter},
         kotlin::Kotlin,
@@ -40,10 +41,10 @@ use facet_generate::{
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::Format,
+    reflection::format::{Format, QualifiedTypeName},
 };
 
-use super::{Matched, Requalify, RootEffect, bincode_import_path, serializes_output};
+use super::{Requalify, RootEffect, bincode_import_path, serializes_output};
 use crate::type_generation::facet::{AppMeta, BoltFfi, EffectMeta};
 
 /// The stem of the companion file the bridge is written into, beside the
@@ -85,31 +86,22 @@ impl CorePlugin {
         }
     }
 
-    /// `Core` uses fixed names and owns the view loop, so it is emitted for the
-    /// first registered effect, and only if that effect has a render variant.
-    ///
-    /// The hooks that are called once for each module use this check, because
-    /// they get no container to match against.
-    fn emits_core(&self) -> bool {
-        self.effects
-            .first()
-            .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
+    /// `Core` owns the view loop, so it is emitted only if the app's effect has a
+    /// render variant.
+    const fn emits_core(&self) -> bool {
+        self.root_effect.render_variant.is_some()
     }
 
-    /// Calls `emit` after `Request`, if the app's effect has a render variant.
-    fn at_request<Language: Requalify>(
-        &self,
-        ctx: &EmitContext,
-        emit: impl FnOnce(&Matched<'_>) -> io::Result<()>,
-    ) -> io::Result<()> {
-        self.root_effect
-            .after_request::<Language>(&self.effects, ctx, |m| {
-                if m.render_variant().is_some() {
-                    emit(m)
-                } else {
-                    Ok(())
-                }
-            })
+    /// The effect to write `Core` for, if `ctx` is for `Request` and the effect
+    /// has a render variant.
+    fn effect_at_request(&self, ctx: &EmitContext) -> Option<CoreEffect<'_>> {
+        if !self.root_effect.is_request(ctx) {
+            return None;
+        }
+        Some(CoreEffect {
+            name: &self.root_effect.name,
+            render_variant: self.root_effect.render_variant.as_deref()?,
+        })
     }
 
     /// Whether `Core` is emitted into the module `config` describes. That is
@@ -161,17 +153,20 @@ impl CorePlugin {
     }
 }
 
+/// What `Core` uses from the app's effect.
+struct CoreEffect<'a> {
+    /// The registry name of the effect enum. The handler API is in the same
+    /// namespace.
+    name: &'a QualifiedTypeName,
+    /// The registry name of the variant that `Core` handles itself.
+    render_variant: &'a str,
+}
+
 /// Render a companion file's body into a string, indented the way the module
 /// it sits beside is.
-fn render(
-    config: &CodeGeneratorConfig,
-    write: impl FnOnce(&mut dyn IndentWrite) -> io::Result<()>,
-) -> io::Result<String> {
+fn render(config: &CodeGeneratorConfig, code: &Code) -> io::Result<String> {
     let mut buffer = Vec::new();
-    {
-        let mut w = IndentedWriter::new(&mut buffer, config.indent());
-        write(&mut w)?;
-    }
+    code.write(&mut IndentedWriter::new(&mut buffer, config.indent()))?;
     String::from_utf8(buffer).map_err(io::Error::other)
 }
 
@@ -193,9 +188,16 @@ impl EmitterPlugin<Swift> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.at_request::<Swift>(ctx, |m| {
-            swift::emit(w, m, &self.app::<Swift>(ctx.config), ctx.config, self.ffi())
-        })
+        let Some(effect) = self.effect_at_request(ctx) else {
+            return Ok(());
+        };
+        swift::emit(
+            w,
+            &effect,
+            &self.app::<Swift>(ctx.config),
+            ctx.config,
+            self.ffi(),
+        )
     }
 
     fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
@@ -209,7 +211,7 @@ impl EmitterPlugin<Swift> for CorePlugin {
             return vec![];
         };
 
-        swift::ffi_bridge(swift, ffi.class_name(), config).map_or_else(
+        render(config, &swift::ffi_bridge(swift, ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 vec![CompanionFile::new(
@@ -271,15 +273,16 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.at_request::<Kotlin>(ctx, |m| {
-            kotlin::emit(
-                w,
-                m,
-                &self.app::<Kotlin>(ctx.config),
-                ctx.config,
-                self.ffi(),
-            )
-        })
+        let Some(effect) = self.effect_at_request(ctx) else {
+            return Ok(());
+        };
+        kotlin::emit(
+            w,
+            &effect,
+            &self.app::<Kotlin>(ctx.config),
+            ctx.config,
+            self.ffi(),
+        )
     }
 
     fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
@@ -293,7 +296,7 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
             return vec![];
         };
 
-        kotlin::ffi_bridge(ffi.class_name(), config).map_or_else(
+        render(config, &kotlin::ffi_bridge(ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 // `CoreFfi` resolves without an import when BoltFFI generated
@@ -347,15 +350,16 @@ impl EmitterPlugin<TypeScript> for CorePlugin {
     /// TypeScript generates one file per module, so `FfiBridge` goes in beside
     /// `Core` rather than into a companion file.
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.at_request::<TypeScript>(ctx, |m| {
-            typescript::emit(
-                w,
-                m,
-                &self.app::<TypeScript>(ctx.config),
-                ctx.config,
-                self.ffi(),
-            )
-        })
+        let Some(effect) = self.effect_at_request(ctx) else {
+            return Ok(());
+        };
+        typescript::emit(
+            w,
+            &effect,
+            &self.app::<TypeScript>(ctx.config),
+            ctx.config,
+            self.ffi(),
+        )
     }
 
     fn manifest_dependencies(&self) -> Vec<String> {
@@ -380,15 +384,16 @@ impl EmitterPlugin<CSharp> for CorePlugin {
     }
 
     fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.at_request::<CSharp>(ctx, |m| {
-            csharp::emit(
-                w,
-                m,
-                &self.app::<CSharp>(ctx.config),
-                ctx.config,
-                self.ffi(),
-            )
-        })
+        let Some(effect) = self.effect_at_request(ctx) else {
+            return Ok(());
+        };
+        csharp::emit(
+            w,
+            &effect,
+            &self.app::<CSharp>(ctx.config),
+            ctx.config,
+            self.ffi(),
+        )
     }
 
     fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
@@ -402,7 +407,7 @@ impl EmitterPlugin<CSharp> for CorePlugin {
             return vec![];
         };
 
-        csharp::ffi_bridge(ffi.class_name(), config).map_or_else(
+        render(config, &csharp::ffi_bridge(ffi.class_name())).map_or_else(
             |_| vec![],
             |contents| {
                 // The module header already declares the generated namespace,

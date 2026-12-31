@@ -33,7 +33,7 @@ class Core(
     }
 
     /**
-     * Build a `Core` over the `CoreFfi` the Rust crate exports — the shell
+     * Build a `Core` over the `CoreFfi` exported by the Rust crate — the shell
      * writes the handler and never sees the bridge.
      */
     constructor(handler: EffectHandler, scope: CoroutineScope) : this(FfiBridge(), handler, scope)

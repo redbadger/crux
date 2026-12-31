@@ -52,7 +52,7 @@ public sealed class Core : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Build a <c>Core</c> over the <c>CoreFfi</c> the Rust crate exports — the
+    /// Build a <c>Core</c> over the <c>CoreFfi</c> exported by the Rust crate — the
     /// shell writes the handler and never sees the bridge.
     /// </summary>
     public Core(IEffectHandler handler) : this(new FfiBridge(), handler) {}

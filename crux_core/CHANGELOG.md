@@ -98,8 +98,7 @@ and this project adheres to
   of the variant `Effect` in `enum Effect` is now `Effect.Effect_`, as in C#
   ([redbadger/facet-generate#303](https://github.com/redbadger/facet-generate/issues/303)).
   The generated `operationKind` property, `EffectDispatcher` and `Core` refer to
-  the class by that name. The Bincode variant index does not change. Facet type
-  generation now requires `facet_generate` 0.23.3.
+  the class by that name. The Bincode variant index does not change.
 - **Kotlin: an effect variant with the name of a keyword compiles.** The method
   of `EffectHandler` for a variant named `Class` or `Object` was `class` or
   `object`, which Kotlin doesn't accept. The name is now escaped with
@@ -114,6 +113,12 @@ and this project adheres to
   task was woken by another thread between the two steps, it was evicted without
   an error and didn't complete
   ([#577](https://github.com/redbadger/crux/issues/577)).
+
+### ⚙️ Miscellaneous Tasks
+
+- **Facet type generation now requires exactly `facet_generate` 0.23.5.** If your
+  app depends on `facet_generate` directly, use the same version. The generated
+  code does not change.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

@@ -23,9 +23,7 @@ use facet_generate::{
         swift::Swift,
         typescript::TypeScript,
     },
-    reflection::format::{
-        ContainerFormat, Format, FormatHolder as _, Namespace, QualifiedTypeName,
-    },
+    reflection::format::{Format, FormatHolder as _, Namespace, QualifiedTypeName},
 };
 
 use super::{
@@ -212,14 +210,8 @@ fn root_effect_of(registry: &Registry, effects: &[EffectMeta]) -> RootEffect {
         .find(|key| key.name == "Request")
         .expect("the registry should contain the request")
         .clone();
-    let Some(ContainerFormat::Enum(variants, _, _)) = registry.get(&effects[0].effect) else {
-        panic!("the registry should contain the effect enum");
-    };
-    RootEffect {
-        name: effects[0].effect.clone(),
-        variants: variants.clone(),
-        request,
-    }
+    RootEffect::new(registry, &effects[0], &request)
+        .expect("the registry should contain the effect enum")
 }
 
 /// The registry names of the fixture's event and view model.
@@ -1037,11 +1029,8 @@ fn a_render_variant_is_recorded() {
 #[test]
 fn no_core_is_emitted_without_a_render_variant() {
     let (registry, mut effects) = fixture();
-    let mut root_effect = root_effect_of(&registry, &effects);
     effects[0].variants.retain(|variant| !variant.render);
-    // The registry still has four variants, so drop the same one from the
-    // format the plugin sees.
-    root_effect.variants.remove(&0);
+    let root_effect = root_effect_of(&registry, &effects);
     let mut config = CodeGeneratorConfig::new("Shared".to_string());
     config.update_from(&registry);
     let app = app_meta(&registry);

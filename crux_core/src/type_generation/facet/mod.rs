@@ -552,21 +552,8 @@ fn root_effect(
     effect: Option<&QualifiedTypeName>,
     request: Option<&QualifiedTypeName>,
 ) -> Option<RootEffect> {
-    let effect = effect?;
-    let request = request?;
-    if !effects.iter().any(|meta| &meta.effect == effect) {
-        return None;
-    }
-    let facet_generate::reflection::format::ContainerFormat::Enum(variants, _, _) =
-        registry.get(effect)?
-    else {
-        return None;
-    };
-    Some(RootEffect {
-        name: effect.clone(),
-        variants: variants.clone(),
-        request: request.clone(),
-    })
+    let effect = effects.iter().find(|meta| Some(&meta.effect) == effect)?;
+    RootEffect::new(registry, effect, request?)
 }
 
 /// Rejects registered types and effect variants that would collide with the
@@ -1213,12 +1200,12 @@ impl CodeGenerator {
         })
     }
 
-    /// Whether the first registered effect has a render variant, which is what
-    /// the `Core` plugin needs to emit anything.
+    /// Whether the app's effect has a render variant, which is what the `Core`
+    /// plugin needs to emit anything.
     fn emits_core(&self) -> bool {
-        self.effects
-            .first()
-            .is_some_and(|effect| effect.variants.iter().any(|variant| variant.render))
+        self.root_effect
+            .as_ref()
+            .is_some_and(|root_effect| root_effect.render_variant.is_some())
     }
 
     /// The plugin that emits the handler API.

@@ -6,216 +6,221 @@ use std::io;
 use facet_generate::generation::{
     CodeGeneratorConfig,
     bincode::typescript::write_serialize_value,
-    indent::{self, IndentWrite},
-    typescript::{render_type, write_doc},
+    code::{Code, code},
+    indent::IndentWrite,
+    typescript::code,
 };
 
 use super::{super::Variant, super::lower_camel, Matched};
+use crate::OperationKind;
 
 pub(super) fn emit(
     w: &mut dyn IndentWrite,
     m: &Matched<'_>,
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
-    emit_sink(w)?;
-    emit_handler(w, m, config)?;
-    emit_dispatcher(w, m, config)
+    let sink = sink();
+    let handler = handler(m, config);
+    let dispatcher = dispatcher(m, config)?;
+
+    code! {
+
+        $sink
+
+        $handler
+
+        $dispatcher
+    }
+    .write(w)
 }
 
-fn emit_sink(w: &mut dyn IndentWrite) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Receives the items of a streaming effect.",
-            "",
-            "Every item sent is one resolution of the request that started the stream.",
-        ],
-    )?;
-    write!(w, "export interface EffectSink<T> ")?;
-    indent::block(w, |w| writeln!(w, "send(item: T): void;"))
+fn sink() -> Code {
+    code! {
+        /**
+         * Receives the items of a streaming effect.
+         *
+         * Every item sent is one resolution of the request that started the stream.
+         */
+        export interface EffectSink<T> {
+            send(item: T): void;
+        }
+    }
 }
 
-fn emit_handler(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            &format!("Handles every effect `{}` can carry.", m.name),
-            "",
-            "`EffectDispatcher` resolves each request for you, so there is no",
-            "`resolve` to call at the wrong time or with the wrong bytes.",
-        ],
-    )?;
-    write!(w, "export interface EffectHandler ")?;
-    indent::block(w, |w| {
-        for variant in &m.variants {
-            let method = lower_camel(variant.name);
-            let operation = render_type(variant.operation, config);
-            // `Core` handles the render operation, and its method has a doc of its
-            // own, so only the other operations carry the operation's doc.
-            if !variant.render {
-                write_doc(w, variant.doc)?;
-            }
-            if variant.is_legacy() {
-                writeln!(
-                    w,
-                    "{method}(operation: {operation}, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;"
-                )?;
-            } else if variant.is_stream() {
-                let output = render_output(variant, config);
-                writeln!(
-                    w,
-                    "{method}(operation: {operation}, sink: EffectSink<{output}>): void;"
-                )?;
-            } else if variant.is_request() {
-                let output = render_output(variant, config);
-                writeln!(w, "{method}(operation: {operation}): Promise<{output}>;")?;
-            } else if variant.render {
-                write_doc(
-                    w,
-                    &[
-                        &format!(
-                            "`Core` handles `{}` itself, so this is optional; implement it",
-                            variant.name
-                        ),
-                        "only if you drive `EffectDispatcher` yourself.",
-                    ],
-                )?;
-                writeln!(w, "{method}?(operation: {operation}): void;")?;
-            } else {
-                writeln!(w, "{method}(operation: {operation}): void;")?;
+fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(m.name);
+    let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /**
+         * Handles every effect `«effect»` can carry.
+         *
+         * `EffectDispatcher` resolves each request for you, so there is no
+         * `resolve` to call at the wrong time or with the wrong bytes.
+         */
+        export interface EffectHandler {
+            $methods
+        }
+    }
+}
+
+/// The method of `EffectHandler` for `variant`.
+fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    let doc = code::doc(variant.doc);
+    let method = method_name(variant);
+    let operation = code::render_type(variant.operation, config);
+
+    match variant.kind {
+        None => code! {
+            $doc
+            $method(operation: $operation, requestId: uint32, resolve: (bytes: Uint8Array) => void): void;
+        },
+        Some(OperationKind::Stream) => {
+            let output = output_type(variant, config);
+            code! {
+                $doc
+                $method(operation: $operation, sink: EffectSink<$output>): void;
             }
         }
-        Ok(())
-    })
+        Some(OperationKind::Request) => {
+            let output = output_type(variant, config);
+            code! {
+                $doc
+                $method(operation: $operation): Promise<$output>;
+            }
+        }
+        Some(OperationKind::Notify) if variant.render => {
+            // `Core` handles the render operation, so its method has a doc of its own.
+            let name = Code::raw(variant.name);
+            code! {
+                /**
+                 * `Core` handles `«name»` itself, so this is optional; implement it
+                 * only if you drive `EffectDispatcher` yourself.
+                 */
+                $method?(operation: $operation): void;
+            }
+        }
+        Some(OperationKind::Notify) => code! {
+            $doc
+            $method(operation: $operation): void;
+        },
+    }
 }
 
-fn emit_dispatcher(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w)?;
-    write_doc(
-        w,
-        &[
-            "Routes each request to an `EffectHandler` and resolves it for you:",
-            "never for a notification, once for a request, once per item for a",
-            "stream.",
-        ],
-    )?;
-    write!(w, "export class EffectDispatcher ")?;
-    indent::block(w, |w| {
-        writeln!(w, "constructor(")?;
-        indent::indent(w, |w| {
-            writeln!(w, "private readonly handler: EffectHandler,")?;
-            writeln!(
-                w,
-                "private readonly resolve: (id: uint32, bytes: Uint8Array) => void,"
-            )
-        })?;
-        writeln!(w, ") {{}}")?;
-        writeln!(w)?;
-        // The module of the effect cannot import `Request` from ROOT, so the
-        // overload takes any value with the same shape as a `Request`.
-        let effect = m.name;
-        let request = format!("{{ readonly id: uint32; readonly effect: {effect} }}");
-        write_doc(
-            w,
-            &["Route `request` to the `EffectHandler`, and resolve it with its `id`."],
-        )?;
-        writeln!(w, "public dispatch(request: {request}): void;")?;
-        write_doc(
-            w,
-            &["Route `effect`, the effect of the request `id`, to the `EffectHandler`."],
-        )?;
-        writeln!(w, "public dispatch(effect: {effect}, id: uint32): void;")?;
-        write!(
-            w,
-            "public dispatch(target: {effect} | {request}, requestId?: uint32): void "
-        )?;
-        indent::block(w, |w| {
-            write!(w, "if (requestId === undefined) ")?;
-            indent::block(w, |w| {
-                writeln!(w, "const request = target as {request};")?;
-                writeln!(w, "this.dispatch(request.effect, request.id);")?;
-                writeln!(w, "return;")
-            })?;
-            writeln!(w, "const id = requestId;")?;
-            writeln!(w, "const effect = target as {effect};")?;
-            write!(w, "switch (effect.kind) ")?;
-            indent::block(w, |w| {
-                for variant in &m.variants {
-                    write!(w, r#"case "{}": "#, variant.name)?;
-                    indent::block(w, |w| {
-                        emit_arm(w, variant, &lower_camel(variant.name), config)?;
-                        writeln!(w, "break;")
-                    })?;
+fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let effect = code::type_name(m.name);
+    // The module of the effect cannot import `Request` from ROOT, so the
+    // overload takes any value with the same shape as a `Request`.
+    let request = code! {
+        { readonly id: uint32; readonly effect: $effect }
+    };
+    let cases = m
+        .variants
+        .iter()
+        .map(|v| case(v, config))
+        .collect::<io::Result<Vec<Code>>>()?;
+
+    Ok(code! {
+        /**
+         * Routes each request to an `EffectHandler` and resolves it for you:
+         * never for a notification, once for a request, once per item for a
+         * stream.
+         */
+        export class EffectDispatcher {
+            constructor(
+                private readonly handler: EffectHandler,
+                private readonly resolve: (id: uint32, bytes: Uint8Array) => void,
+            ) {}
+
+            /** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
+            public dispatch(request: $request): void;
+            /** Route `effect`, the effect of the request `id`, to the `EffectHandler`. */
+            public dispatch(effect: $effect, id: uint32): void;
+            public dispatch(target: $effect | $request, requestId?: uint32): void {
+                if (requestId === undefined) {
+                    const request = target as $request;
+                    this.dispatch(request.effect, request.id);
+                    return;
                 }
-                Ok(())
-            })
-        })
+                const id = requestId;
+                const effect = target as $effect;
+                switch (effect.kind) {
+                    $cases
+                }
+            }
+        }
     })
 }
 
-fn emit_arm(
-    w: &mut dyn IndentWrite,
-    variant: &Variant<'_>,
-    method: &str,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    if variant.is_legacy() {
-        writeln!(
-            w,
-            "this.handler.{method}(effect.value, id, (bytes) => this.resolve(id, bytes));"
-        )?;
-    } else if variant.is_stream() {
-        write!(w, "this.handler.{method}(effect.value, ")?;
-        indent::expr_block(w, |w| {
-            write!(w, "send: (item) => ")?;
-            indent::expr_block(w, |w| emit_resolve(w, "item", variant, config))?;
-            writeln!(w, ",")
-        })?;
-        writeln!(w, ");")?;
-    } else if variant.is_request() {
-        write!(
-            w,
-            "void this.handler.{method}(effect.value).then((output) => "
-        )?;
-        indent::expr_block(w, |w| emit_resolve(w, "output", variant, config))?;
-        writeln!(w, ");")?;
-    } else if variant.render {
-        writeln!(w, "this.handler.{method}?.(effect.value);")?;
-    } else {
-        writeln!(w, "this.handler.{method}(effect.value);")?;
-    }
+/// The `case` of the dispatcher for `variant`.
+fn case(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let kind = code::string_literal(variant.name);
+    let call = call(variant, config)?;
 
-    Ok(())
+    Ok(code! {
+        case $kind: {
+            $call
+            break;
+        }
+    })
 }
 
-fn emit_resolve(
-    w: &mut dyn IndentWrite,
-    value: &str,
-    variant: &Variant<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    writeln!(w, "const serializer = new BincodeSerializer();")?;
-    if let Some(output) = &variant.output {
-        write_serialize_value(w, value, output, config)?;
-    }
-    writeln!(w, "this.resolve(id, serializer.getBytes());")?;
+/// The call of the handler method for `variant`.
+fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let method = method_name(variant);
 
-    Ok(())
+    Ok(match variant.kind {
+        None => code! {
+            this.handler.$method(effect.value, id, (bytes) => this.resolve(id, bytes));
+        },
+        Some(OperationKind::Stream) => {
+            let resolve = resolve("item", variant, config)?;
+            code! {
+                this.handler.$method(effect.value, {
+                    send: (item) => {
+                        $resolve
+                    },
+                });
+            }
+        }
+        Some(OperationKind::Request) => {
+            let resolve = resolve("output", variant, config)?;
+            code! {
+                void this.handler.$method(effect.value).then((output) => {
+                    $resolve
+                });
+            }
+        }
+        Some(OperationKind::Notify) if variant.render => {
+            code! { this.handler.$method?.(effect.value); }
+        }
+        Some(OperationKind::Notify) => code! { this.handler.$method(effect.value); },
+    })
 }
 
-fn render_output(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> String {
-    variant
+/// Resolves the request with the variable `value`, which holds the output of
+/// `variant`.
+fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+    let serialize = variant
         .output
         .as_ref()
-        .map_or_else(|| "void".to_string(), |format| render_type(format, config))
+        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
+        .transpose()?;
+
+    Ok(code! {
+        const serializer = new BincodeSerializer();
+        $serialize
+        this.resolve(id, serializer.getBytes());
+    })
+}
+
+fn method_name(variant: &Variant<'_>) -> Code {
+    code::property_key(&lower_camel(variant.name))
+}
+
+fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    variant.output.as_ref().map_or_else(
+        || Code::raw("void"),
+        |format| code::render_type(format, config),
+    )
 }

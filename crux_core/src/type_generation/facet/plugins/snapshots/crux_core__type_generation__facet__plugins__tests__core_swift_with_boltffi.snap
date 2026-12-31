@@ -38,7 +38,7 @@ public final class Core {
         }
     }
 
-    /// Build a `Core` over the `CoreFfi` the Rust crate exports — the shell
+    /// Build a `Core` over the `CoreFfi` exported by the Rust crate — the shell
     /// writes the handler and never sees the bridge.
     public convenience init(handler: any EffectHandler) {
         self.init(bridge: FfiBridge(), handler: handler)

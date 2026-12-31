@@ -1,12 +1,8 @@
 //! How the plugins spell a name for the module in which they use it.
 
-use std::collections::BTreeMap;
-
 use facet_generate::{
     generation::{CodeGeneratorConfig, plugin::Requalify},
-    reflection::format::{
-        Format, FormatHolder as _, Named, Namespace, QualifiedTypeName, VariantFormat,
-    },
+    reflection::format::{Format, Namespace, QualifiedTypeName},
 };
 use heck::ToLowerCamelCase;
 
@@ -42,21 +38,6 @@ pub fn qualify_for_namespace<Language: Requalify>(
         &Format::TypeName(Language::requalify(config, &name)),
         config,
     )
-}
-
-/// Respells each type name in `variants` for the module that `config`
-/// describes, as the generator respells the types of that module.
-pub fn requalify_variants<Language: Requalify>(
-    config: &CodeGeneratorConfig,
-    variants: &mut BTreeMap<u32, Named<VariantFormat>>,
-) {
-    for variant in variants.values_mut() {
-        variant.visit_mut(&mut |format| {
-            if let Format::TypeName(name) = format {
-                *name = Language::requalify(config, name);
-            }
-        });
-    }
 }
 
 /// The lower-camel-cased form the Kotlin, Swift and TypeScript emitters use
