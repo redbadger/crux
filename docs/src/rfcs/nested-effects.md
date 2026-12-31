@@ -687,6 +687,49 @@ an app still changes, because its dispatcher gets the new entry point
 moves into an extension. A shell that calls `dispatch(_ request:)` does not
 change.
 
+### A package behind a Cargo feature
+
+A host can leave a package out of some builds. For example, an account
+package can be useful on iOS and Android, but not in a web build, where it only
+makes the binary larger. The package is then an optional dependency:
+
+```toml
+[features]
+account = ["dep:account"]
+
+[dependencies]
+account = { path = "../account", optional = true }
+```
+
+The host puts `#[cfg]` on each item that refers to the package:
+
+```rust,ignore
+#[effect(facet_typegen)]
+pub enum Effect {
+    Render(RenderOperation),
+    #[cfg(feature = "account")]
+    #[effect(nested(app = account::App))]
+    Account(account::Effect),
+}
+```
+
+The macro copies the `#[cfg]` to all the code that it generates for the variant.
+If the feature is off, that code does not refer to the package at all, so the
+host compiles without it. The host's `Event`, `Model` and `ViewModel`, and the
+code in `update` and `view` that delegates to the package, need the same
+`#[cfg]`.
+
+**The shell types must be generated with the same features as the core.** If a
+variant is removed, the variants after it have a different index when they are
+serialized. A shell with the wrong types then reads the wrong effect. Nothing
+checks this. A host that has builds with and without the package thus needs one
+set of generated types for each.
+
+The request ids need no extra work. A removed nested variant takes no flat
+indices, because the macro cannot count the variants of a child that is not in
+the build. The ids only have to agree within one build of the core, which makes
+them and reads them.
+
 ### What the spike shows
 
 The spike on this branch covers Rust and Swift. It shows these results:
@@ -697,6 +740,8 @@ The spike on this branch covers Rust and Swift. It shows these results:
   `variant_name`.
 - The path of each variant, from `name` and from `variant_name`, with one and
   with two levels of nesting.
+- A host with `#[cfg]` on its nested variants. The host compiles when the
+  package of a removed variant does not exist.
 - A round trip over the bincode bridge. A child `GetToken` gets flat index 3,
   the resolve continues the child's command, and the model and the view
   change.
