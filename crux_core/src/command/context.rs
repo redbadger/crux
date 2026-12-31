@@ -1,13 +1,11 @@
 use std::future::Future;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crossbeam_channel::Sender;
 use futures::channel::{mpsc, oneshot};
-use futures::future::Fuse;
-use futures::stream::StreamFuture;
 use futures::task::AtomicWaker;
 use futures::{FutureExt as _, Stream, StreamExt};
 use thiserror::Error;
@@ -17,7 +15,7 @@ use crate::core::RuntimeContextId;
 use crate::{OperationKind, Request};
 
 use super::executor::{JoinHandle, Task, TaskCompletion};
-use super::observation::{SpanGuard, observe_request, observe_stream};
+use super::observation::SpanGuard;
 
 /// Context enabling tasks to communicate with the parent Command,
 /// specifically submit effects, events and spawn further tasks
@@ -38,28 +36,27 @@ pub struct CommandEffect<Effect> {
     /// None until this output crosses its update's command host; distinct from ROOT.
     pub(crate) parent_context_id: Option<RuntimeContextId>,
     // Present until dispatch for requests/streams; notifications have no waiter.
-    guard_sender: Option<oneshot::Sender<SpanGuard>>,
+    dispatch_sender: Option<oneshot::Sender<Option<SpanGuard>>>,
 }
 
 impl<Effect> CommandEffect<Effect> {
     /// Whether the waiting side is alive. Notifications always pass through.
     pub(crate) fn is_pending(&self) -> bool {
-        self.guard_sender
+        self.dispatch_sender
             .as_ref()
             .is_none_or(|sender| !sender.is_canceled())
     }
 
-    /// Transfer the guard to the wait. Failure means it ended before dispatch;
-    /// the returned guard must be dropped to balance the reported span start.
-    pub(crate) fn set_guard(&mut self, guard: SpanGuard) -> Result<(), SpanGuard> {
-        match self.guard_sender.take() {
-            Some(sender) => sender.send(guard),
-            None => Err(guard),
+    /// Tell the effect it was dispatched to the Shell. Called by the core when processing
+    /// queued effects. The `EffectLifecycle` on the other side of the channel transitions to
+    /// `EffectLifecycle::AwaitingOutput`.
+    ///
+    /// This is also used to deliver a `SpanGuard` when observation is enabled.
+    pub(crate) fn set_dispatched(self, guard: Option<SpanGuard>) -> Option<Effect> {
+        if let Some(sender) = self.dispatch_sender {
+            sender.send(guard).ok()?;
         }
-    }
-
-    pub(crate) fn into_effect(self) -> Effect {
-        self.effect
+        Some(self.effect)
     }
 
     pub(crate) fn map<NewEffect>(
@@ -69,7 +66,7 @@ impl<Effect> CommandEffect<Effect> {
         CommandEffect {
             effect: map(self.effect),
             parent_context_id: self.parent_context_id,
-            guard_sender: self.guard_sender,
+            dispatch_sender: self.dispatch_sender,
         }
     }
 }
@@ -129,15 +126,21 @@ impl<Effect, Event> CommandContext<Effect, Event> {
             .send(CommandEffect {
                 effect: request.into(),
                 parent_context_id: None,
-                guard_sender: None,
+                dispatch_sender: None,
             })
             .expect("Command could not send notification, effect channel disconnected");
     }
 
     /// Create a one-off request for an operation. Returns a future which eventually resolves
     /// with the output of the operation provided by the shell.
+    /// Use [`ShellRequest::state`] to check whether the request has been dispatched.
     ///
     /// # Cancellation behaviour
+    ///
+    /// The core does not send the request if this future is dropped before the core
+    /// returns its effects to the shell. This occurs if the command is aborted, or if
+    /// the future loses a `select`. For work that does not need an answer, use
+    /// [`notify_shell`](Self::notify_shell).
     ///
     /// `ShellRequest` futures may never resolve, if the corresponding [`crate::RequestHandle`]
     /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.
@@ -151,10 +154,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// `cargo check`.
     #[allow(clippy::missing_panics_doc)]
     // ANCHOR: request_from_shell
-    pub fn request_from_shell<Op>(
-        &self,
-        operation: Op,
-    ) -> impl Future<Output = Op::Output> + Send + Unpin + use<Op, Effect, Event>
+    pub fn request_from_shell<Op>(&self, operation: Op) -> ShellRequest<Op::Output>
     where
         Op: Operation,
         Effect: From<Request<Op>> + Send + 'static,
@@ -174,7 +174,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
             let _ = output_sender.unbounded_send(output);
         });
 
-        let (guard_sender, guard_receiver) = oneshot::channel();
+        let (dispatch_sender, dispatch_receiver) = oneshot::channel();
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
@@ -183,28 +183,31 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                     .send(CommandEffect {
                         effect,
                         parent_context_id: None,
-                        guard_sender: Some(guard_sender),
+                        dispatch_sender: Some(dispatch_sender),
                     })
                     .expect("Command could not send request effect, effect channel disconnected");
             }
         };
 
-        observe_request(
-            ShellRequest::new(Box::new(send_request), output_receiver),
-            guard_receiver,
-        )
+        ShellRequest {
+            inner: EffectLifecycle::new(send_request, output_receiver, dispatch_receiver),
+        }
     }
     // ANCHOR_END: request_from_shell
 
-    /// Create a stream request for an operation. Returns a stream producing the
-    /// with the output of the operation every time it is provided by the shell.
+    /// Request a stream of outputs from the shell. The stream yields an item
+    /// each time the shell provides an output for the operation.
+    /// Use [`ShellStream::state`] to check whether the stream has been dispatched.
     ///
     /// # Cancellation behaviour
     ///
-    /// `ShellStream` futures may never resolve, if the corresponding [`crate::RequestHandle`]
-    /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.
-    /// That is to say - any `.await` point on a `ShellRequest` is a potential abort point for the
-    /// enclosing future.
+    /// The core does not send the request if this stream is dropped before the core
+    /// returns its effects to the shell. This occurs if the command is aborted, or if
+    /// the stream loses a `select`. For work that does not need an answer, use
+    /// [`notify_shell`](Self::notify_shell).
+    ///
+    /// When the shell drops the corresponding [`crate::RequestHandle`], the stream
+    /// yields any remaining buffered items and then ends.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Stream`]. The check is a post-monomorphisation constant
@@ -212,10 +215,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// `cargo build`, `cargo test` or `cargo clippy --all-targets` — and not by
     /// `cargo check`.
     #[allow(clippy::missing_panics_doc)]
-    pub fn stream_from_shell<Op>(
-        &self,
-        operation: Op,
-    ) -> impl Stream<Item = Op::Output> + Send + Unpin + use<Op, Effect, Event>
+    pub fn stream_from_shell<Op>(&self, operation: Op) -> ShellStream<Op::Output>
     where
         Op: Operation,
         Effect: From<Request<Op>> + Send + 'static,
@@ -237,7 +237,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
             Ok(())
         });
 
-        let (guard_sender, guard_receiver) = oneshot::channel();
+        let (dispatch_sender, dispatch_receiver) = oneshot::channel();
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
@@ -246,16 +246,15 @@ impl<Effect, Event> CommandContext<Effect, Event> {
                     .send(CommandEffect {
                         effect,
                         parent_context_id: None,
-                        guard_sender: Some(guard_sender),
+                        dispatch_sender: Some(dispatch_sender),
                     })
                     .expect("Command could not send stream effect, effect channel disconnected");
             }
         };
 
-        observe_stream(
-            ShellStream::new(send_request, output_receiver),
-            guard_receiver,
-        )
+        ShellStream {
+            inner: EffectLifecycle::new(send_request, output_receiver, dispatch_receiver),
+        }
     }
 
     /// Send an event which should be handed to the update function. This is used to communicate the result
@@ -352,77 +351,245 @@ pub enum SpawnError {
     CommandDropped,
 }
 
-pub enum ShellStream<T: Unpin + Send> {
-    ReadyToSend(Box<dyn FnOnce() + Send>, mpsc::UnboundedReceiver<T>),
-    Sent(mpsc::UnboundedReceiver<T>),
+/// The current state of a shell request or stream.
+///
+/// Read it with [`ShellRequest::state`] or [`ShellStream::state`]. The first
+/// poll queues the effect. Forwarding it to a parent command leaves it queued
+/// until the core dispatches it. When driving a command directly, taking the
+/// effect from [`Command::effects`](super::Command::effects) or
+/// [`Command::into_stream`](super::Command::into_stream) counts as dispatch.
+///
+/// Keep the request in a mutable variable to inspect it after awaiting it.
+///
+/// ```
+/// use crux_core::{Command, Request, command::EffectState};
+/// use crux_time::{Duration, TimerId, operation::NotifyAfter};
+///
+/// let mut command = Command::<Request<NotifyAfter>, ()>::new(|ctx| async move {
+///     let mut timer = ctx.request_from_shell(NotifyAfter {
+///         id: TimerId(1),
+///         duration: Duration::from_secs(1),
+///     });
+///     assert_eq!(timer.state(), EffectState::ReadyToSend);
+///     assert!(futures::poll!(&mut timer).is_pending());
+///     assert_eq!(timer.state(), EffectState::Queued);
+///     (&mut timer).await;
+///     assert!(timer.state().is_dispatched());
+///     assert!(timer.state().is_completed());
+/// });
+///
+/// let mut request = command.effects().next().unwrap();
+/// request.resolve(request.operation.id).unwrap();
+/// assert!(command.is_done());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EffectState {
+    /// The request or stream has not yet been polled.
+    ReadyToSend,
+    /// The command has queued the effect for dispatch.
+    Queued,
+    /// The effect was dispatched and can still yield an output.
+    AwaitingOutput,
+    /// The effect ended after dispatch, possibly without a reply.
     Done,
+    /// The effect ended before dispatch.
+    Aborted,
 }
 
-impl<T: Unpin + Send> ShellStream<T> {
-    fn new(
-        send_request: impl FnOnce() + Send + 'static,
-        output_receiver: mpsc::UnboundedReceiver<T>,
-    ) -> Self {
-        Self::ReadyToSend(Box::new(send_request), output_receiver)
+impl EffectState {
+    /// Whether the effect was handed off for delivery to the shell.
+    /// This does not imply the shell has processed it.
+    #[must_use]
+    pub const fn is_dispatched(self) -> bool {
+        matches!(self, Self::AwaitingOutput | Self::Done)
     }
 
+    /// Whether the effect can no longer yield an output. A request that ended
+    /// without a reply still returns [`Poll::Pending`] when polled.
+    #[must_use]
+    pub const fn is_completed(self) -> bool {
+        matches!(self, Self::Done | Self::Aborted)
+    }
+}
+
+enum EffectLifecycle<T: Unpin + Send> {
+    ReadyToSend {
+        send_request: Box<dyn FnOnce() + Send>,
+        outputs: mpsc::UnboundedReceiver<T>,
+        dispatch_receiver: oneshot::Receiver<Option<SpanGuard>>,
+    },
+    // Fields drop in declaration order. In both Queued and AwaitingOutput,
+    // keep outputs first so the channel closes before the span guard
+    // notifies the observer that the effect has ended.
+    Queued {
+        outputs: mpsc::UnboundedReceiver<T>,
+        dispatch_receiver: oneshot::Receiver<Option<SpanGuard>>,
+    },
+    AwaitingOutput {
+        outputs: mpsc::UnboundedReceiver<T>,
+        guard: Option<SpanGuard>,
+    },
+    Done,
+    Aborted,
+}
+
+impl<T: Unpin + Send> EffectLifecycle<T> {
+    fn new(
+        send_request: impl FnOnce() + Send + 'static,
+        outputs: mpsc::UnboundedReceiver<T>,
+        dispatch_receiver: oneshot::Receiver<Option<SpanGuard>>,
+    ) -> Self {
+        Self::ReadyToSend {
+            send_request: Box::new(send_request),
+            outputs,
+            dispatch_receiver,
+        }
+    }
+
+    /// Queue the request for dispatch.
     fn send(&mut self) {
         // Move out the sending closure without allocating a placeholder channel.
-        let Self::ReadyToSend(send_request, output_receiver) = std::mem::replace(self, Self::Done)
+        let Self::ReadyToSend {
+            send_request,
+            outputs,
+            dispatch_receiver,
+        } = std::mem::replace(self, Self::Aborted)
         else {
             unreachable!("cannot send");
         };
 
-        *self = Self::Sent(output_receiver);
+        *self = Self::Queued {
+            outputs,
+            dispatch_receiver,
+        };
 
         send_request();
+    }
+
+    // Dispatch alone need not wake the task. Check for an acknowledgement
+    // when an output arrives or the caller asks for the state.
+    fn refresh_dispatch(&mut self) {
+        let Self::Queued {
+            dispatch_receiver, ..
+        } = self
+        else {
+            return;
+        };
+
+        match dispatch_receiver.try_recv() {
+            Ok(None) => {}
+            Ok(Some(guard)) => {
+                let Self::Queued { outputs, .. } = std::mem::replace(self, Self::Aborted) else {
+                    unreachable!();
+                };
+                *self = Self::AwaitingOutput { outputs, guard };
+            }
+            Err(_) => *self = Self::Aborted,
+        }
+    }
+
+    fn state(&mut self) -> EffectState {
+        self.refresh_dispatch();
+        match self {
+            Self::ReadyToSend { .. } => EffectState::ReadyToSend,
+            Self::Queued { .. } => EffectState::Queued,
+            Self::AwaitingOutput { .. } => EffectState::AwaitingOutput,
+            Self::Done => EffectState::Done,
+            Self::Aborted => EffectState::Aborted,
+        }
+    }
+}
+
+/// Both `ShellRequest` and `ShellStream` consume this stream of outputs.
+impl<T: Unpin + Send> Stream for EffectLifecycle<T> {
+    type Item = T;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        match &mut *self {
+            Self::ReadyToSend { outputs, .. } => {
+                // Register the waker before sending the request.
+                assert!(outputs.poll_next_unpin(cx).is_pending());
+                self.send();
+                Poll::Pending
+            }
+            Self::Queued { outputs, .. } | Self::AwaitingOutput { outputs, .. } => {
+                let output = std::task::ready!(outputs.poll_next_unpin(cx));
+                self.refresh_dispatch();
+                match &*self {
+                    Self::Aborted => return Poll::Ready(None),
+                    Self::Queued { .. } if output.is_none() => *self = Self::Aborted,
+                    Self::AwaitingOutput { .. } if output.is_none() => *self = Self::Done,
+                    _ => {}
+                }
+                Poll::Ready(output)
+            }
+            Self::Done | Self::Aborted => Poll::Ready(None),
+        }
+    }
+}
+
+/// A stream returned by [`CommandContext::stream_from_shell`] that yields an item
+/// each time the shell provides an output for the operation.
+pub struct ShellStream<T: Unpin + Send> {
+    inner: EffectLifecycle<T>,
+}
+
+impl<T: Unpin + Send> ShellStream<T> {
+    /// Return the current effect state without consuming an output.
+    ///
+    /// This takes `&mut self` because reading a dispatch acknowledgement may
+    /// transition the stream from [`EffectState::Queued`] to
+    /// [`EffectState::AwaitingOutput`] before the shell sends the first item.
+    pub fn state(&mut self) -> EffectState {
+        self.inner.state()
     }
 }
 
 impl<T: Unpin + Send> Stream for ShellStream<T> {
     type Item = T;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match *self {
-            Self::ReadyToSend(_, ref mut output_receiver) => {
-                let poll = pin!(output_receiver).poll_next(cx);
-                assert!(matches!(poll, Poll::Pending)); // we have not sent the request yet
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        let output = std::task::ready!(self.inner.poll_next_unpin(cx));
 
-                self.send();
-
-                Poll::Pending
-            }
-            Self::Sent(ref mut output_receiver) => pin!(output_receiver).poll_next(cx),
-            Self::Done => Poll::Ready(None),
+        if output.is_some()
+            && let EffectLifecycle::AwaitingOutput {
+                guard: Some(guard), ..
+            } = &self.inner
+        {
+            guard.observer.stream_item(guard.id);
         }
+
+        Poll::Ready(output)
     }
 }
 
+/// A future returned by [`CommandContext::request_from_shell`] that resolves
+/// with the shell's output for a one-off operation.
 pub struct ShellRequest<T: Unpin + Send> {
-    inner: Fuse<StreamFuture<ShellStream<T>>>,
+    inner: EffectLifecycle<T>,
 }
 
-impl<T: Unpin + Send + 'static> ShellRequest<T> {
-    fn new(
-        send_request: impl FnOnce() + Send + 'static,
-        output_receiver: mpsc::UnboundedReceiver<T>,
-    ) -> Self {
-        let inner = ShellStream::new(send_request, output_receiver)
-            .into_future()
-            .fuse();
-
-        Self { inner }
+impl<T: Unpin + Send> ShellRequest<T> {
+    /// Return the current effect state without consuming an output.
+    ///
+    /// This takes `&mut self` because reading a dispatch acknowledgement may
+    /// transition the request from [`EffectState::Queued`] to
+    /// [`EffectState::AwaitingOutput`] before the shell replies.
+    pub fn state(&mut self) -> EffectState {
+        self.inner.state()
     }
 }
 
 impl<T: Unpin + Send> Future for ShellRequest<T> {
     type Output = T;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match self.inner.poll_unpin(cx) {
-            Poll::Ready((Some(output), _rest)) => Poll::Ready(output),
-            Poll::Ready((None, _rest)) => Poll::Pending,
-            Poll::Pending => Poll::Pending,
-        }
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let Some(output) = std::task::ready!(self.inner.poll_next_unpin(cx)) else {
+            // A request without a reply stays pending, even on repeated polls.
+            return Poll::Pending;
+        };
+        self.inner = EffectLifecycle::Done;
+        Poll::Ready(output)
     }
 }

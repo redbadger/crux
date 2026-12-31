@@ -257,7 +257,7 @@ use slab::Slab;
 use stream::CommandStreamExt as _;
 
 pub use builder::{NotificationBuilder, RequestBuilder, StreamBuilder};
-pub use context::{CommandContext, SpawnError};
+pub use context::{CommandContext, EffectState, ShellRequest, ShellStream, SpawnError};
 pub use executor::{AbortHandle, JoinHandle};
 pub use stream::CommandOutput;
 
@@ -471,8 +471,7 @@ where
     /// Requests and streams whose waits have ended are discarded; notifications are retained.
     pub fn effects(&mut self) -> impl Iterator<Item = Effect> + '_ {
         self.effects_with_context()
-            .filter(CommandEffect::is_pending)
-            .map(CommandEffect::into_effect)
+            .filter_map(|effect| effect.set_dispatched(None))
     }
 
     /// Run the effect state machine until it settles and return an iterator over the events

@@ -30,9 +30,9 @@ where
     pub fn into_stream(self) -> impl Stream<Item = CommandOutput<Effect, Event>> {
         self.into_stream_with_context().filter_map(|output| {
             futures::future::ready(match output {
-                CommandOutput::Effect(effect) => effect
-                    .is_pending()
-                    .then(|| CommandOutput::Effect(effect.into_effect())),
+                CommandOutput::Effect(effect) => {
+                    effect.set_dispatched(None).map(CommandOutput::Effect)
+                }
                 CommandOutput::Event(event) => Some(CommandOutput::Event(event.into_event())),
             })
         })

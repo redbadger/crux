@@ -1,6 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Fields};
+use syn::{Data, DeriveInput, Fields, ext::IdentExt as _};
 
 pub fn derive(input: &DeriveInput) -> TokenStream {
     let name = &input.ident;
@@ -10,7 +10,7 @@ pub fn derive(input: &DeriveInput) -> TokenStream {
         Data::Enum(data) => {
             let arms = data.variants.iter().map(|variant| {
                 let ident = &variant.ident;
-                let label = ident.to_string();
+                let label = ident.unraw().to_string();
                 let fields = match &variant.fields {
                     Fields::Unit => quote!(),
                     Fields::Unnamed(_) => quote!((..)),
@@ -21,7 +21,7 @@ pub fn derive(input: &DeriveInput) -> TokenStream {
             quote!(match self { #(#arms,)* })
         }
         Data::Struct(_) => {
-            let label = name.to_string();
+            let label = name.unraw().to_string();
             quote!(#label)
         }
         Data::Union(_) => {

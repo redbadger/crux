@@ -30,9 +30,22 @@ pub use instant::Instant;
 #[facet(fg::namespace = "crux_time")]
 pub enum TimeRequest {
     Now,
-    NotifyAt { id: TimerId, instant: Instant },
-    NotifyAfter { id: TimerId, duration: Duration },
-    Clear { id: TimerId },
+    NotifyAt {
+        id: TimerId,
+        instant: Instant,
+    },
+    NotifyAfter {
+        id: TimerId,
+        duration: Duration,
+    },
+    /// Ask the shell to release the resources behind the timer `id`.
+    ///
+    /// The shell must answer with [`TimeResponse::Cleared`] even if it does not
+    /// know `id`. If the app clears the timer before dispatch, the core sends
+    /// neither request.
+    Clear {
+        id: TimerId,
+    },
 }
 
 #[derive(Facet, Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

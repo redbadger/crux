@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Request, capability::Operation};
 
-use super::super::Command;
+use super::super::{Command, EffectState};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 enum Op {
@@ -520,4 +520,174 @@ fn dropping_owner_wakes_all_joiners_after_future_cleanup() {
         assert!(second.poll_unpin(&mut cx).is_ready());
         drop(request);
     }
+}
+
+fn command_checking_dispatch() -> (
+    Command<Effect, Event>,
+    futures::channel::oneshot::Sender<()>,
+) {
+    use futures::{FutureExt as _, channel::oneshot, future::poll_fn};
+    use std::task::Poll;
+
+    let (resume, gate) = oneshot::channel();
+    let command = Command::<Effect, Event>::new(move |ctx| async move {
+        let mut request = ctx.request_from_shell(Op::Basic);
+        let mut stream = ctx.stream_from_shell(Op::Basic);
+        assert_eq!(request.state(), EffectState::ReadyToSend);
+        assert_eq!(stream.state(), EffectState::ReadyToSend);
+        poll_fn(|cx| {
+            assert!(request.poll_unpin(cx).is_pending());
+            assert!(stream.poll_next_unpin(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        assert_eq!(request.state(), EffectState::Queued);
+        assert_eq!(stream.state(), EffectState::Queued);
+        gate.await.unwrap();
+        assert_eq!(request.state(), EffectState::AwaitingOutput);
+        assert_eq!(stream.state(), EffectState::AwaitingOutput);
+        ctx.send_event(Event::Ping);
+    });
+
+    (command, resume)
+}
+
+#[test]
+fn effects_marks_dispatch_before_the_shell_replies() {
+    let (mut command, resume) = command_checking_dispatch();
+    let effects: Vec<_> = command.effects().collect();
+    assert_eq!(effects.len(), 2);
+    resume.send(()).unwrap();
+    assert_eq!(command.events().next(), Some(Event::Ping));
+    drop(effects);
+}
+
+#[test]
+fn into_stream_marks_dispatch_before_the_shell_replies() {
+    use crate::command::CommandOutput;
+
+    let (command, resume) = command_checking_dispatch();
+    futures::executor::block_on(async {
+        let mut outputs = command.into_stream();
+        let first = outputs.next().await.unwrap();
+        let second = outputs.next().await.unwrap();
+        assert!(matches!(first, CommandOutput::Effect(_)));
+        assert!(matches!(second, CommandOutput::Effect(_)));
+        resume.send(()).unwrap();
+        assert!(matches!(
+            outputs.next().await,
+            Some(CommandOutput::Event(Event::Ping))
+        ));
+    });
+}
+
+#[test]
+fn discarding_a_queued_stream_aborts_it_before_dispatch() {
+    let mut command = Command::<Effect, Event>::new(|ctx| async move {
+        let mut stream = ctx.stream_from_shell(Op::Basic);
+        assert_eq!(stream.next().await, None);
+        assert_eq!(stream.state(), EffectState::Aborted);
+        assert!(stream.state().is_completed());
+        assert!(!stream.state().is_dispatched());
+        assert_eq!(stream.next().await, None);
+        ctx.send_event(Event::Ping);
+    });
+
+    drop(command.effects_with_context().next().unwrap());
+    assert_eq!(command.events().next(), Some(Event::Ping));
+}
+
+#[test]
+fn a_resolved_request_remembers_dispatch_after_completion() {
+    let mut command = Command::<Effect, Event>::new(|ctx| async move {
+        let mut request = ctx.request_from_shell(Op::Basic);
+        assert!(!request.state().is_completed());
+        let value = (&mut request).await;
+        assert_eq!(request.state(), EffectState::Done);
+        assert!(request.state().is_completed());
+        assert!(request.state().is_dispatched());
+        ctx.send_event(Event::OpDone(value));
+    });
+
+    let Effect::Op(mut request) = command.effects().next().unwrap();
+    request.resolve(42).unwrap();
+    assert_eq!(command.events().next(), Some(Event::OpDone(42)));
+}
+
+#[test]
+fn discarding_a_queued_request_aborts_it_without_producing_a_reply() {
+    use futures::{FutureExt as _, future::poll_fn};
+    use std::task::Poll;
+
+    let mut command = Command::<Effect, Event>::new(|ctx| async move {
+        let mut request = ctx.request_from_shell(Op::Basic);
+        poll_fn(|cx| {
+            assert!(request.poll_unpin(cx).is_pending());
+            if request.state() == EffectState::Queued {
+                return Poll::Pending;
+            }
+            assert_eq!(request.state(), EffectState::Aborted);
+            assert!(request.state().is_completed());
+            assert!(!request.state().is_dispatched());
+            assert!(request.poll_unpin(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        ctx.send_event(Event::Ping);
+    });
+
+    drop(command.effects_with_context().next().unwrap());
+    assert_eq!(command.events().next(), Some(Event::Ping));
+}
+
+#[test]
+fn an_ended_stream_remembers_dispatch_after_completion() {
+    let mut command = Command::<Effect, Event>::new(|ctx| async move {
+        let mut stream = ctx.stream_from_shell(Op::Basic);
+        assert_eq!(stream.next().await, Some(42));
+        assert_eq!(stream.state(), EffectState::AwaitingOutput);
+        assert!(!stream.state().is_completed());
+        assert_eq!(stream.next().await, None);
+        assert_eq!(stream.state(), EffectState::Done);
+        assert!(stream.state().is_completed());
+        assert!(stream.state().is_dispatched());
+        assert_eq!(stream.next().await, None);
+        ctx.send_event(Event::Ping);
+    });
+
+    let Effect::Op(mut request) = command.effects().next().unwrap();
+    request.resolve(42).unwrap();
+    drop(request);
+    assert_eq!(command.events().next(), Some(Event::Ping));
+}
+
+#[test]
+fn forwarding_to_a_parent_keeps_the_child_request_queued_until_dispatch() {
+    use futures::{FutureExt as _, channel::oneshot, future::poll_fn};
+    use std::task::Poll;
+
+    let (resume, forwarded) = oneshot::channel();
+    let (resume_after_dispatch, dispatched) = oneshot::channel();
+    let child = Command::<Effect, Event>::new(move |ctx| async move {
+        let mut request = ctx.request_from_shell(Op::Basic);
+        poll_fn(|cx| {
+            assert!(request.poll_unpin(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        forwarded.await.unwrap();
+        assert_eq!(request.state(), EffectState::Queued);
+        dispatched.await.unwrap();
+        assert_eq!(request.state(), EffectState::AwaitingOutput);
+        ctx.send_event(Event::Ping);
+    });
+
+    let mut parent = Command::all([child]);
+    // Run the parent to settle the child without draining the parent's effects.
+    assert!(parent.events().next().is_none());
+    resume.send(()).unwrap();
+    let effect = parent.effects().next().unwrap();
+    resume_after_dispatch.send(()).unwrap();
+    assert_eq!(parent.events().next(), Some(Event::Ping));
+    drop(effect);
 }

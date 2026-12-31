@@ -255,8 +255,9 @@ Each task in a command has access to a `CommandContext`, which holds
 the sending ends of channels for effects and events. When a task
 calls `request_from_shell`, the context creates a `Request`
 containing the operation and a resolve callback, wraps it in the
-app's `Effect` type (via the `From` trait), and sends it through the
-effects channel. The callback the `Request` carries is what fixes how
+app's `Effect` type (via the `From` trait), and returns a `ShellRequest` future.
+The first poll queues the effect on the effects channel. The callback the
+`Request` carries is what fixes how
 many times the request can be resolved (never, once, or repeatedly),
 and the `RequestHandle` remembers it as an `OperationKind`, readable with
 `handle.kind()`. Notifications are never registered at all: the bridge
@@ -317,6 +318,13 @@ This continues until no more events remain.
 Finally, we collect all of the effect requests submitted in the
 process and return them to the shell.
 
+Some of these requests are dropped by `dispatch_effect` and don't reach
+the shell. A request is already on the effects channel when a later event
+aborts its command, or when its future loses a `select`. The future that
+would receive the answer is then dropped, so the shell would do work whose
+result nothing uses. Notifications are not dropped, because they don't have
+a future that waits for an answer.
+
 ## Resolving requests
 
 We've now seen everything other than the mechanics of resolving
@@ -337,6 +345,19 @@ Here's how the resolve callback is set up in `request_from_shell`:
 ```rust,no_run,noplayground
 {{#include ../../../crux_core/src/command/context.rs:request_from_shell}}
 ```
+
+The queued effect carries a `dispatch_sender`. The `ShellRequest` or
+`ShellStream` owns the receiver. Dropping the future or stream closes the
+channel, so the core can discard the effect before dispatch. Nested commands
+forward the sender along with the effect.
+
+At dispatch, `set_dispatched` sends an acknowledgement through this channel.
+It carries `Some(SpanGuard)` when a runtime observer is installed and `None`
+otherwise. Either value lets the waiting side move from `Queued` to
+`AwaitingOutput`. Calling [`state()`](../part-2/effects.md#checking-whether-an-effect-was-dispatched)
+checks for that acknowledgement without polling the output channel.
+When driving a command directly, taking an effect from `Command::effects`
+or `Command::into_stream` acknowledges dispatch in the same way.
 
 The callback sends the output through an `mpsc` channel. On the
 receiving end, the `ShellRequest` future is waiting, and when the value

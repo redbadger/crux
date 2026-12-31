@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### 🚀 Features
+
+- **`#[derive(EventName)]` implements `crux_core::EventName`.** The name of an
+  enum value is the name of its variant, and the name of a struct is the name of
+  its type. The runtime observer of `crux_core` uses these names. The payloads
+  don't need any trait ([#645](https://github.com/redbadger/crux/pull/645)).
+- **`#[effect]` writes the `name` and `kind` methods of `crux_core::Effect`.**
+  The trait now requires both methods
+  ([#645](https://github.com/redbadger/crux/pull/645)).
+
 ## [0.11.0](https://github.com/redbadger/crux/compare/crux_macros-v0.10.1...crux_macros-v0.11.0) - 2026-09-06
 
 ### 💥 Breaking Changes

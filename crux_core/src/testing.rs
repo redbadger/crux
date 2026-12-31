@@ -16,6 +16,11 @@ use crate::{Command, Request, Resolvable, capability::Operation};
 /// migrate to the new API without changing the tests,
 /// giving you increased confidence in your refactor.
 ///
+/// A test can see an effect that the shell does not get. The `AppTester` collects the
+/// effects of an update before the app handles the events of that update, but
+/// [`Core`](crate::Core) handles the events first. If one of those events aborts a
+/// command, `Core` drops the requests of that command that it did not send yet.
+///
 /// Create an instance of `AppTester` with your `App` and an `Effect` type
 /// using [`AppTester::default`].
 ///
