@@ -33,6 +33,24 @@ fn generated_effect_exposes_handle_kind_without_static_operation_kind() {
     }
 }
 
+mod with_a_raw_variant {
+    #[crux_core::macros::effect]
+    pub enum Effect {
+        r#Move(super::Op),
+    }
+}
+
+#[test]
+#[ignore = "the macro reports a raw identifier with its `r#` prefix"]
+fn generated_effect_name_of_a_raw_identifier_has_no_prefix() {
+    let effect = with_a_raw_variant::Effect::r#Move(Request {
+        operation: Op,
+        handle: RequestHandle::Never,
+    });
+
+    assert_eq!(effect.name(), "Move");
+}
+
 #[allow(
     clippy::empty_enums,
     reason = "the test is about an enum without variants"

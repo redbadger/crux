@@ -26,6 +26,21 @@ fn derives_names_without_payload_bounds() {
 }
 
 #[derive(crux_core::macros::EventName)]
+enum RawVariant {
+    r#Move,
+}
+
+#[derive(crux_core::macros::EventName)]
+struct r#Move;
+
+#[test]
+#[ignore = "the derive reports a raw identifier with its `r#` prefix"]
+fn derives_the_name_of_a_raw_identifier_without_its_prefix() {
+    assert_eq!(RawVariant::r#Move.event_name(), "Move");
+    assert_eq!(r#Move.event_name(), "Move");
+}
+
+#[derive(crux_core::macros::EventName)]
 #[allow(
     clippy::empty_enums,
     reason = "the test is about an enum without variants"
