@@ -8,10 +8,9 @@
 
 use std::time::Duration;
 
+use crux_core::macros::event;
 use crux_core::{Command, render::render};
 use crux_time::{TimerHandle, TimerOutcome, clock::Time};
-use facet::Facet;
-use serde::{Deserialize, Serialize};
 
 use crate::effects::http::location::{self as location_api, GeocodingResponse, LocationError};
 use crate::model::ApiKey;
@@ -37,8 +36,8 @@ pub struct AddFavoriteWorkflow {
 }
 
 /// Events for the add-favourite workflow.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AddFavoriteEvent {
     /// The user typed in the search input.
     Search(String),
@@ -48,19 +47,14 @@ pub enum AddFavoriteEvent {
     Cancel,
 
     /// Internal: the debounce timer fired (or was cleared).
-    #[serde(skip)]
-    #[facet(skip)]
-    DebounceComplete(#[facet(opaque)] TimerOutcome),
+    #[event(internal)]
+    DebounceComplete(TimerOutcome),
 
     /// Internal: a geocoding request resolved. `usize` is the input version
     /// captured when the request went out; responses from stale versions
     /// are dropped.
-    #[serde(skip)]
-    #[facet(skip)]
-    SearchResult(
-        usize,
-        #[facet(opaque)] Box<Result<Vec<GeocodingResponse>, LocationError>>,
-    ),
+    #[event(internal)]
+    SearchResult(usize, Box<Result<Vec<GeocodingResponse>, LocationError>>),
 }
 
 /// The exits from the add-favourite workflow.

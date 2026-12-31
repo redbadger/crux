@@ -2,6 +2,7 @@
 
 mod capability;
 mod effect;
+mod event;
 mod event_name;
 mod operation;
 
@@ -50,6 +51,70 @@ pub fn effect(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as Option<Ident>);
     let input = parse_macro_input!(input as ItemEnum);
     effect::macro_impl::effect_impl(args, input).into()
+}
+
+/// Derives `Facet`, `Serialize` and `Deserialize` on an event enum, and hides
+/// each variant that you mark `#[event(internal)]` from the shell.
+///
+/// Use this macro on the `Event` type of an app that a shell drives through a
+/// bridge. `internal` means that the shell never sends the event. Examples are
+/// the result of a capability, and an output event that a package sends to its
+/// host. The macro does these things:
+///
+/// * It adds `#[derive(Facet, Serialize, Deserialize)]` to the enum.
+/// * It adds `#[repr(C)]` to the enum, unless the enum already has a `repr`.
+/// * It replaces each `#[event(internal)]` with `#[serde(skip)]` and
+///   `#[facet(skip)]`. The bridge then cannot deserialize the variant, and type
+///   generation does not emit it.
+/// * It marks each field of an internal variant `#[facet(opaque)]`. The field
+///   type then does not need to implement `Facet`.
+///
+/// Put `#[event]` above the other `derive` attributes of the enum. Do not
+/// also derive `Facet`, `Serialize` or `Deserialize`. The macro gives a
+/// compile error if a `derive` below it names one of these traits. Other
+/// `#[facet(..)]` and `#[serde(..)]` attributes on the enum stay as they are.
+///
+/// ```rust
+/// use crux_core::macros::event;
+///
+/// /// The result of an operation. It does not implement `Facet` or `serde`.
+/// #[derive(Debug)]
+/// pub struct SaveResult(Result<(), String>);
+///
+/// #[event]
+/// #[derive(Debug)]
+/// pub enum Event {
+///     Increment,
+///     Decrement,
+///     #[event(internal)]
+///     Saved(SaveResult),
+/// }
+/// ```
+///
+/// If an app has more than one internal event, we recommend that you group them
+/// in an enum of their own. Then only the variant that holds the group needs the
+/// marker. The group does not need any derives or attributes for the shell, and
+/// it can hold other groups.
+///
+/// ```rust
+/// use crux_core::macros::event;
+///
+/// #[event]
+/// pub enum Event {
+///     Increment,
+///     Decrement,
+///     #[event(internal)]
+///     Internal(InternalEvent),
+/// }
+///
+/// pub enum InternalEvent {
+///     Loaded(Option<Vec<u8>>),
+///     Saved(Result<(), String>),
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn event(args: TokenStream, input: TokenStream) -> TokenStream {
+    event::macro_impl::event_impl(&args.into(), input.into()).into()
 }
 
 /// Implements `crux_core::capability::Operation` for a struct, declaring what

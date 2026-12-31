@@ -5,8 +5,7 @@ pub(crate) mod outcome;
 pub(crate) mod versioned_input;
 
 use crux_core::Command;
-use facet::Facet;
-use serde::{Deserialize, Serialize};
+use crux_core::macros::event;
 
 use crate::effects::Effect;
 
@@ -24,8 +23,8 @@ use self::onboard::OnboardModel;
 /// `Start` kicks the app out of `Uninitialized`. The remaining variants carry
 /// sub-events for the stage currently in progress. `Initializing` is internal
 /// to the core and not visible to the shell.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[repr(C)]
+#[event]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Sent by the shell once, at launch. Triggers initialisation.
     Start,
@@ -34,9 +33,8 @@ pub enum Event {
     /// Sub-events for the active app (home and favourites).
     Active(ActiveEvent),
     /// Internal events resolving the parallel initialisation fetches.
-    #[serde(skip)]
-    #[facet(skip)]
-    Initializing(#[facet(opaque)] InitializingEvent),
+    #[event(internal)]
+    Initializing(InitializingEvent),
 }
 // ANCHOR_END: event
 

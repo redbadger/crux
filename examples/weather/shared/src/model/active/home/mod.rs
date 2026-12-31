@@ -9,9 +9,8 @@
 pub mod favorites;
 pub mod local;
 
+use crux_core::macros::event;
 use crux_core::render::render;
-use facet::Facet;
-use serde::{Deserialize, Serialize};
 
 use crate::model::ApiKey;
 use crate::model::outcome::{Outcome, Started, Status};
@@ -26,25 +25,23 @@ pub use self::local::LocalWeather;
 // ANCHOR: event
 /// Events for the home screen: user navigation plus sub-workflow events.
 ///
-/// The `Local` and `FavoritesWeather` variants are `#[serde(skip)]` /
-/// `#[facet(skip)]` because the sub-workflows' events are internal to the
-/// core — the shell only sends `GoToFavorites`.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[repr(C)]
+/// The `Local` and `FavoritesWeather` variants are `#[event(internal)]`,
+/// because the events of the sub-workflows are internal to the core. The
+/// shell sends only `GoToFavorites`.
+#[event]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HomeEvent {
     /// The user tapped the favourites button in the home toolbar.
     GoToFavorites,
 
     /// Internal event routed to the local-weather state machine
     /// ([`LocalWeather`]).
-    #[serde(skip)]
-    #[facet(skip)]
-    Local(#[facet(opaque)] LocalWeatherEvent),
+    #[event(internal)]
+    Local(LocalWeatherEvent),
 
     /// Internal event routed to the favourites weather workflow.
-    #[serde(skip)]
-    #[facet(skip)]
-    FavoritesWeather(#[facet(opaque)] FavoriteWeatherEvent),
+    #[event(internal)]
+    FavoritesWeather(FavoriteWeatherEvent),
 }
 // ANCHOR_END: event
 

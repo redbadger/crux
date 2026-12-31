@@ -1,0 +1,5 @@
+error: `#[event]` already derives `Serialize`; remove it from this `derive`
+ --> tests/ui/fail/event_derive_serialize.rs:7:17
+  |
+7 | #[derive(Debug, Serialize)]
+  |                 ^^^^^^^^^
