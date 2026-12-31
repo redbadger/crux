@@ -139,6 +139,11 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     ///
     /// # Cancellation behaviour
     ///
+    /// The core does not send the request if this future is dropped before the core
+    /// returns its effects to the shell. This occurs if the command is aborted, or if
+    /// the future loses a `select`. For work that does not need an answer, use
+    /// [`notify_shell`](Self::notify_shell).
+    ///
     /// `ShellRequest` futures may never resolve, if the corresponding [`crate::RequestHandle`]
     /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.
     /// That is to say - any `.await` point on a `ShellRequest` is a potential abort point for the
@@ -200,6 +205,11 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// with the output of the operation every time it is provided by the shell.
     ///
     /// # Cancellation behaviour
+    ///
+    /// The core does not send the request if this stream is dropped before the core
+    /// returns its effects to the shell. This occurs if the command is aborted, or if
+    /// the stream loses a `select`. For work that does not need an answer, use
+    /// [`notify_shell`](Self::notify_shell).
     ///
     /// `ShellStream` futures may never resolve, if the corresponding [`crate::RequestHandle`]
     /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.

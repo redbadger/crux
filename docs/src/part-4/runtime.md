@@ -317,6 +317,13 @@ This continues until no more events remain.
 Finally, we collect all of the effect requests submitted in the
 process and return them to the shell.
 
+Some of these requests are dropped by `dispatch_effect` and don't reach
+the shell. A request is already on the effects channel when a later event
+aborts its command, or when its future loses a `select`. The future that
+would receive the answer is then dropped, so the shell would do work whose
+result nothing uses. Notifications are not dropped, because they don't have
+a future that waits for an answer.
+
 ## Resolving requests
 
 We've now seen everything other than the mechanics of resolving
@@ -337,6 +344,10 @@ Here's how the resolve callback is set up in `request_from_shell`:
 ```rust,no_run,noplayground
 {{#include ../../../crux_core/src/command/context.rs:request_from_shell}}
 ```
+
+The effect is sent with a `guard_sender`. The other end of that channel is
+kept with the `ShellRequest` future by `observe_request`, so the channel closes
+when the future is dropped. This is how the core knows that nothing waits for the request.
 
 The callback sends the output through an `mpsc` channel. On the
 receiving end, the `ShellRequest` future is waiting, and when the value

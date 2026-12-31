@@ -6,6 +6,10 @@ use std::sync::{
 };
 
 /// Identifies an execution context in the Crux runtime.
+///
+/// An ID is unique only in one [`Core`](crate::Core), because each `Core` starts its
+/// IDs at 1. If two cores share an observer, their IDs collide. To tell the cores
+/// apart, give each one its own observer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RuntimeContextId(pub u64);
 
@@ -35,6 +39,11 @@ pub trait CoreRuntimeObserver {
     /// Commands returned by later updates have independent lifetimes.
     /// Completion and cancellation are not distinguished. Neither implies
     /// that external shell work has stopped.
+    ///
+    /// A clone of a [`CommandContext`](crate::command::CommandContext) that is kept
+    /// outside the tasks of the command delays this call, even after an abort. The
+    /// command does not end while the clone exists. The drop of the clone does not
+    /// wake the command, so this call can come as late as the drop of the `Core`.
     fn command_ended(&self, _context_id: RuntimeContextId) {}
 
     /// Core is dispatching a request or stream to the shell. The span measures the
