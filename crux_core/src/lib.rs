@@ -249,6 +249,8 @@ macro_rules! __crux_core_testing_items {
 mod capabilities;
 mod core;
 pub use core::EventName;
+#[doc(hidden)]
+pub use core::effect_names as __effect_names;
 
 pub use capabilities::*;
 pub use command::Command;

@@ -375,9 +375,20 @@ less. The same rule works for a child that has children of its own.
 
 A resolve that comes back still finds its request by id, so the bridge needs
 no change to continue the child's command. An error such as `WrongEffect` or
-`NoSuchEffect` gives the flat index and the variant name. `variant_name`
-gives only the name of the innermost variant, so a host `Http` and a child
-`Http` have the same name in an error. The index tells them apart.
+`NoSuchEffect` gives the flat index and the variant name. For a nested effect,
+`variant_name` gives the path of the variants that hold the request, such as
+`Account.Http`. A host `Http` and a child `Http` thus have different names in
+an error.
+
+`Effect::name` gives the same path. A runtime observer gets this name as the
+label of an effect, so the label shows which app made the request.
+
+The macro does not know the names of the child's variants. Each effect thus has
+a constant list of its names, `Effect::NAMES`, and the host joins its variant
+name to each name of the child at compile time. The path stays a
+`&'static str`, and nothing is allocated. If a child effect has a hand-written
+`Effect` implementation with no `NAMES`, its requests have the name of the
+host's variant only.
 
 ### Testing
 
@@ -684,6 +695,8 @@ The spike on this branch covers Rust and Swift. It shows these results:
   assertion.
 - The flat index of each variant, from `variant_index` and from
   `variant_name`.
+- The path of each variant, from `name` and from `variant_name`, with one and
+  with two levels of nesting.
 - A round trip over the bincode bridge. A child `GetToken` gets flat index 3,
   the resolve continues the child's command, and the model and the view
   change.
@@ -777,12 +790,6 @@ the last variant, the same child nested twice, a renamed variant on a render
 path, or the constant assertion when it fails.
 
 ## Drawbacks
-
-**The host and the child can have the same variant names.** An error names
-only the innermost variant, so an error about a child `Http` and a host
-`Http` differs only in the index. To give the path (`Account.Http`),
-`variant_name` must change, because it returns a `&'static str` and the
-macro does not know the names of the child's variants.
 
 **The 256 limit counts the children.** A host with a large child has fewer
 indices for its own variants. The constant assertion reports the problem at

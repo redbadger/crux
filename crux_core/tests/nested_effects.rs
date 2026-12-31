@@ -152,7 +152,7 @@ mod host {
 }
 
 use crux_core::{
-    App as _, Command, Core, EffectFFI,
+    App as _, Command, Core, Effect as _, EffectFFI,
     bridge::{Bridge, EffectId, Request},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -213,9 +213,9 @@ fn variant_indices_are_flat() {
     assert_eq!(<host::Effect as EffectFFI>::VARIANT_COUNT, 5);
     assert_eq!(host::Effect::variant_name(0), Some("Render"));
     assert_eq!(host::Effect::variant_name(1), Some("Http"));
-    assert_eq!(host::Effect::variant_name(2), Some("Http"));
-    assert_eq!(host::Effect::variant_name(3), Some("GetToken"));
-    assert_eq!(host::Effect::variant_name(4), Some("Render"));
+    assert_eq!(host::Effect::variant_name(2), Some("Account.Http"));
+    assert_eq!(host::Effect::variant_name(3), Some("Account.GetToken"));
+    assert_eq!(host::Effect::variant_name(4), Some("Account.Render"));
     assert_eq!(host::Effect::variant_name(5), None);
 
     // The index of each effect value is the flat index of its variant.
@@ -236,7 +236,11 @@ fn variant_indices_are_flat() {
             usize::from(effect.variant_index()),
             index,
             "unexpected index for `{}`",
-            host::Effect::variant_name(effect.variant_index()).unwrap_or("?")
+            effect.name()
+        );
+        assert_eq!(
+            host::Effect::variant_name(effect.variant_index()),
+            Some(effect.name())
         );
     }
 }
@@ -325,19 +329,23 @@ fn an_error_names_the_child_variant() {
     let message = error.to_string();
     assert!(
         message.ends_with(&format!(
-            "expects `GetToken` (variant 3), but response id {:#010x} carries `Http` (variant 1).",
+            "expects `Account.GetToken` (variant 3), but response id {:#010x} carries `Http` (variant 1).",
             wire_value(mangled)
         )),
         "unexpected message: {message}"
     );
 
-    // Relabelled as the child's `Http` (flat index 2): the name alone does not
-    // tell the two `Http` variants apart, only the index does.
+    // Relabelled as the child's `Http` (flat index 2): the path tells it apart
+    // from the `Http` of the host.
     let mangled = EffectId::from((wire_value(request.id) & 0x00ff_ffff) | (2 << 24));
     let error = bridge
         .resolve(mangled, &token, &mut vec![])
         .expect_err("the wrong effect is rejected");
-    assert!(error.to_string().ends_with("carries `Http` (variant 2)."));
+    assert!(
+        error
+            .to_string()
+            .ends_with("carries `Account.Http` (variant 2).")
+    );
 
     // An index past the child's variants.
     let mangled = EffectId::from((wire_value(request.id) & 0x00ff_ffff) | (5 << 24));
@@ -602,9 +610,15 @@ fn a_request_two_levels_down_round_trips_through_the_bridge() {
     // Render, Http, then `Account`: GetToken, then `Profile`: Render,
     // GetAvatar.
     assert_eq!(<host::Effect as EffectFFI>::VARIANT_COUNT, 5);
-    assert_eq!(host::Effect::variant_name(2), Some("GetToken"));
-    assert_eq!(host::Effect::variant_name(3), Some("Render"));
-    assert_eq!(host::Effect::variant_name(4), Some("GetAvatar"));
+    assert_eq!(host::Effect::variant_name(2), Some("Account.GetToken"));
+    assert_eq!(
+        host::Effect::variant_name(3),
+        Some("Account.Profile.Render")
+    );
+    assert_eq!(
+        host::Effect::variant_name(4),
+        Some("Account.Profile.GetAvatar")
+    );
 
     let bridge = Bridge::<host::App>::new(Core::default());
     let event = bincode::serialize(&host::Event::Account(account::Event::Profile(

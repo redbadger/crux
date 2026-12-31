@@ -880,7 +880,9 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         effect_names
             .iter()
             .enumerate()
-            .map(|(index, (_, name, cfgs))| {
+            .map(|(index, (ident, _, cfgs))| {
+                // The same name as `Effect::name`, which has no `r#` prefix.
+                let name = ident.unraw().to_string();
                 let index = u8::try_from(index).expect("variant count checked above");
                 quote! {
                     #(#cfgs)*
@@ -954,8 +956,24 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         }
     };
 
-    let name_arms = effect_names.iter().map(|(ident, _, cfgs)| {
+    let names = effect_names_const(&ordered, has_nested);
+
+    let name_arms = ordered.iter().map(|effect| {
+        let ident = &effect.ident;
         let name = ident.unraw().to_string();
+        let cfgs = &effect.cfgs;
+        if effect.is_nested() {
+            // SPIKE: nested effects. The name is the path to the variant of the
+            // child effect.
+            return quote! {
+                #(#cfgs)*
+                Self::#ident(ref effect) => ::crux_core::__effect_names::path(
+                    <Self as ::crux_core::Effect>::NAMES,
+                    #name,
+                    ::crux_core::Effect::name(effect),
+                )
+            };
+        }
         quote! {
             #(#cfgs)*
             Self::#ident(_) => #name
@@ -996,6 +1014,8 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
         #ffi_enum
 
         impl crux_core::Effect for #enum_ident {
+            #names
+
             fn name(&self) -> &'static str {
                 match *self {
                     #(#name_arms,)*
@@ -1024,6 +1044,50 @@ pub fn effect_impl(args: Option<Ident>, input: ItemEnum) -> TokenStream {
     }
 }
 
+/// SPIKE: nested effects. The `NAMES` constant of the `Effect` implementation.
+///
+/// The names of a child effect are not known when the macro runs. An enum with a
+/// nested variant thus joins them in constant expressions.
+fn effect_names_const(effects: &[Effect], has_nested: bool) -> TokenStream {
+    let names = effects.iter().map(|effect| {
+        let name = effect.ident.unraw().to_string();
+        let cfgs = &effect.cfgs;
+        if !has_nested {
+            return quote! {
+                #(#cfgs)*
+                #name
+            };
+        }
+        let nested = if effect.is_nested() {
+            let child = &effect.operation;
+            quote! { ::core::option::Option::Some(<#child as ::crux_core::Effect>::NAMES) }
+        } else {
+            quote! { ::core::option::Option::None }
+        };
+        quote! {
+            #(#cfgs)*
+            ::crux_core::__effect_names::Variant { name: #name, nested: #nested }
+        }
+    });
+
+    if !has_nested {
+        return quote! {
+            const NAMES: &'static [&'static str] = &[#(#names,)*];
+        };
+    }
+    quote! {
+        const NAMES: &'static [&'static str] = {
+            const VARIANTS: &[::crux_core::__effect_names::Variant] = &[#(#names,)*];
+            const JOINED: &[u8] = &::crux_core::__effect_names::join::<{
+                ::crux_core::__effect_names::joined_len(VARIANTS)
+            }>(VARIANTS);
+            &::crux_core::__effect_names::names::<{
+                ::crux_core::__effect_names::count(VARIANTS)
+            }>(VARIANTS, JOINED)
+        };
+    }
+}
+
 /// SPIKE: nested effects. The `EffectFFI` implementation for an effect enum
 /// with at least one nested variant.
 ///
@@ -1046,7 +1110,7 @@ fn nested_effect_ffi_impl(
     let mut name_checks = Vec::new();
     for effect in effects {
         let ident = &effect.ident;
-        let name = ident.to_string();
+        let name = ident.unraw().to_string();
         let cfgs = &effect.cfgs;
         if effect.is_nested() {
             let child = &effect.operation;
@@ -1058,9 +1122,14 @@ fn nested_effect_ffi_impl(
             name_checks.push(quote! {
                 #(#cfgs)*
                 if ((#offset)..(#offset) + #count).contains(&index) {
-                    return <#child as ::crux_core::EffectFFI>::variant_name(
+                    let child = <#child as ::crux_core::EffectFFI>::variant_name(
                         ::core::convert::TryFrom::try_from(index - (#offset)).ok()?,
-                    );
+                    )?;
+                    return ::core::option::Option::Some(::crux_core::__effect_names::path(
+                        <Self as ::crux_core::Effect>::NAMES,
+                        #name,
+                        child,
+                    ));
                 }
             });
             offset = if cfgs.is_empty() {

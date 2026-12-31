@@ -61,8 +61,8 @@ fn main() {
         names,
         [
             Some("Render"),
-            Some("Render"),
-            Some("Count"),
+            Some("Child.Render"),
+            Some("Child.Count"),
             None,
             Some("Count"),
             None
@@ -75,8 +75,12 @@ fn main() {
     let effect = Effect::from(command.expect_one_effect());
 
     assert_eq!(effect.variant_index(), 2);
-    // The name is the variant of the host, and the kind is the kind of the
-    // request that the child effect holds.
-    assert_eq!(effect.name(), "Child");
+    // The name is the path to the variant of the child effect, and the kind is
+    // the kind of the request that the child effect holds.
+    assert_eq!(effect.name(), "Child.Count");
+    assert_eq!(
+        <Effect as crux_core::Effect>::NAMES,
+        ["Render", "Child.Render", "Child.Count", "Count"]
+    );
     assert_eq!(effect.kind(), OperationKind::Request);
 }

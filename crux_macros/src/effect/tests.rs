@@ -102,6 +102,7 @@ fn single_with_facet_typegen() {
         Render(RenderOperation),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -254,6 +255,7 @@ fn single_facet_typegen_with_new_name() {
         Render(RenderOperation),
     }
     impl crux_core::Effect for MyEffect {
+        const NAMES: &'static [&'static str] = &["Render"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -394,6 +396,7 @@ fn single_without_typegen() {
         Render(::crux_core::Request<RenderOperation>),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -505,6 +508,7 @@ fn multiple_with_facet_typegen() {
         Http(HttpRequest),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render", "Http"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -712,6 +716,7 @@ fn multiple_without_typegen() {
         Http(::crux_core::Request<HttpRequest>),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render", "Http"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -869,6 +874,7 @@ fn single_without_typegen_with_attributes() {
         Render(::crux_core::Request<RenderOperation>),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -978,6 +984,7 @@ fn facet_typegen_with_namespace_attribute() {
         Render(RenderOperation),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = &["Render"];
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
@@ -1166,10 +1173,36 @@ fn nested_with_facet_typegen() {
         Account(<account::Effect as ::crux_core::EffectFFI>::Ffi),
     }
     impl crux_core::Effect for Effect {
+        const NAMES: &'static [&'static str] = {
+            const VARIANTS: &[::crux_core::__effect_names::Variant] = &[
+                ::crux_core::__effect_names::Variant {
+                    name: "Render",
+                    nested: ::core::option::Option::None,
+                },
+                ::crux_core::__effect_names::Variant {
+                    name: "Account",
+                    nested: ::core::option::Option::Some(
+                        <account::Effect as ::crux_core::Effect>::NAMES,
+                    ),
+                },
+            ];
+            const JOINED: &[u8] = &::crux_core::__effect_names::join::<
+                { ::crux_core::__effect_names::joined_len(VARIANTS) },
+            >(VARIANTS);
+            &::crux_core::__effect_names::names::<
+                { ::crux_core::__effect_names::count(VARIANTS) },
+            >(VARIANTS, JOINED)
+        };
         fn name(&self) -> &'static str {
             match *self {
                 Self::Render(_) => "Render",
-                Self::Account(_) => "Account",
+                Self::Account(ref effect) => {
+                    ::crux_core::__effect_names::path(
+                        <Self as ::crux_core::Effect>::NAMES,
+                        "Account",
+                        ::crux_core::Effect::name(effect),
+                    )
+                }
             }
         }
         fn kind(&self) -> ::crux_core::OperationKind {
@@ -1209,8 +1242,15 @@ fn nested_with_facet_typegen() {
                 + <account::Effect as ::crux_core::EffectFFI>::VARIANT_COUNT)
                 .contains(&index)
             {
-                return <account::Effect as ::crux_core::EffectFFI>::variant_name(
+                let child = <account::Effect as ::crux_core::EffectFFI>::variant_name(
                     ::core::convert::TryFrom::try_from(index - (0u16 + 1u16)).ok()?,
+                )?;
+                return ::core::option::Option::Some(
+                    ::crux_core::__effect_names::path(
+                        <Self as ::crux_core::Effect>::NAMES,
+                        "Account",
+                        child,
+                    ),
                 );
             }
             ::core::option::Option::None

@@ -12,8 +12,19 @@ use crate::{
 // used in docs/internals/bridge.md
 // ANCHOR: effect
 pub trait Effect: Send + 'static {
+    /// Every name that [`name`](Self::name) can return, in declaration order.
+    ///
+    /// SPIKE: nested effects. A host effect reads the names of its child effects
+    /// here, to make a path from each of them. The default is empty, so that a
+    /// hand-written implementation compiles. If such an effect is nested, its
+    /// requests have the name of the host's variant only.
+    const NAMES: &'static [&'static str] = &[];
+
     /// The app-defined effect variant name, used as its observability label.
     /// The effect macro returns the variant's Rust identifier.
+    ///
+    /// SPIKE: nested effects. For a request of a nested effect, the name is the
+    /// path of the variants that hold the request, for example `Account.Render`.
     fn name(&self) -> &'static str;
 
     /// How many times the effect's request currently expects to be resolved.
@@ -66,6 +77,9 @@ pub trait EffectFFI: Effect {
     /// It is used only to make errors readable. The default knows no names, so
     /// a hand-written implementation keeps compiling and its errors go on
     /// numbering the variants.
+    ///
+    /// SPIKE: nested effects. The name is the same as the one from
+    /// [`name`](Effect::name), so for a nested effect it is a path.
     #[must_use]
     fn variant_name(index: u8) -> Option<&'static str> {
         let _ = index;
