@@ -9,6 +9,10 @@ expression: "emit_namespaced::<Kotlin>(&core_hook::<Kotlin>)"
 /**
  * The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
  * Rust crate exports, or with a fake for tests.
+ *
+ * Each method throws if the core reports an error. `Core` does not catch the
+ * exception. While `Core` resolves a request, the exception goes to the
+ * `CoroutineExceptionHandler` of the scope, if there is one.
  */
 interface CoreBridge {
     fun update(event: ByteArray): ByteArray

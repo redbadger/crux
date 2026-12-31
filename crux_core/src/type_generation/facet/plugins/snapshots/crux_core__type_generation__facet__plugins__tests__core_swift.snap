@@ -5,10 +5,13 @@ expression: "core::<Swift>()"
 
 /// The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
 /// Rust crate exports, or with a fake for previews and tests.
+///
+/// Each method throws if the core reports an error. `Core` treats that error
+/// as fatal.
 public protocol CoreBridge: Sendable {
-    func update(_ event: [UInt8]) -> [UInt8]
-    func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]
-    func view() -> [UInt8]
+    func update(_ event: [UInt8]) throws -> [UInt8]
+    func resolve(_ id: UInt32, _ output: [UInt8]) throws -> [UInt8]
+    func view() throws -> [UInt8]
 }
 
 /// The shell's side of the core: it serializes events, dispatches the
@@ -33,14 +36,14 @@ public final class Core {
         self.dispatcher = EffectDispatcher(handler: handler) { [weak self] id, bytes in
             Task { @MainActor in
                 guard let self else { return }
-                self.process(bytes: self.bridge.resolve(id, bytes))
+                self.process(bytes: try! self.bridge.resolve(id, bytes))
             }
         }
     }
 
     /// Send an event to the core and run the loop it starts.
     public func update(_ event: Event) {
-        process(bytes: bridge.update(try! event.bincodeSerialize()))
+        process(bytes: try! bridge.update(event.bincodeSerialize()))
     }
 
     /// Serialized requests, as returned by the bridge or pushed by the effect router.

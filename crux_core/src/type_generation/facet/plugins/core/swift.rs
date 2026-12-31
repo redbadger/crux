@@ -73,16 +73,16 @@ pub(super) fn ffi_bridge(swift: &SwiftFfi, class: &str) -> Code {
 
             public init() {}
 
-            public func update(_ event: [UInt8]) -> [UInt8] {
-                [UInt8](ffi.update(data: Data(event)))
+            public func update(_ event: [UInt8]) throws -> [UInt8] {
+                try [UInt8](ffi.update(data: Data(event)))
             }
 
-            public func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] {
-                [UInt8](ffi.resolve(id: id, data: Data(output)))
+            public func resolve(_ id: UInt32, _ output: [UInt8]) throws -> [UInt8] {
+                try [UInt8](ffi.resolve(id: id, data: Data(output)))
             }
 
-            public func view() -> [UInt8] {
-                [UInt8](ffi.view())
+            public func view() throws -> [UInt8] {
+                try [UInt8](ffi.view())
             }
         }
     }
@@ -92,10 +92,13 @@ fn bridge() -> Code {
     code! {
         /// The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
         /// Rust crate exports, or with a fake for previews and tests.
+        ///
+        /// Each method throws if the core reports an error. `Core` treats that error
+        /// as fatal.
         public protocol CoreBridge: Sendable {
-            func update(_ event: [UInt8]) -> [UInt8]
-            func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]
-            func view() -> [UInt8]
+            func update(_ event: [UInt8]) throws -> [UInt8]
+            func resolve(_ id: UInt32, _ output: [UInt8]) throws -> [UInt8]
+            func view() throws -> [UInt8]
         }
     }
 }
@@ -139,6 +142,8 @@ fn core(
     // The resolve callback captures `self`, which Swift will not allow until
     // every stored property is initialized — hence the implicitly unwrapped
     // optional for `dispatcher`.
+    //
+    // `resolve` needs `try!`, because a `Task` hides an error thrown inside it.
     code! {
         /// The shell's side of the core: it serializes events, dispatches the
         /// requests that come back, and resolves them through the bridge.
@@ -162,7 +167,7 @@ fn core(
                 self.dispatcher = $dispatcher(handler: handler) { [weak self] id, bytes in
                     Task { @MainActor in
                         guard let self else { return }
-                        self.process(bytes: self.bridge.resolve(id, bytes))
+                        self.process(bytes: try! self.bridge.resolve(id, bytes))
                     }
                 }
             }
@@ -171,7 +176,7 @@ fn core(
 
             /// Send an event to the core and run the loop it starts.
             public func update(_ event: $event) {
-                process(bytes: bridge.update(try! event.bincodeSerialize()))
+                process(bytes: try! bridge.update(event.bincodeSerialize()))
             }
 
             /// Serialized requests, as returned by the bridge or pushed by the effect router.

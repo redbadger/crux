@@ -15,15 +15,15 @@ public struct FfiBridge: CoreBridge, @unchecked Sendable {
 
     public init() {}
 
-    public func update(_ event: [UInt8]) -> [UInt8] {
-        [UInt8](ffi.update(data: Data(event)))
+    public func update(_ event: [UInt8]) throws -> [UInt8] {
+        try [UInt8](ffi.update(data: Data(event)))
     }
 
-    public func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8] {
-        [UInt8](ffi.resolve(id: id, data: Data(output)))
+    public func resolve(_ id: UInt32, _ output: [UInt8]) throws -> [UInt8] {
+        try [UInt8](ffi.resolve(id: id, data: Data(output)))
     }
 
-    public func view() -> [UInt8] {
-        [UInt8](ffi.view())
+    public func view() throws -> [UInt8] {
+        try [UInt8](ffi.view())
     }
 }

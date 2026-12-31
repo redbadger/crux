@@ -26,6 +26,12 @@ and this project adheres to
   of its request. The `#[effect]` macro writes both, so only an implementation
   that you wrote by hand must change
   ([#645](https://github.com/redbadger/crux/pull/645)).
+- **The methods of the generated `CoreBridge` throw in Swift.** A `CoreBridge`
+  that you wrote does not change, because a function that doesn't throw still
+  conforms. If your code calls a `CoreBridge`, call it with `try`. The generated
+  `Core` doesn't hide an error from the bridge. See
+  [Errors from the core](https://redbadger.github.io/crux/part-4/typegen.html#errors-from-the-core)
+  for each language ([#771](https://github.com/redbadger/crux/pull/771)).
 
 ### 🚀 Features
 
@@ -34,7 +40,9 @@ and this project adheres to
   your `ffi.rs` and your call to `boltffi::scaffolding!()`, because the macro
   calls it. The macro needs BoltFFI 0.32 or later. If your app uses an
   `EffectRouter`, keep the `CoreFfi` that you wrote by hand
-  ([#770](https://github.com/redbadger/crux/pull/770)).
+  ([#770](https://github.com/redbadger/crux/pull/770)). The methods of
+  `CoreFfi` return an error instead of a panic, so the shell gets the message
+  from the core ([#771](https://github.com/redbadger/crux/pull/771)).
 - **Commands can check whether an effect has been dispatched.** The
   `ShellRequest` and `ShellStream` returned by `CommandContext` now expose
   `state()`, which returns an `EffectState`. Before cancelling an effect, use

@@ -76,6 +76,9 @@ fn bridge() -> Code {
         /**
          * The core's FFI surface, as bytes. Implement it around the bindings your
          * Rust crate exports, or with a fake for tests.
+         *
+         * Each method throws if the core reports an error. `Core` does not catch
+         * the error.
          */
         export interface CoreBridge {
             update(event: Uint8Array): Uint8Array;

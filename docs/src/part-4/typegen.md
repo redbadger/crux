@@ -844,6 +844,32 @@ Setting `boltffi(..)` when there is no `Core` to bridge (no registered
 app, no `Render` variant, or `without_core()`) is reported as an error
 rather than silently ignored.
 
+### Errors from the core
+
+The `CoreFfi` that `crux_core::ffi!` writes returns the errors of the
+bridge, and BoltFFI throws them in the shell. The methods of `CoreBridge`
+throw them too. For example, `update` throws
+`could not deserialize event: …` if the shell and the core have different
+versions of the `Event` type. The same can happen on the web if the
+browser has an old wasm file in its cache.
+
+These errors are mistakes in the shell or in the build, so the generated
+`Core` does not hide them:
+
+- In Swift, `Core` stops the app and reports the message.
+- In C#, `Core.Update` throws an error from `update` to its caller. An
+  error from `resolve` or `view` is unhandled, so it stops the app. A
+  crash reporter can get it from `AppDomain.UnhandledException`.
+- In Kotlin and TypeScript, `Core.update` throws the error to its caller.
+  While `Core` resolves a request, the exception in Kotlin goes to the
+  `CoroutineExceptionHandler` of the scope that you gave to `Core`. In
+  TypeScript, the error rejects a promise, or is thrown from the `send`
+  of a stream.
+
+To handle an error yourself, write a `CoreBridge` that wraps `FfiBridge`
+and catches it. A panic in the code of your app is not one of these
+errors. It still stops the app, or the call on the web.
+
 ### Resolve errors
 
 The bridge encodes some key properties of the effect into each request

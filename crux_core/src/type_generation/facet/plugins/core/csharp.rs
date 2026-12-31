@@ -78,6 +78,10 @@ fn bridge() -> Code {
         /// <summary>
         /// The core's FFI surface, as bytes. Implement it around the bindings your
         /// Rust crate exports, or with a fake for tests.
+        ///
+        /// Each method throws if the core reports an error. <c>Core.Update</c>
+        /// throws an exception from <c>Update</c> to its caller. <c>Core</c> treats
+        /// an exception from <c>Resolve</c> or <c>View</c> as fatal.
         /// </summary>
         public interface ICoreBridge
         {
@@ -141,6 +145,7 @@ fn core(
     let ffi_constructor = ffi.map(|ffi| ffi_constructor(ffi.class_name(), &handler));
     let render_record = code::variant_record_name(&effect.name.name, effect.render_variant);
     let methods = methods(app, config, &effect_type, &render_record, &view_model)?;
+    let call_bridge = call_bridge_method();
 
     Ok(code! {
         /// <summary>
@@ -166,14 +171,39 @@ fn core(
             {
                 _bridge = bridge;
                 _view = ReadView();
-                _dispatcher = new $dispatcher(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));
+                _dispatcher = new $dispatcher(handler, (id, bytes) => Process(CallBridge(() => _bridge.Resolve(id, bytes))));
             }
 
             $ffi_constructor
 
             $methods
+
+            $call_bridge
         }
     })
+}
+
+/// The helper for the bridge calls that `Core` makes when a request is resolved.
+/// The dispatcher discards the task of a request, and an exception with it.
+/// `CallBridge` therefore throws the exception on a thread-pool thread too, where
+/// it is unhandled. That stops the process, and `AppDomain.UnhandledException`
+/// gets the exception first.
+fn call_bridge_method() -> Code {
+    code! {
+        private static byte[] CallBridge(Func<byte[]> call)
+        {
+            try
+            {
+                return call();
+            }
+            catch (Exception error)
+            {
+                var captured = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => captured.Throw());
+                throw;
+            }
+        }
+    }
 }
 
 /// The one-argument constructor that builds the generated `FfiBridge`, so a
@@ -265,6 +295,6 @@ fn methods(
             }
         }
 
-        private $view_model ReadView() => $view_model_bincode.BincodeDeserialize(_bridge.View());
+        private $view_model ReadView() => $view_model_bincode.BincodeDeserialize(CallBridge(_bridge.View));
     })
 }
