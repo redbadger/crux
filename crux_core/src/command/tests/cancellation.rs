@@ -31,8 +31,61 @@ enum Event {
     Ping,
 }
 
+fn command_with_abandoned_wait(stream: bool) -> Command<Effect, Event> {
+    use futures::{FutureExt as _, future::poll_fn};
+    use std::task::Poll;
+
+    Command::new(move |ctx| async move {
+        let mut wait = if stream {
+            ctx.stream_from_shell(Op::Basic)
+                .into_future()
+                .map(|_| ())
+                .left_future()
+        } else {
+            ctx.request_from_shell(Op::Basic).map(|_| ()).right_future()
+        };
+        poll_fn(|cx| {
+            assert!(wait.poll_unpin(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(wait);
+        ctx.notify_shell(Op::Basic);
+        ctx.send_event(Event::Ping);
+    })
+}
+
 #[test]
-fn spawn_returns_join_handle() {
+fn effects_discards_abandoned_waits_and_preserves_notifications() {
+    for stream in [false, true] {
+        let mut command = command_with_abandoned_wait(stream);
+        let effects: Vec<_> = command.effects().collect();
+        assert_eq!(effects.len(), 1);
+        let Effect::Op(request) = &effects[0];
+        assert_eq!(request.handle.kind(), crate::OperationKind::Notify);
+        assert_eq!(command.events().collect::<Vec<_>>(), [Event::Ping]);
+        assert!(command.is_done());
+    }
+}
+
+#[test]
+fn stream_discards_abandoned_waits_and_preserves_other_outputs() {
+    use crate::command::CommandOutput;
+
+    for stream in [false, true] {
+        let outputs =
+            futures::executor::block_on(command_with_abandoned_wait(stream).collect::<Vec<_>>());
+        assert_eq!(outputs.len(), 2);
+        assert!(matches!(outputs[0], CommandOutput::Event(Event::Ping)));
+        let CommandOutput::Effect(Effect::Op(request)) = &outputs[1] else {
+            panic!("expected notification");
+        };
+        assert_eq!(request.handle.kind(), crate::OperationKind::Notify);
+    }
+}
+
+#[test]
+fn context_spawn_returns_a_joinable_task() {
     let mut cmd = Command::new(|ctx| async move {
         let task_join = ctx.spawn(|ctx| async move {
             ctx.request_from_shell(Op::Basic).await;
@@ -129,53 +182,6 @@ fn awaiting_multiple_copies_of_handle_works() {
 }
 
 #[test]
-fn join_handle_can_abort_a_task() {
-    let mut cmd = Command::new(|ctx| async move {
-        let stream_handle = ctx.spawn(|ctx| async move {
-            let mut stream = ctx.stream_from_shell(Op::Basic);
-
-            while stream.next().await.is_some() {
-                ctx.send_event(Event::Ping);
-            }
-        });
-
-        ctx.spawn(|ctx| async move {
-            ctx.request_from_shell(Op::Abort).await;
-
-            stream_handle.abort();
-        });
-    });
-
-    assert!(cmd.events().next().is_none());
-
-    let mut effects: Vec<_> = cmd.effects().collect();
-
-    let Effect::Op(mut stream_request) = effects.remove(0);
-    let Effect::Op(mut abort_request) = effects.remove(0);
-
-    assert_eq!(abort_request.operation, Op::Abort);
-    assert_eq!(stream_request.operation, Op::Basic);
-
-    for i in 1..10 {
-        stream_request.resolve(i).expect("to resolve");
-        let event = cmd.events().next().unwrap();
-
-        assert_eq!(event, Event::Ping);
-    }
-
-    assert!(!cmd.is_done());
-
-    abort_request.resolve(0).expect("to resolve");
-
-    // Stream has ended
-    stream_request.resolve(1).expect("to resolve"); // FIXME: should this be an error?
-    assert!(cmd.events().next().is_none());
-
-    // so has the whole command
-    assert!(cmd.is_done());
-}
-
-#[test]
 fn tasks_can_be_aborted_immediately() {
     let mut cmd: Command<Effect, Event> = Command::new(|ctx| async move {
         let handle = ctx.spawn(|ctx| async move {
@@ -194,7 +200,7 @@ fn tasks_can_be_aborted_immediately() {
 }
 
 #[test]
-fn aborted_tasks_notify_their_join_handles() {
+fn aborting_a_stream_task_stops_output_and_wakes_its_joiner() {
     let mut cmd = Command::new(|ctx| async move {
         let stream_handle = ctx.spawn(|ctx| async move {
             let mut stream = ctx.stream_from_shell(Op::Basic);
@@ -241,14 +247,16 @@ fn aborted_tasks_notify_their_join_handles() {
 
     abort_request.resolve(0).expect("to resolve");
 
-    // Stream has ended
-    stream_request.resolve(1).expect("to resolve"); // FIXME: should this be an error?
-
-    // Third task woke and produced an event
-    assert_eq!(Event::OpDone(3), cmd.events().next().unwrap());
-
-    // Command has completed
+    // Cancellation itself wakes the joiner; no further stream item is needed.
+    assert_eq!(cmd.events().collect::<Vec<_>>(), [Event::OpDone(3)]);
     assert!(cmd.is_done());
+
+    // A response to an already-dispatched request cannot resume the task.
+    assert!(matches!(
+        stream_request.resolve(1),
+        Err(crate::ResolveError::FinishedMany)
+    ));
+    assert!(cmd.events().next().is_none());
 }
 
 #[test]
