@@ -705,7 +705,7 @@ Minor maintenance release
 ### Other
 
 - deps
-- remove Copy ound from map_event
+- remove Copy bound from map_event
 - deps
 - update all deps and dioxus examples
 

@@ -11,10 +11,12 @@ use crate::config::Foundation;
 use crate::entries::{Entries, Entry, Jobs};
 use crate::graph::Graph;
 
-/// Directories that no example uses.
+/// Directories that no example uses. `.config/` has the nextest configuration of
+/// the root workspace, which nextest does not read in another workspace.
 const INERT_DIRS: &[&str] = &[
     "docs/",
     ".vscode/",
+    ".config/",
     "contrib/",
     "doctest_support/",
     "examples_support/",
@@ -30,6 +32,7 @@ const INERT_FILES: &[&str] = &[
     "Cargo.lock",
     "release.md",
     "renovate.json",
+    "typos.toml",
     ".gitignore",
     ".gitattributes",
     ".github/workflows/build.yaml",

@@ -1,0 +1,26 @@
+# Configuration for `typos` (https://github.com/crate-ci/typos).
+
+[default]
+# Text that is misspelled or cut short on purpose in tests. Each pattern includes
+# the code around the word, so that the same misspelling is still found elsewhere.
+extend-ignore-re = [
+    # The "Did you mean" suggestion of the `operation` macro
+    '#\[operation\(reqest,',
+    # Parts of "hello", which the tests of the notes example type and edit
+    'Event::Insert\("[Hh]el"',
+    'view\.text, "helo"',
+]
+
+[default.extend-identifiers]
+# A variable in docs/diagrams/generate.rs
+rin = "rin"
+
+[default.extend-words]
+# The Rust library for terminal user interfaces
+ratatui = "ratatui"
+# The unique device identifier of an Apple device or simulator
+udid = "udid"
+# An SF Symbols name, as in `mappin.and.ellipse`
+mappin = "mappin"
+# A correct variant of "unparsable"
+unparseable = "unparseable"

@@ -22,9 +22,10 @@
 # .github/select-examples. Each changed file selects entries, and the PR runs
 # the union:
 #   - A file that no example uses selects nothing. Such files are in docs/,
-#     .vscode/, contrib/, doctest_support/ and examples_support/. The tests,
-#     benches and top-level Markdown files of a root crate are also such files,
-#     and so are the root Cargo.lock, build.yaml and pages.yaml.
+#     .vscode/, .config/, contrib/, doctest_support/ and examples_support/. The
+#     tests, benches and top-level Markdown files of a root crate are also such
+#     files, and so are the root Cargo.lock, typos.toml, build.yaml and
+#     pages.yaml.
 #   - A file in examples/<example>/<shell>/ selects only that shell of that
 #     example.
 #   - Any other file in examples/<example>/ (for example in the core crate)
