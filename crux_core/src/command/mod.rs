@@ -454,7 +454,10 @@ where
         self.run_until_settled();
 
         // If a context is alive, the command can still receive effects, events or tasks.
+        // Check this first: another thread can fill any of the queues, including the
+        // spawn queue, before it drops the last context.
         !self.context_builder.has_live_contexts()
+            && self.spawn_queue.is_empty()
             && self.effects.is_empty()
             && self.events.is_empty()
             && self.tasks.is_empty()

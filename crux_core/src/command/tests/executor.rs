@@ -377,7 +377,6 @@ mod pending_stream {
     }
 
     #[test]
-    #[ignore = "a forwarded output doesn't wake the stream, see #441"]
     fn forwarding_a_command_wakes_the_stream() {
         let (ctx, next) = park_command();
         let mut child = Box::pin(Command::event(Event::Count(42)).into_future(ctx.clone()));
@@ -391,7 +390,6 @@ mod pending_stream {
     }
 
     #[test]
-    #[ignore = "the request panics if its command has finished, see #773"]
     fn a_request_polled_after_the_command_finished_stays_pending() {
         let (ctx, next) = park_command();
         let mut request = ctx.request_from_shell(Op);
@@ -404,7 +402,6 @@ mod pending_stream {
     }
 
     #[test]
-    #[ignore = "the subscription panics if its command has finished, see #773"]
     fn a_subscription_polled_after_the_command_finished_ends() {
         let (ctx, next) = park_command();
         let mut subscription = ctx.stream_from_shell(Op);
@@ -418,7 +415,6 @@ mod pending_stream {
     // The task is lost only if it is spawned after the command runs its tasks
     // and before the command checks for completion, so we try many times.
     #[test]
-    #[ignore = "a task spawned during the completion check can be lost, see #773"]
     fn a_task_spawned_during_the_completion_check_runs() {
         const ATTEMPTS: usize = 20_000;
 
