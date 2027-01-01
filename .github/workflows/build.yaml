@@ -21,6 +21,8 @@ jobs:
   # Finds whether a pull request can affect the root workspace. On a push to
   # master, `build` always runs. On a pull request, `build` runs unless every
   # changed file is in docs/, in examples/ or in the list of inert files below.
+  # The Markdown files at the top of a crate (the changelog and the README) are
+  # inert too, because no Rust code includes them.
   # `build` is a required check, and GitHub counts a skipped job as a pass. Thus
   # a skipped `build` does not block a merge.
   changes:
@@ -63,7 +65,9 @@ jobs:
             def inert:
               startswith("docs/") or startswith("examples/") or startswith(".vscode/")
               or IN("README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE",
-                    "release.md", "renovate.json", ".gitignore", ".gitattributes");
+                    "release.md", "renovate.json", "typos.toml", ".gitignore",
+                    ".gitattributes")
+              or test("^crux_[a-z]+/[^/]+\\.md$");
 
             ($changed | split("\n") | map(select(length > 0))) as $files
             | "build=\($all or any($files[]; inert | not))"
