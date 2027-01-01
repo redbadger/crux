@@ -37,9 +37,9 @@ All three are methods on the `CoreFfi` type the shared crate exports:
 
 ```rust,ignore
 impl CoreFfi {
-    pub fn update(&self, data: &[u8]) -> Vec<u8>
-    pub fn resolve(&self, id: u32, data: &[u8]) -> Vec<u8>
-    pub fn view(&self) -> Vec<u8>
+    pub fn update(&self, data: &[u8]) -> Result<Vec<u8>, String>
+    pub fn resolve(&self, id: u32, data: &[u8]) -> Result<Vec<u8>, String>
+    pub fn view(&self) -> Result<Vec<u8>, String>
 }
 ```
 

@@ -6,6 +6,10 @@ expression: "core::<CSharp>()"
 /// <summary>
 /// The core's FFI surface, as bytes. Implement it around the bindings your
 /// Rust crate exports, or with a fake for tests.
+///
+/// Each method throws if the core reports an error. <c>Core.Update</c>
+/// throws an exception from <c>Update</c> to its caller. <c>Core</c> treats
+/// an exception from <c>Resolve</c> or <c>View</c> as fatal.
 /// </summary>
 public interface ICoreBridge
 {
@@ -48,7 +52,7 @@ public sealed class Core : INotifyPropertyChanged
     {
         _bridge = bridge;
         _view = ReadView();
-        _dispatcher = new EffectDispatcher(handler, (id, bytes) => Process(_bridge.Resolve(id, bytes)));
+        _dispatcher = new EffectDispatcher(handler, (id, bytes) => Process(CallBridge(() => _bridge.Resolve(id, bytes))));
     }
 
     /// <summary>
@@ -83,5 +87,19 @@ public sealed class Core : INotifyPropertyChanged
         }
     }
 
-    private ViewModel ReadView() => ViewModel.BincodeDeserialize(_bridge.View());
+    private ViewModel ReadView() => ViewModel.BincodeDeserialize(CallBridge(_bridge.View));
+
+    private static byte[] CallBridge(Func<byte[]> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (Exception error)
+        {
+            var captured = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => captured.Throw());
+            throw;
+        }
+    }
 }
