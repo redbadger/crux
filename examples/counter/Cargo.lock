@@ -2280,8 +2280,7 @@ dependencies = [
 [[package]]
 name = "facet-generate-attrs"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fb455aa19b75f43a4936f2b09d473a618dc9151e5df22931c9e22674461d618"
+source = "git+https://github.com/redbadger/facet-generate?branch=main#9d61a27933337a5ef64a296ae236aca5cdc32b55"
 dependencies = [
  "facet",
 ]
@@ -2289,8 +2288,7 @@ dependencies = [
 [[package]]
 name = "facet-generate-macros"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27c510ac72ee0c37116c061db8a18531dc1876a6e73d98ac8b6a401c3e222bf9"
+source = "git+https://github.com/redbadger/facet-generate?branch=main#9d61a27933337a5ef64a296ae236aca5cdc32b55"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2345,8 +2343,7 @@ dependencies = [
 [[package]]
 name = "facet_generate"
 version = "0.23.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2246f1047e1bd326ccee3853d9a95d5ba92bf0ed75d19367cd1aebd1edd9e6a"
+source = "git+https://github.com/redbadger/facet-generate?branch=main#9d61a27933337a5ef64a296ae236aca5cdc32b55"
 dependencies = [
  "derive_builder",
  "facet",

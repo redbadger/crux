@@ -22,16 +22,18 @@ categories = ["gui", "wasm", "development-tools::ffi"]
 [workspace.dependencies]
 anyhow = "1.0"
 facet = "=0.46.5"
-# An exact version, because the type generation plugins use the `code` modules of
-# `facet_generate`. Those modules are hidden and do not follow semver.
-facet_generate = "=0.23.5"
+# The type generation plugins use the plugin interface of `facet_generate` 0.24,
+# which is merged but not released. Replace both entries with the released
+# versions before you publish, because crates.io does not accept a git
+# dependency.
+facet_generate = { git = "https://github.com/redbadger/facet-generate", branch = "main" }
 # From the **same source** as `facet_generate`: both from crates.io, or both from
 # the same git rev or local checkout. `facet_generate` depends on this crate, so a
 # copy from another source alongside it is a second, unrelated `Attr` type — and
 # the attribute a `#[facet(fg::namespace = …)]` writes is then invisible to the
 # `get_as::<fg::Attr>()` that reads it, which fails generation with
 # `bad attribute format`.
-facet-generate-attrs = "0.19.0"
+facet-generate-attrs = { git = "https://github.com/redbadger/facet-generate", branch = "main" }
 # facet_generate = { path = "../facet-generate/crates/facet_generate" }
 # facet-generate-attrs = { path = "../facet-generate/crates/facet-generate-attrs" }
 serde = "1.0"

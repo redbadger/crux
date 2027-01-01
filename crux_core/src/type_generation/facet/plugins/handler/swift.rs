@@ -1,96 +1,88 @@
 //! Swift: `EffectSink`, the `EffectHandler` protocol and `EffectDispatcher`.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        bincode::swift::write_serialize_value,
+        bincode::swift::serialize_value,
         code::{Code, code},
-        indent::IndentWrite,
-        swift::{Swift, code, render_type},
+        plugin::Item,
+        swift::{Swift, code},
     },
     reflection::format::{Format, Namespace},
 };
 
 use super::{
-    super::{Member, SWIFT_AVAILABILITY as AVAILABILITY, Variant, qualify_for_namespace},
-    Matched,
+    super::{Member, SWIFT_AVAILABILITY, Variant, qualify_for_namespace},
+    AppEffect,
 };
 use crate::OperationKind;
 
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let sink = sink();
-    let serialize_helper = serialize_helper();
+/// The handler API. `m` refers to each type as `config`'s module does.
+pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {
     let members = m.members();
-    let handler = if members.is_empty() {
-        handler(m, config)
+    let mut items = vec![
+        Item::class("EffectSink", EFFECT_SINK),
+        Item::function("serializeEffectOutput", SERIALIZE_EFFECT_OUTPUT),
+    ];
+    if members.is_empty() {
+        items.push(Item::interface("EffectHandler", handler(m, config)));
     } else {
-        refined_handler(m, &members, config)
-    };
-    let default_render = m
-        .render_variant()
-        .map(|variant| default_render(variant, config));
-    let grouped = (!members.is_empty()).then(|| grouped_handler(&members, config));
-    let dispatcher = dispatcher(m, config)?;
-
-    code! {
-
-        $sink
-
-        $serialize_helper
-
-        $handler
-
-        $default_render
-
-        $grouped
-
-        $dispatcher
+        items.extend(members.iter().map(|member| {
+            Item::interface(member.handler(), group_handler(m, member, config))
+                .origin(member.origin())
+        }));
+        items.push(Item::interface(
+            "EffectHandler",
+            refined_handler(m, &members, config),
+        ));
     }
-    .write(w)
+    if let Some(variant) = m.render_variant() {
+        items.push(Item::extension(
+            "EffectHandler",
+            default_render(variant, config),
+        ));
+    }
+    if !members.is_empty() {
+        items.push(Item::interface(
+            "GroupedEffectHandler",
+            grouped_handler(&members, config),
+        ));
+    }
+    items.push(Item::class("EffectDispatcher", dispatcher(m, config)));
+    items
 }
 
-fn sink() -> Code {
-    code! {
-        /// Receives the items of a streaming effect.
-        ///
-        /// Every item sent is one resolution of the request that started the stream.
-        public struct EffectSink<Item>: Sendable {
-            private let _send: @Sendable (Item) -> Void
+const EFFECT_SINK: Code = code! {
+    /// Receives the items of a streaming effect.
+    ///
+    /// Every item sent is one resolution of the request that started the stream.
+    public struct EffectSink<Item>: Sendable {
+        private let _send: @Sendable (Item) -> Void
 
-            public init(_ send: @escaping @Sendable (Item) -> Void) {
-                self._send = send
-            }
+        public init(_ send: @escaping @Sendable (Item) -> Void) {
+            self._send = send
+        }
 
-            /// Send one item back to the core.
-            public func send(_ item: Item) {
-                self._send(item)
-            }
+        /// Send one item back to the core.
+        public func send(_ item: Item) {
+            self._send(item)
         }
     }
-}
+};
 
-fn serialize_helper() -> Code {
-    code! {
-        /// Serializing an effect output cannot fail for any value the core can
-        /// accept, so the dispatcher traps rather than making every handler
-        /// method throw.
-        private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] {
-            let serializer = BincodeSerializer.init()
-            try! body(serializer)
-            return serializer.get_bytes()
-        }
+const SERIALIZE_EFFECT_OUTPUT: Code = code! {
+    /// Serializing an effect output cannot fail for any value the core can
+    /// accept, so the dispatcher traps rather than making every handler
+    /// method throw.
+    private func serializeEffectOutput(_ body: (BincodeSerializer) throws -> Void) -> [UInt8] {
+        let serializer = BincodeSerializer.init()
+        try! body(serializer)
+        return serializer.get_bytes()
     }
-}
+};
 
-fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
-    let availability = Code::raw(AVAILABILITY);
-    let effect = code::type_name(m.name);
+fn handler(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
 
     code! {
@@ -98,40 +90,38 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
         ///
         /// `EffectDispatcher` resolves each request for you, so there is no
         /// `resolve` to call at the wrong time or with the wrong bytes.
-        $availability
+        $SWIFT_AVAILABILITY
         public protocol EffectHandler: Sendable {
             $methods
         }
     }
 }
 
-/// The handler API when the app puts its effects into groups: one protocol for
-/// each group, and `EffectHandler`, which refines them all and declares the
-/// methods of the variants in no group.
-fn refined_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
-    let availability = Code::raw(AVAILABILITY);
-    let effect = code::type_name(m.name);
-    let groups: Vec<Code> = members
-        .iter()
-        .map(|member| {
-            let group = Code::raw(member.name);
-            let handler = Code::raw(member.handler());
-            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
-            code! {
-                /// Handles the effects of `«effect»` in the `«group»` group.
-                $availability
-                public protocol $handler: Sendable {
-                    $methods
-                }
-            }
-        })
-        .collect();
+/// The protocol of the group `member`.
+fn group_handler(m: &AppEffect, member: &Member<'_>, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let group = Code::raw(member.name);
+    let handler = Code::raw(member.handler());
+    let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /// Handles the effects of `«effect»` in the `«group»` group.
+        $SWIFT_AVAILABILITY
+        public protocol $handler: Sendable {
+            $methods
+        }
+    }
+}
+
+/// `EffectHandler` when the app puts its effects into groups. It refines the
+/// protocol of each group, and declares the methods of the variants in no
+/// group.
+fn refined_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let handlers: Vec<Code> = members.iter().map(|m| Code::raw(m.handler())).collect();
     let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
 
     code! {
-        $(groups "\n\n")
-
         /// Handles every effect `«effect»` can carry.
         ///
         /// `EffectDispatcher` resolves each request for you, so there is no
@@ -140,7 +130,7 @@ fn refined_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
         /// The methods of each group are in the group protocols that this
         /// protocol refines. To hold one handler for each group, conform to
         /// `GroupedEffectHandler`.
-        $availability
+        $SWIFT_AVAILABILITY
         public protocol EffectHandler: Sendable, $(handlers ", ") {
             $methods
         }
@@ -154,7 +144,6 @@ fn refined_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
 /// conforms to it, holds the group handlers, and implements the other methods
 /// itself.
 fn grouped_handler(members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
-    let availability = Code::raw(AVAILABILITY);
     let properties: Vec<Code> = members
         .iter()
         .map(|member| {
@@ -182,12 +171,12 @@ fn grouped_handler(members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code
         /// each group, with the protocol of the group as its type. For example:
         /// `let «example»`. Then implement the methods of the
         /// effects in no group.
-        $availability
+        $SWIFT_AVAILABILITY
         public protocol GroupedEffectHandler: EffectHandler {
             $requirements
         }
 
-        $availability
+        $SWIFT_AVAILABILITY
         extension GroupedEffectHandler {
             $(forwarders "\n\n")
         }
@@ -196,10 +185,10 @@ fn grouped_handler(members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code
 
 /// The method for `variant` that calls the same method on the handler of its
 /// group, `member`.
-fn forwarder(member: &Member<'_>, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn forwarder(member: &Member<'_>, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let signature = signature(variant, config);
     let property = property(member);
-    let method = code::case_name(variant.name);
+    let method = code::case_name(&variant.name);
     let call = match variant.kind {
         None => code! {
             self.$property.$method(operation, requestId: requestId, resolve: resolve)
@@ -222,10 +211,10 @@ fn property(member: &Member<'_>) -> Code {
 }
 
 /// The method of a handler protocol for `variant`.
-fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn method(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     // `Core` handles the render operation, and its method has a doc of its
     // own, so only the other operations carry the operation's doc.
-    let doc = (!variant.render).then(|| code::doc(variant.doc));
+    let doc = (!variant.render).then(|| code::doc(&variant.doc));
     let signature = signature(variant, config);
 
     code! {
@@ -235,9 +224,9 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
 }
 
 /// The signature of the handler method for `variant`.
-fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
-    let method = code::case_name(variant.name);
-    let operation = code::render_type(variant.operation, config);
+fn signature(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let method = code::case_name(&variant.name);
+    let operation = code::render_type(&variant.operation, config);
 
     match variant.kind {
         None => code! {
@@ -259,42 +248,36 @@ fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
 ///
 /// `Core` handles the render variant itself, so a handler written for it never
 /// implements that method.
-fn default_render(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
-    let availability = Code::raw(AVAILABILITY);
-    let name = Code::raw(variant.name);
-    let method = code::case_name(variant.name);
-    let operation = code::render_type(variant.operation, config);
+fn default_render(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let name = Code::raw(&variant.name);
+    let method = code::case_name(&variant.name);
+    let operation = code::render_type(&variant.operation, config);
 
     code! {
         /// `Core` handles `«name»` itself, so this does nothing; implement it
         /// only if you drive `EffectDispatcher` yourself.
-        $availability
+        $SWIFT_AVAILABILITY
         extension EffectHandler {
             public func $method(_ operation: $operation) {}
         }
     }
 }
 
-fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let availability = Code::raw(AVAILABILITY);
-    let effect = code::type_name(m.name);
+fn dispatcher(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     // A notification is never resolved, and Swift warns about an unused local.
     let let_resolve = m
         .variants
         .iter()
         .any(|v| v.kind != Some(OperationKind::Notify))
         .then(|| code! { let resolve = self.resolve });
-    let cases = m
-        .variants
-        .iter()
-        .map(|v| case(v, config))
-        .collect::<io::Result<Vec<Code>>>()?;
+    let cases: Vec<Code> = m.variants.iter().map(|v| case(v, config)).collect();
 
-    Ok(code! {
+    code! {
         /// Routes each request to an `EffectHandler` and resolves it for you:
         /// never for a notification, once for a request, once per item for a
         /// stream.
-        $availability
+        $SWIFT_AVAILABILITY
         public struct EffectDispatcher: Sendable {
             private let handler: any EffectHandler
             private let resolve: @Sendable (UInt32, [UInt8]) -> Void
@@ -313,60 +296,50 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
                 }
             }
         }
-    })
+    }
 }
 
 /// The `dispatch(request)` entry point, as an extension of `EffectDispatcher`
 /// in the module of `Request`.
-pub(super) fn emit_dispatch_request(
-    w: &mut dyn IndentWrite,
-    namespace: &Namespace,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let availability = Code::raw(AVAILABILITY);
-    let dispatcher = Code::raw(qualify_for_namespace::<Swift>(
-        "EffectDispatcher",
-        namespace,
-        config,
-        render_type,
-    ));
+pub(super) fn dispatch_request(namespace: &Namespace, config: &CodeGeneratorConfig) -> Item {
+    let dispatcher =
+        qualify_for_namespace::<Swift>("EffectDispatcher", namespace, config, code::render_type);
 
-    code! {
-
-        $availability
+    let code = code! {
+        $SWIFT_AVAILABILITY
         extension $dispatcher {
             /// Route `request` to the `EffectHandler`, and resolve it with its `id`.
             public func dispatch(_ request: Request) {
                 dispatch(request.effect, id: request.id)
             }
         }
-    }
-    .write(w)
+    };
+    Item::extension("EffectDispatcher", code)
 }
 
 /// The `case` of the dispatcher for `variant`.
-fn case(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let case = code::case_name(variant.name);
-    let call = call(variant, config)?;
+fn case(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let case = code::case_name(&variant.name);
+    let call = call(variant, config);
 
-    Ok(code! {
+    code! {
         case .$case(let operation):
             $call
-    })
+    }
 }
 
 /// The call of the handler method for `variant`.
-fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let method = code::case_name(variant.name);
+fn call(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let method = code::case_name(&variant.name);
 
-    Ok(match variant.kind {
+    match variant.kind {
         None => code! {
             handler.$method(operation, requestId: id) { bytes in
                 resolve(id, bytes)
             }
         },
         Some(OperationKind::Stream) => {
-            let resolve = resolve("item", variant, config)?;
+            let resolve = resolve(&code! { item }, variant, config);
             code! {
                 handler.$method(operation, into: EffectSink { item in
                     $resolve
@@ -374,7 +347,7 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Request) if matches!(variant.output, Some(Format::Unit)) => {
-            let resolve = resolve("()", variant, config)?;
+            let resolve = resolve(&code! { () }, variant, config);
             code! {
                 Task {
                     await handler.$method(operation)
@@ -383,7 +356,7 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Request) => {
-            let resolve = resolve("output", variant, config)?;
+            let resolve = resolve(&code! { output }, variant, config);
             code! {
                 Task {
                     let output = await handler.$method(operation)
@@ -392,28 +365,27 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Notify) => code! { handler.$method(operation) },
-    })
+    }
 }
 
 /// Resolves the request with the expression `value`, which gives the output of
 /// `variant`.
-fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn resolve(value: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let serialize = variant
         .output
         .as_ref()
-        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
-        .transpose()?;
+        .map(|output| serialize_value(value, output, config));
 
-    Ok(code! {
+    code! {
         resolve(id, serializeEffectOutput { serializer in
             $serialize
         })
-    })
+    }
 }
 
-fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn output_type(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     variant.output.as_ref().map_or_else(
-        || Code::raw("Unit"),
+        || code! { Unit },
         |format| code::render_type(format, config),
     )
 }

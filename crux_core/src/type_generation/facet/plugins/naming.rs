@@ -1,7 +1,7 @@
 //! How the plugins spell a name for the module in which they use it.
 
 use facet_generate::{
-    generation::{CodeGeneratorConfig, plugin::Requalify},
+    generation::{CodeGeneratorConfig, code::Code, plugin::Requalify},
     reflection::format::{Format, Namespace, QualifiedTypeName},
 };
 use heck::ToLowerCamelCase;
@@ -20,15 +20,15 @@ pub fn generates_namespace(config: &CodeGeneratorConfig, namespace: &Namespace) 
 /// In the module of `namespace` itself, the name needs no qualifier. In any
 /// other module, it is qualified the way `Language` qualifies a type from
 /// `namespace`, for example `Feature.EffectHandler` in Swift. `render` is the
-/// `render_type` function of `Language`.
+/// `code::render_type` function of `Language`.
 pub fn qualify_for_namespace<Language: Requalify>(
     name: &str,
     namespace: &Namespace,
     config: &CodeGeneratorConfig,
-    render: impl FnOnce(&Format, &CodeGeneratorConfig) -> String,
-) -> String {
+    render: impl FnOnce(&Format, &CodeGeneratorConfig) -> Code,
+) -> Code {
     if generates_namespace(config, namespace) {
-        return name.to_string();
+        return Code::raw(name);
     }
     let name = QualifiedTypeName {
         namespace: namespace.clone(),

@@ -10,70 +10,82 @@ mod kotlin;
 mod swift;
 mod typescript;
 
-use std::{io, sync::Arc};
-
-use facet_generate::generation::{
-    csharp::CSharp,
-    indent::IndentWrite,
-    kotlin::Kotlin,
-    plugin::{EmitContext, EmitterPlugin},
-    swift::Swift,
-    typescript::TypeScript,
+use facet_generate::{
+    generation::{
+        GenerationError,
+        code::Code,
+        csharp::CSharp,
+        kotlin::Kotlin,
+        plugin::{EmitContext, EmitterPlugin, Item, ModuleView},
+        swift::Swift,
+        typescript::TypeScript,
+    },
+    reflection::format::QualifiedTypeName,
 };
 
-use super::{Matched, Requalify, matched};
-use crate::type_generation::facet::EffectMeta;
+use super::AppEffect;
 
-/// Emits `OperationKind` and the per-effect accessor.
+/// Emits `OperationKind` and the accessor of the effect in the module of the
+/// effect.
 #[derive(Debug, Clone)]
 pub struct OperationKindPlugin {
-    effects: Arc<[EffectMeta]>,
+    effect: AppEffect,
 }
 
 impl OperationKindPlugin {
-    pub fn new(effects: &Arc<[EffectMeta]>) -> Self {
+    pub fn new(effect: &AppEffect) -> Self {
         Self {
-            effects: Arc::clone(effects),
+            effect: effect.clone(),
         }
-    }
-
-    fn matched<'a, Language: Requalify>(&'a self, ctx: &EmitContext<'a>) -> Option<Matched<'a>> {
-        matched::<Language>(&self.effects, ctx)
     }
 }
 
 impl EmitterPlugin<Swift> for OperationKindPlugin {
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<Swift>(ctx)
-            .map_or(Ok(()), |m| swift::emit(w, &m))
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.effect.name)
+    }
+
+    fn module_items(&self, _module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(swift::items(&self.effect))
     }
 }
 
 impl EmitterPlugin<Kotlin> for OperationKindPlugin {
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<Kotlin>(ctx)
-            .map_or(Ok(()), |m| kotlin::emit(w, &m, ctx))
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.effect.name)
+    }
+
+    fn module_items(&self, _module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(kotlin::items(&self.effect))
     }
 }
 
 impl EmitterPlugin<TypeScript> for OperationKindPlugin {
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<TypeScript>(ctx)
-            .map_or(Ok(()), |m| typescript::emit(w, &m, ctx))
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.effect.name)
+    }
+
+    fn module_items(&self, _module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(typescript::items(&self.effect))
     }
 }
 
 impl EmitterPlugin<CSharp> for OperationKindPlugin {
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.effect.name)
+    }
+
+    fn module_items(&self, _module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(vec![csharp::kind()])
+    }
+
     /// C# gets the accessor as a property on the `Effect` record itself. The
     /// emitter does not declare that record `partial`, so a property cannot be
     /// added from outside the way Swift and Kotlin extensions do.
-    fn type_body(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<CSharp>(ctx)
-            .map_or(Ok(()), |m| csharp::emit_accessor(w, &m, ctx))
-    }
-
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        self.matched::<CSharp>(ctx)
-            .map_or(Ok(()), |m| csharp::emit_enum(w, &m))
+    fn type_body(&self, ctx: &EmitContext) -> Code {
+        if ctx.container.name != &self.effect.name {
+            return Code::default();
+        }
+        csharp::accessor(&self.effect, ctx)
     }
 }

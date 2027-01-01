@@ -1,67 +1,59 @@
 //! C#: `IEffectSink`, the `IEffectHandler` interface and `EffectDispatcher`.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        bincode::csharp::write_serialize_value,
+        bincode::csharp::serialize_value,
         code::{Code, code},
-        csharp::{CSharp, code, render_type},
-        indent::IndentWrite,
+        csharp::{CSharp, code},
+        plugin::Item,
     },
     reflection::format::Namespace,
 };
 
 use super::{
     super::{Member, Variant, qualify_for_namespace},
-    CSHARP_DISPATCH_EXTENSIONS, Matched,
+    AppEffect,
 };
 use crate::OperationKind;
 
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let sink = sink();
+/// The handler API. `m` refers to each type as `config`'s module does.
+pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {
     let members = m.members();
-    let handler = if members.is_empty() {
-        handler(m, config)
+    let mut items = vec![Item::interface("IEffectSink", EFFECT_SINK)];
+    if members.is_empty() {
+        items.push(Item::interface("IEffectHandler", handler(m, config)));
     } else {
-        inherited_handler(m, &members, config)
-    };
-    let grouped = (!members.is_empty()).then(|| grouped_handler(m, &members, config));
-    let dispatcher = dispatcher(m, config)?;
-
-    code! {
-
-        $sink
-
-        $handler
-
-        $grouped
-
-        $dispatcher
+        items.extend(members.iter().map(|member| {
+            Item::interface(interface(member).as_str(), group_handler(m, member, config))
+                .origin(member.origin())
+        }));
+        items.push(Item::interface(
+            "IEffectHandler",
+            inherited_handler(m, &members, config),
+        ));
+        items.push(Item::interface(
+            "IGroupedEffectHandler",
+            grouped_handler(m, &members, config),
+        ));
     }
-    .write(w)
+    items.push(Item::class("EffectDispatcher", dispatcher(m, config)));
+    items
 }
 
-fn sink() -> Code {
-    code! {
-        /// <summary>
-        /// Receives the items of a streaming effect. Every item sent
-        /// is one resolution of the request that started the stream.
-        /// </summary>
-        public interface IEffectSink<in T>
-        {
-            void Send(T item);
-        }
+const EFFECT_SINK: Code = code! {
+    /// <summary>
+    /// Receives the items of a streaming effect. Every item sent
+    /// is one resolution of the request that started the stream.
+    /// </summary>
+    public interface IEffectSink<in T>
+    {
+        void Send(T item);
     }
-}
+};
 
-fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
-    let effect = code::type_name(m.name);
+fn handler(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
 
     code! {
@@ -78,38 +70,33 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The handler API when the app puts its effects into groups: one interface
-/// for each group, and `IEffectHandler`, which inherits them all and declares
-/// the methods of the variants in no group.
-fn inherited_handler(
-    m: &Matched<'_>,
-    members: &[Member<'_>],
-    config: &CodeGeneratorConfig,
-) -> Code {
-    let effect = code::type_name(m.name);
-    let groups: Vec<Code> = members
-        .iter()
-        .map(|member| {
-            let group = Code::raw(member.name);
-            let interface = interface(member);
-            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
-            code! {
-                /// <summary>
-                /// Handles the effects of <c>«effect»</c> in the <c>«group»</c> group.
-                /// </summary>
-                public interface $interface
-                {
-                    $methods
-                }
-            }
-        })
-        .collect();
+/// The interface of the group `member`.
+fn group_handler(m: &AppEffect, member: &Member<'_>, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let group = Code::raw(member.name);
+    let interface = interface(member);
+    let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /// <summary>
+        /// Handles the effects of <c>«effect»</c> in the <c>«group»</c> group.
+        /// </summary>
+        public interface $interface
+        {
+            $methods
+        }
+    }
+}
+
+/// `IEffectHandler` when the app puts its effects into groups. It inherits the
+/// interface of each group, and declares the methods of the variants in no
+/// group.
+fn inherited_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let interfaces: Vec<Code> = members.iter().map(interface).collect();
     let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
 
     code! {
-        $(groups "\n\n")
-
         /// <summary>
         /// Handles every effect <c>«effect»</c> can carry.
         ///
@@ -137,7 +124,7 @@ fn inherited_handler(
 /// a property is declared `new`. Each forwarding method is an explicit
 /// implementation of the member of its group interface, so it cannot clash
 /// with a property.
-fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+fn grouped_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
     let properties: Vec<Code> = members
         .iter()
         .map(|member| {
@@ -175,7 +162,7 @@ fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
 
 /// The method for `variant` that calls the same method on the handler of its
 /// group, `member`.
-fn forwarder(member: &Member<'_>, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn forwarder(member: &Member<'_>, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let interface = interface(member);
     let property = property(member);
     let method = method_name(variant);
@@ -201,12 +188,12 @@ fn property(member: &Member<'_>) -> Code {
 }
 
 /// The method of a handler interface for `variant`.
-fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn method(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let signature = signature(&method_name(variant), variant, config);
 
     if variant.render && variant.kind == Some(OperationKind::Notify) {
         // `Core` handles the render operation, so its method has a doc of its own.
-        let name = Code::raw(variant.name);
+        let name = Code::raw(&variant.name);
         return code! {
             /// <summary>
             /// <c>Core</c> handles <c>«name»</c> itself, so this does nothing;
@@ -216,7 +203,7 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
         };
     }
 
-    let doc = code::doc(variant.doc);
+    let doc = code::doc(&variant.doc);
     code! {
         $doc
         $signature;
@@ -225,8 +212,8 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
 
 /// The signature of the handler method for `variant`, with the method name
 /// `method`.
-fn signature(method: &Code, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
-    let operation = code::render_type(variant.operation, config);
+fn signature(method: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let operation = code::render_type(&variant.operation, config);
 
     match variant.kind {
         None => code! {
@@ -244,25 +231,20 @@ fn signature(method: &Code, variant: &Variant<'_>, config: &CodeGeneratorConfig)
     }
 }
 
-fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn dispatcher(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
     let ns = code::namespace_name(config.module_name());
-    let effect = code::type_name(m.name);
-    let cases = m
-        .variants
-        .iter()
-        .map(|v| case(m, v, config))
-        .collect::<io::Result<Vec<Code>>>()?;
+    let effect = code::type_name(&m.name.name);
+    let cases: Vec<Code> = m.variants.iter().map(|v| case(m, v, config)).collect();
     // Request variants are dispatched through a private async method so that
     // `Dispatch` itself stays synchronous.
-    let async_helpers = m
+    let dispatch_methods: Vec<Code> = m
         .variants
         .iter()
         .filter(|v| v.kind == Some(OperationKind::Request))
-        .map(|v| async_helper(v, config))
-        .collect::<io::Result<Vec<Code>>>()?;
-    let delegate_sink = delegate_sink();
+        .map(|v| dispatch_method(v, config))
+        .collect();
 
-    Ok(code! {
+    code! {
         /// <summary>
         /// Routes each request to an <c>IEffectHandler</c> and resolves it for
         /// you: never for a notification, once for a request, once per item
@@ -291,35 +273,25 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
                 }
             }
 
-            $(async_helpers "\n\n")
+            $(dispatch_methods "\n\n")
 
-            $delegate_sink
+            $DELEGATE_EFFECT_SINK
         }
-    })
+    }
 }
 
 /// The `Dispatch(request)` entry point, as an extension method of
 /// `EffectDispatcher` in the namespace of `Request`.
-pub(super) fn emit_dispatch_request(
-    w: &mut dyn IndentWrite,
-    namespace: &Namespace,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
+pub(super) fn dispatch_request(namespace: &Namespace, config: &CodeGeneratorConfig) -> Item {
     let ns = code::namespace_name(config.module_name());
-    let extensions = Code::raw(CSHARP_DISPATCH_EXTENSIONS);
-    let dispatcher = Code::raw(qualify_for_namespace::<CSharp>(
-        "EffectDispatcher",
-        namespace,
-        config,
-        render_type,
-    ));
+    let dispatcher =
+        qualify_for_namespace::<CSharp>("EffectDispatcher", namespace, config, code::render_type);
 
-    code! {
-
+    let code = code! {
         /// <summary>
         /// The <c>Dispatch(request)</c> entry point of <c>EffectDispatcher</c>.
         /// </summary>
-        public static class $extensions
+        public static class EffectDispatcherExtensions
         {
             /// <summary>
             /// Routes <paramref name="request"/> to the <c>IEffectHandler</c>, and
@@ -330,37 +302,37 @@ pub(super) fn emit_dispatch_request(
                 dispatcher.Dispatch(request.Effect, request.Id);
             }
         }
-    }
-    .write(w)
+    };
+    Item::class("EffectDispatcherExtensions", code)
 }
 
 /// The `case` of the dispatcher for `variant`.
-fn case(m: &Matched<'_>, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn case(m: &AppEffect, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let ns = code::namespace_name(config.module_name());
-    let effect = code::type_name(m.name);
-    let record = code::variant_record_name(m.name, variant.name);
-    let property = code::variant_property_name(m.name, variant.name, "value");
-    let call = call(variant, &code! { variant.$property }, config)?;
+    let effect = code::type_name(&m.name.name);
+    let record = code::variant_record_name(&m.name.name, &variant.name);
+    let property = code::variant_property_name(&m.name.name, &variant.name, "value");
+    let call = call(variant, &code! { variant.$property }, config);
 
     // The variable is `variant`, not a name from the Rust variant. Such a name can
     // collide with a parameter, or be `when`, which starts a guard.
-    Ok(code! {
+    code! {
         case $ns.$effect.$record variant:
             $call
             break;
-    })
+    }
 }
 
 /// The call of the handler method for `variant`, with the expression
 /// `operation` as its argument.
-fn call(variant: &Variant<'_>, operation: &Code, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn call(variant: &Variant, operation: &Code, config: &CodeGeneratorConfig) -> Code {
     let method = method_name(variant);
 
-    Ok(match variant.kind {
+    match variant.kind {
         None => code! { _handler.$method($operation, id, bytes => _resolve(id, bytes)); },
         Some(OperationKind::Stream) => {
             let output = output_type(variant, config);
-            let resolve = resolve("item", variant, config)?;
+            let resolve = resolve(&code! { item }, variant, config);
             code! {
                 _handler.$method($operation, new DelegateEffectSink<$output>(item =>
                 {
@@ -369,73 +341,70 @@ fn call(variant: &Variant<'_>, operation: &Code, config: &CodeGeneratorConfig) -
             }
         }
         Some(OperationKind::Request) => {
-            let name = Code::raw(variant.name);
+            let name = Code::raw(&variant.name);
             code! { _ = Dispatch$name($operation, id); }
         }
         Some(OperationKind::Notify) => code! { _handler.$method($operation); },
-    })
+    }
 }
 
 /// The method that waits for the output of the request `variant`.
-fn async_helper(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let name = Code::raw(variant.name);
+fn dispatch_method(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let name = Code::raw(&variant.name);
     let method = method_name(variant);
-    let operation = code::render_type(variant.operation, config);
-    let resolve = resolve("output", variant, config)?;
+    let operation = code::render_type(&variant.operation, config);
+    let resolve = resolve(&code! { output }, variant, config);
 
-    Ok(code! {
+    code! {
         private async Task Dispatch$name($operation operation, uint id)
         {
             var output = await _handler.$method(operation);
             $resolve
         }
-    })
+    }
 }
 
 /// Resolves the request with the variable `value`, which holds the output of
 /// `variant`.
-fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn resolve(value: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let serialize = variant
         .output
         .as_ref()
-        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
-        .transpose()?;
+        .map(|output| serialize_value(value, output, config));
 
-    Ok(code! {
+    code! {
         var serializer = new BincodeSerializer();
         $serialize
         _resolve(id, serializer.GetBytes());
-    })
+    }
 }
 
 /// C# has no anonymous interface implementations, so a stream's sink is a
 /// small adapter over a delegate.
-fn delegate_sink() -> Code {
-    code! {
-        private sealed class DelegateEffectSink<T> : IEffectSink<T>
+const DELEGATE_EFFECT_SINK: Code = code! {
+    private sealed class DelegateEffectSink<T> : IEffectSink<T>
+    {
+        private readonly Action<T> _send;
+
+        public DelegateEffectSink(Action<T> send)
         {
-            private readonly Action<T> _send;
+            _send = send;
+        }
 
-            public DelegateEffectSink(Action<T> send)
-            {
-                _send = send;
-            }
-
-            public void Send(T item)
-            {
-                _send(item);
-            }
+        public void Send(T item)
+        {
+            _send(item);
         }
     }
+};
+
+fn method_name(variant: &Variant) -> Code {
+    code::escape_identifier(&variant.name)
 }
 
-fn method_name(variant: &Variant<'_>) -> Code {
-    code::escape_identifier(variant.name)
-}
-
-fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn output_type(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     variant.output.as_ref().map_or_else(
-        || Code::raw("object"),
+        || code! { object },
         |format| code::render_type(format, config),
     )
 }

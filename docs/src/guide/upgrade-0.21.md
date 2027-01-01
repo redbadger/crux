@@ -162,9 +162,9 @@ working. A few things can still trip you up:
       `EffectHandler`, `IEffectHandler`, `EffectSink`, `IEffectSink` or
       `EffectDispatcher` in the namespace of the effect, or `Core`,
       `CoreBridge`, `ICoreBridge`, `FfiBridge` or `EffectDispatcherExtensions`
-      in the root namespace, or an effect variant called `OperationKind`, is
-      now an error from `TypeRegistry::build`. Rename it with
-      `#[facet(rename = "...")]`.
+      in the root namespace, is now an error when you generate a language that
+      uses the name. An effect variant called `OperationKind` is an error from
+      `TypeRegistry::build`. Rename it with `#[facet(rename = "...")]`.
 - [ ] **Two types with the same generated name** are now an error. 0.20 kept
       the first and silently dropped the other. Rename one, or give it a
       namespace of its own.

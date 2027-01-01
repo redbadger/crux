@@ -1,44 +1,39 @@
 //! Swift: the `CoreBridge` protocol and the `Core` class.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         code::{Code, code},
-        indent::IndentWrite,
-        swift::{Swift, code, render_type},
+        plugin::Item,
+        swift::{Swift, code},
     },
     reflection::format::Format,
 };
 
 use super::{
-    super::{SWIFT_OBSERVABLE_AVAILABILITY as AVAILABILITY, qualify_for_namespace},
-    AppMeta, BoltFfi, CoreEffect,
+    super::{SWIFT_OBSERVABLE_AVAILABILITY, qualify_for_namespace},
+    AppMeta, BoltFfi, CoreEffect, CorePlugin,
 };
 use crate::type_generation::facet::SwiftFfi;
 
-/// `app` refers to the event and the view model as `config`'s module does.
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    effect: &CoreEffect<'_>,
-    app: &AppMeta,
-    config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<()> {
-    let bridge = bridge();
-    // The convenience initializer is only correct when `FfiBridge` is written
-    // beside the module, which is what naming the Swift bindings asks for.
-    let bridged = ffi.filter(|ffi| ffi.swift_ffi().is_some());
-    let core = core(effect, app, config, bridged);
+/// `CoreBridge`, `Core` and, if the Swift bindings are configured,
+/// `FfiBridge`, in a file of its own.
+pub(super) fn items(plugin: &CorePlugin, config: &CodeGeneratorConfig) -> Vec<Item> {
+    let app = plugin.app.qualified_for::<Swift>(config);
+    // `Core` has the convenience initializer only if there is an `FfiBridge`.
+    let ffi = plugin.ffi_for(BoltFfi::swift_ffi);
+    let class = ffi.map(|(class, _)| class);
 
-    code! {
-
-        $bridge
-
-        $core
+    let mut items = vec![
+        Item::interface("CoreBridge", CORE_BRIDGE),
+        Item::class("Core", core(&plugin.effect, &app, config, class)),
+    ];
+    if let Some((class, swift)) = ffi {
+        // `Data` is Foundation's, and the class is the FFI module's.
+        let imports = vec!["Foundation".to_string(), swift.module.clone()];
+        items.push(Item::class("FfiBridge", ffi_bridge(swift, class)).in_own_file(imports));
     }
-    .write(w)
+    items
 }
 
 /// The SPM package name a `.product(..)` has to name: SPM takes it from the
@@ -53,7 +48,7 @@ pub(super) fn package_name(package_path: &str) -> &str {
 
 /// `FfiBridge`, the `CoreBridge` over `BoltFFI`'s class, for its own file beside
 /// the generated module.
-pub(super) fn ffi_bridge(swift: &SwiftFfi, class: &str) -> Code {
+fn ffi_bridge(swift: &SwiftFfi, class: &str) -> Code {
     let class = Code::raw(class);
     // Qualified by module, so a registered type called `CoreFfi` cannot
     // shadow the one the bindings declare.
@@ -88,17 +83,15 @@ pub(super) fn ffi_bridge(swift: &SwiftFfi, class: &str) -> Code {
     }
 }
 
-fn bridge() -> Code {
-    code! {
-        /// The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
-        /// Rust crate exports, or with a fake for previews and tests.
-        public protocol CoreBridge: Sendable {
-            func update(_ event: [UInt8]) -> [UInt8]
-            func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]
-            func view() -> [UInt8]
-        }
+const CORE_BRIDGE: Code = code! {
+    /// The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
+    /// Rust crate exports, or with a fake for previews and tests.
+    public protocol CoreBridge: Sendable {
+        func update(_ event: [UInt8]) -> [UInt8]
+        func resolve(_ id: UInt32, _ output: [UInt8]) -> [UInt8]
+        func view() -> [UInt8]
     }
-}
+};
 
 /// The convenience initializer that builds the generated `FfiBridge`.
 fn ffi_initializer(class: &str, handler: &Code) -> Code {
@@ -114,27 +107,21 @@ fn ffi_initializer(class: &str, handler: &Code) -> Code {
 }
 
 fn core(
-    effect: &CoreEffect<'_>,
+    effect: &CoreEffect,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
+    ffi_class: Option<&str>,
 ) -> Code {
-    let availability = Code::raw(AVAILABILITY);
-    let render = Code::raw(effect.render_variant);
-    let render_case = code::case_name(effect.render_variant);
+    let render = Code::raw(&effect.render_variant);
+    let render_case = code::case_name(&effect.render_variant);
     let event = code::render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let handler_api = |name| {
-        Code::raw(qualify_for_namespace::<Swift>(
-            name,
-            &effect.name.namespace,
-            config,
-            render_type,
-        ))
+        qualify_for_namespace::<Swift>(name, &effect.name.namespace, config, code::render_type)
     };
     let handler = handler_api("EffectHandler");
     let dispatcher = handler_api("EffectDispatcher");
-    let ffi_initializer = ffi.map(|ffi| ffi_initializer(ffi.class_name(), &handler));
+    let ffi_initializer = ffi_class.map(|class| ffi_initializer(class, &handler));
 
     // The resolve callback captures `self`, which Swift will not allow until
     // every stored property is initialized — hence the implicitly unwrapped
@@ -147,7 +134,7 @@ fn core(
         ///
         /// `view` is observable, so a SwiftUI view that reads it is invalidated
         /// whenever the core renders.
-        $availability
+        $SWIFT_OBSERVABLE_AVAILABILITY
         @Observable
         @MainActor
         public final class Core {

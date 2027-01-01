@@ -1,32 +1,22 @@
 //! The `EmitterPlugin`s Crux adds on top of facet-generate's
 //! [`BincodePlugin`](facet_generate::generation::bincode::BincodePlugin).
 //!
-//! * [`OperationKindPlugin`] emits the `OperationKind` type and the accessor that
-//!   answers "how many times does the shell resolve this effect?".
-//! * [`EffectHandlerPlugin`] emits `EffectSink`, `EffectHandler` and
-//!   `EffectDispatcher`. The shell writes the handler, and the dispatcher
-//!   resolves the requests.
-//! * [`CorePlugin`] emits `CoreBridge` and `Core`, the loop that carries
-//!   events into the core, requests out of it, and the view back to the shell.
+//! Each plugin belongs to one module, which its `module_of` hook gives:
 //!
-//! They write everything through the `after_type` hook, after one of two
-//! containers:
-//!
-//! * After the app's effect enum (see [`Matched`]), in the module of the
-//!   effect: `OperationKind`, `EffectSink`, `EffectHandler` and
-//!   `EffectDispatcher` with its `dispatch(effect, id)` entry point. None of
-//!   these refer to `Request`.
-//! * After `Request` (see [`RootEffect`]), in the module of `Request`: the
-//!   `dispatch(request)` entry point, `CoreBridge` and `Core`, which all refer
-//!   to `Request`.
+//! | Plugin | Module | Items |
+//! |---|---|---|
+//! | [`OperationKindPlugin`] | of the effect | `OperationKind`, and the accessor that answers "how many times does the shell resolve this effect?" |
+//! | [`EffectHandlerPlugin`] | of the effect | `EffectSink`, `EffectHandler` and `EffectDispatcher`. The shell writes the handler, and the dispatcher resolves the requests. |
+//! | [`DispatchRequestPlugin`] | of `Request` | the `dispatch(request)` entry point of the dispatcher |
+//! | [`CorePlugin`] | of `Request` | `CoreBridge` and `Core`, the loop that carries events into the core, requests out of it, and the view back to the shell |
 //!
 //! `Request` is always in ROOT, but the app can put its effect in a namespace,
 //! and code in a namespace cannot refer to ROOT. When the effect is in ROOT,
-//! both lists go into the same module.
+//! both are the same module.
 //!
-//! The one exception is C#, where the operation-kind accessor is a property
-//! *inside* the `Effect` record and so goes through `type_body`. The emitter
-//! does not declare the record `partial`, so it cannot be re-opened from
+//! The one exception to the items is C#, where the operation-kind accessor is a
+//! property *inside* the `Effect` record and so goes through `type_body`. The
+//! emitter does not declare the record `partial`, so it cannot be re-opened from
 //! outside.
 
 mod core;
@@ -40,14 +30,15 @@ use facet_generate::{
     Registry,
     generation::{
         CodeGeneratorConfig,
-        plugin::{EmitContext, Requalify},
+        code::{Code, code},
+        plugin::Requalify,
         typescript,
     },
-    reflection::format::{ContainerFormat, Format, QualifiedTypeName, VariantFormat},
+    reflection::format::{ContainerFormat, EnumFormat, Format, QualifiedTypeName, VariantFormat},
 };
 
-pub(super) use core::{CorePlugin, FFI_BRIDGE_FILE};
-pub(super) use handler::{CSHARP_DISPATCH_EXTENSIONS, EffectHandlerPlugin};
+pub(super) use core::CorePlugin;
+pub(super) use handler::{DispatchRequestPlugin, EffectHandlerPlugin};
 pub(super) use operation_kind::OperationKindPlugin;
 
 pub use naming::{generates_namespace, lower_camel, qualify_for_namespace};
@@ -59,38 +50,46 @@ use crate::OperationKind;
 /// defaults to a deployment target older than Swift concurrency. Requests are
 /// dispatched in a `Task`, so the generated API has to say when it is
 /// available.
-pub const SWIFT_AVAILABILITY: &str = "@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)";
+pub const SWIFT_AVAILABILITY: Code =
+    code! { @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *) };
 
 /// `Core` publishes its view model through the `Observation` framework, which
 /// arrived later than Swift concurrency, so it alone carries a higher bar than
 /// [`SWIFT_AVAILABILITY`].
-pub const SWIFT_OBSERVABLE_AVAILABILITY: &str =
-    "@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)";
+pub const SWIFT_OBSERVABLE_AVAILABILITY: Code =
+    code! { @available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *) };
 
-/// One variant of an effect enum, as the plugins see it: the registry's view
-/// of the variant (its emitted name and payload type) paired with what the
-/// operation declared.
+/// The effect of the app: the variants of its enum from the registry, each
+/// paired with what the operation declares.
 #[derive(Debug, Clone)]
-pub struct Variant<'a> {
+pub struct AppEffect {
+    /// The registry name of the enum.
+    pub name: QualifiedTypeName,
+    pub variants: Vec<Variant>,
+}
+
+/// One variant of an [`AppEffect`].
+#[derive(Debug, Clone)]
+pub struct Variant {
     /// The variant name the emitters use, after any rename.
-    pub name: &'a str,
+    pub name: String,
     /// The kind the operation declares, or `None` for a legacy operation whose
     /// kind is decided by the call site.
     pub kind: Option<OperationKind>,
-    /// The type the request resolves with, in the emitter's spelling. `None`
-    /// for a notification.
+    /// The type the request resolves with. `None` for a notification, which is
+    /// not resolved, and for an operation that declares no kind, which the shell
+    /// resolves with bytes that it makes itself.
     pub output: Option<Format>,
-    /// The operation type the variant carries, from the registry the emitter
-    /// has already respelled.
-    pub operation: &'a Format,
+    /// The operation type the variant carries.
+    pub operation: Format,
     /// Whether the operation is `crux_core::render::RenderOperation`, which the
     /// generated `Core` handles itself.
     pub render: bool,
     /// The doc comment of the operation type, which the handler method
     /// carries.
-    pub doc: &'a [String],
+    pub doc: Vec<String>,
     /// The handler group of the variant, or `None` if it is in no group.
-    pub group: Option<&'a str>,
+    pub group: Option<String>,
 }
 
 /// One handler group of an effect, with the variants in it.
@@ -100,7 +99,7 @@ pub struct Member<'a> {
     pub name: &'a str,
     /// The variants in this group, in declaration order. Never the render
     /// variant.
-    pub variants: Vec<&'a Variant<'a>>,
+    pub variants: Vec<&'a Variant>,
 }
 
 impl Member<'_> {
@@ -110,6 +109,11 @@ impl Member<'_> {
         format!("{}Handler", self.name)
     }
 
+    /// The phrase for the group in an error about the name of its handler.
+    pub fn origin(&self) -> String {
+        format!("the effect group `{}`", self.name)
+    }
+
     /// The name of the property or parameter that holds the handler of this
     /// group, before a language escapes it.
     pub fn parameter(&self) -> String {
@@ -117,184 +121,86 @@ impl Member<'_> {
     }
 }
 
-/// The effect enum a plugin hook was called for.
-#[derive(Debug)]
-pub struct Matched<'a> {
-    /// The effect enum's emitted name.
-    pub name: &'a str,
-    /// Whether this is the first registered effect. The `OperationKind` type and
-    /// the handler API use fixed names, so they are emitted only once per
-    /// generated package.
-    pub primary: bool,
-    pub variants: Vec<Variant<'a>>,
-}
-
-/// Pair the container being emitted with the effect metadata recorded for it,
-/// or `None` if this container is not a registered effect enum.
-///
-/// Every variant has to line up — the generated `switch` is exhaustive, so a
-/// half-understood effect is worse than none at all.
-///
-/// The container's name is still in registry spelling, as the effect metadata
-/// is, so that is what they are compared in. Each output, recorded during
-/// reflection, is respelled for `Language` here, once.
-pub fn matched<'a, Language: Requalify>(
-    effects: &'a [EffectMeta],
-    ctx: &EmitContext<'a>,
-) -> Option<Matched<'a>> {
-    let ContainerFormat::Enum(registry_variants, _, _) = ctx.container.format else {
-        return None;
-    };
-    let index = effects
-        .iter()
-        .position(|e| &e.effect == ctx.container.name)?;
-
-    let recorded = &effects[index].variants;
-    if recorded.len() != registry_variants.len() {
-        return None;
-    }
-
-    let mut variants = Vec::with_capacity(recorded.len());
-    for meta in recorded {
-        let named = registry_variants.get(&u32::try_from(meta.index).ok()?)?;
-        let VariantFormat::NewType(operation) = &named.value else {
+impl AppEffect {
+    /// Returns `None` if `registry` has no enum for `effect`, or if a variant of
+    /// one does not match a variant of the other. The generated `switch` must
+    /// have every variant.
+    pub fn new(registry: &Registry, effect: &EffectMeta) -> Option<Self> {
+        let ContainerFormat::Enum(EnumFormat { variants, .. }) = registry.get(&effect.effect)?
+        else {
             return None;
         };
-        variants.push(Variant {
-            name: named.name.as_str(),
-            kind: meta.kind,
-            output: output_of(meta).map(|format| {
-                let mut format = format.clone();
-                Language::requalify_format(ctx.config, &mut format);
-                format
-            }),
-            operation: operation.as_ref(),
-            render: meta.render,
-            doc: &meta.doc,
-            group: meta.group.as_deref(),
-        });
-    }
-
-    Some(Matched {
-        name: effects[index].effect.name.as_str(),
-        primary: index == 0,
-        variants,
-    })
-}
-
-/// The app's effect, and the `Request` that carries it to the shell.
-///
-/// The plugins write `dispatch(request)`, `CoreBridge` and `Core` after
-/// `Request`, in its module. The hook sees only `Request` there, so this type
-/// holds what that code needs from the effect.
-#[derive(Debug, Clone)]
-pub struct RootEffect {
-    /// The registry name of the effect enum.
-    pub name: QualifiedTypeName,
-    /// The registry name of the variant that carries `RenderOperation`, or
-    /// `None` if the effect has no such variant. `Core` is generated only for an
-    /// effect that has one.
-    pub render_variant: Option<String>,
-    /// The registry name of `Request`.
-    pub request: QualifiedTypeName,
-}
-
-impl RootEffect {
-    /// Returns `None` if `registry` has no enum for `effect`.
-    pub fn new(
-        registry: &Registry,
-        effect: &EffectMeta,
-        request: &QualifiedTypeName,
-    ) -> Option<Self> {
-        let ContainerFormat::Enum(variants, _, _) = registry.get(&effect.effect)? else {
+        if effect.variants.len() != variants.len() {
             return None;
-        };
-        let render_variant = effect
+        }
+        let variants = effect
             .variants
             .iter()
-            .find(|variant| variant.render)
-            .and_then(|variant| variants.get(&u32::try_from(variant.index).ok()?))
-            .map(|variant| variant.name.clone());
+            .map(|meta| {
+                let registered = variants.get(&u32::try_from(meta.index).ok()?)?;
+                let VariantFormat::NewType(operation) = &registered.value else {
+                    return None;
+                };
+                Some(Variant {
+                    name: registered.name.clone(),
+                    kind: meta.kind,
+                    output: output_of(meta).cloned(),
+                    operation: operation.as_ref().clone(),
+                    render: meta.render,
+                    doc: meta.doc.clone(),
+                    group: meta.group.clone(),
+                })
+            })
+            .collect::<Option<_>>()?;
 
         Some(Self {
             name: effect.effect.clone(),
-            render_variant,
-            request: request.clone(),
+            variants,
         })
     }
 
-    /// Whether `Request` is in the module that `config` describes.
-    pub fn generates_request(&self, config: &CodeGeneratorConfig) -> bool {
-        config.generates(&self.request)
-    }
-
-    /// Whether `ctx` is for `Request`.
-    pub fn is_request(&self, ctx: &EmitContext) -> bool {
-        ctx.container.name == &self.request
-    }
-}
-
-/// The output format to generate a signature from.
-///
-/// A notification is never resolved, and an operation that declares no kind is
-/// resolved by the shell with bytes it produces itself, so neither has an
-/// output the generated API names.
-const fn output_of(meta: &EffectVariantMeta) -> Option<&Format> {
-    match (&meta.output, meta.kind) {
-        (Some(format), Some(OperationKind::Request | OperationKind::Stream)) => Some(format),
-        _ => None,
-    }
-}
-
-/// The output format of each request and stream of `effect`, once each, in
-/// registry spelling.
-///
-/// The generated dispatcher serializes each of these formats. A module must
-/// declare what a format needs (for example, the TypeScript `Optional` alias
-/// and the bincode helpers for an option), even if no type of the module has
-/// a field of that format. Each type name in a format is a registered type,
-/// because the outputs were reflected into the registry in which the effect
-/// was recorded.
-pub fn output_formats(effect: &EffectMeta) -> Vec<Format> {
-    let mut formats: Vec<Format> = Vec::new();
-    for format in effect.variants.iter().filter_map(output_of) {
-        if !formats.contains(format) {
-            formats.push(format.clone());
+    /// The effect, with each operation and output as `Language` refers to it in
+    /// the module of `config`.
+    pub fn qualified_for<Language: Requalify>(&self, config: &CodeGeneratorConfig) -> Self {
+        let mut effect = self.clone();
+        for variant in &mut effect.variants {
+            Language::requalify_format(config, &mut variant.operation);
+            if let Some(output) = &mut variant.output {
+                Language::requalify_format(config, output);
+            }
         }
+        effect
     }
-    formats
-}
 
-/// Whether the dispatcher will serialize an output, which is what needs a
-/// serializer imported.
-pub fn serializes_output(effects: &[EffectMeta]) -> bool {
-    effects.first().is_some_and(|effect| {
-        effect.variants.iter().any(|variant| {
-            matches!(
-                variant.kind,
-                Some(OperationKind::Request | OperationKind::Stream)
-            )
-        })
-    })
-}
+    /// The output format of each request and stream, once each.
+    ///
+    /// The generated dispatcher serializes each of these formats. A module must
+    /// declare what a format needs (for example, the TypeScript `Optional` alias
+    /// and the bincode functions for an option), even if no type of the module has
+    /// a field of that format.
+    pub fn output_formats(&self) -> Vec<Format> {
+        let mut formats: Vec<Format> = Vec::new();
+        for format in self.variants.iter().filter_map(|v| v.output.as_ref()) {
+            if !formats.contains(format) {
+                formats.push(format.clone());
+            }
+        }
+        formats
+    }
 
-/// Where the TypeScript bincode runtime lives: `./bincode`, or the
-/// [`import_path`](typescript::import_path) of the external package for the
-/// `bincode` namespace. The import then agrees with the dependency in
-/// `package.json`.
-pub fn bincode_import_path(config: &CodeGeneratorConfig) -> String {
-    config
-        .external_packages()
-        .get("bincode")
-        .map_or_else(|| "./bincode".to_string(), typescript::import_path)
-}
+    /// Whether the handler has an asynchronous method, which is what needs
+    /// `Task` imported in C#.
+    pub fn has_request(&self) -> bool {
+        self.variants
+            .iter()
+            .any(|variant| variant.kind == Some(OperationKind::Request))
+    }
 
-impl<'a> Matched<'a> {
     /// The variant carrying `RenderOperation`, if the effect has one.
     ///
     /// The generated `Core` is only emitted for an effect that has one, since
     /// its whole job is to own the view loop.
-    pub fn render_variant(&self) -> Option<&Variant<'a>> {
+    pub fn render_variant(&self) -> Option<&Variant> {
         self.variants.iter().find(|variant| variant.render)
     }
 
@@ -306,7 +212,7 @@ impl<'a> Matched<'a> {
     pub fn members(&self) -> Vec<Member<'_>> {
         let mut members: Vec<Member<'_>> = Vec::new();
         for variant in &self.variants {
-            let Some(name) = variant.group else {
+            let Some(name) = variant.group.as_deref() else {
                 continue;
             };
             if let Some(member) = members.iter_mut().find(|member| member.name == name) {
@@ -323,9 +229,32 @@ impl<'a> Matched<'a> {
 
     /// The variants in no group, in declaration order. This includes the
     /// render variant. `EffectHandler` declares these methods itself.
-    pub fn ungrouped(&self) -> impl Iterator<Item = &Variant<'a>> {
+    pub fn ungrouped(&self) -> impl Iterator<Item = &Variant> {
         self.variants
             .iter()
             .filter(|variant| variant.group.is_none())
     }
+}
+
+/// The output format to generate a signature from.
+///
+/// A notification is never resolved, and an operation that declares no kind is
+/// resolved by the shell with bytes it produces itself, so neither has an
+/// output the generated API names.
+const fn output_of(meta: &EffectVariantMeta) -> Option<&Format> {
+    match (&meta.output, meta.kind) {
+        (Some(format), Some(OperationKind::Request | OperationKind::Stream)) => Some(format),
+        _ => None,
+    }
+}
+
+/// Where the TypeScript bincode runtime lives: `./bincode`, or the
+/// [`import_path`](typescript::import_path) of the external package for the
+/// `bincode` namespace. The import then agrees with the dependency in
+/// `package.json`.
+pub fn bincode_import_path(config: &CodeGeneratorConfig) -> String {
+    config
+        .external_packages()
+        .get("bincode")
+        .map_or_else(|| "./bincode".to_string(), typescript::import_path)
 }

@@ -4,49 +4,40 @@
 //! The union that facet-generate emits for an enum already discriminates on
 //! `kind`, so the accessor is a function rather than a property.
 
-use std::io;
-
 use facet_generate::generation::{
     code::{Code, code},
-    indent::IndentWrite,
-    plugin::EmitContext,
     typescript::code,
 };
 
-use super::Matched;
+use super::{AppEffect, Item};
 use crate::{OperationKind, type_generation::facet::plugins::lower_camel};
 
-pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext) -> io::Result<()> {
-    let kind = m.primary.then(kind);
-    let accessor = accessor(m);
-
-    code! {
-
-        $kind
-
-        $accessor
-    }
-    .write(w)
+pub(super) fn items(m: &AppEffect) -> Vec<Item> {
+    vec![
+        Item::type_alias("OperationKind", OPERATION_KIND),
+        Item::function(
+            format!("{}OperationKind", lower_camel(&m.name.name)),
+            accessor(m),
+        ),
+    ]
 }
 
-fn kind() -> Code {
-    code! {
-        /**
-         * How many times the shell is expected to resolve a request:
-         * `notify` never, `request` exactly once, `stream` any number of times.
-         */
-        export type OperationKind = "notify" | "request" | "stream";
-    }
-}
+const OPERATION_KIND: Code = code! {
+    /**
+     * How many times the shell is expected to resolve a request:
+     * `notify` never, `request` exactly once, `stream` any number of times.
+     */
+    export type OperationKind = "notify" | "request" | "stream";
+};
 
-fn accessor(m: &Matched<'_>) -> Code {
-    let effect = code::type_name(m.name);
-    let prefix = Code::raw(lower_camel(m.name));
+fn accessor(m: &AppEffect) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let prefix = Code::raw(lower_camel(&m.name.name));
     let cases: Vec<Code> = m
         .variants
         .iter()
         .map(|variant| {
-            let name = code::string_literal(variant.name);
+            let name = code::string_literal(&variant.name);
             let kind = match variant.kind {
                 Some(OperationKind::Notify) => code::string_literal("notify"),
                 Some(OperationKind::Request) => code::string_literal("request"),

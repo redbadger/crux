@@ -26,6 +26,22 @@ and this project adheres to
   of its request. The `#[effect]` macro writes both, so only an implementation
   that you wrote by hand must change
   ([#645](https://github.com/redbadger/crux/pull/645)).
+- **The generated Swift package needs Swift 6.0 (Xcode 16) or later.** It builds
+  in the Swift 6 language mode, but an app that depends on it can keep its own
+  language mode. Each generated type is now `Sendable`. If your code has a
+  `Sendable` extension of a generated type, delete it. A type from an external
+  package must be `Sendable` too. If a type has an `i128` or `u128` field, the
+  package needs macOS 15, iOS 18, watchOS 11, tvOS 18 or visionOS 2, which you
+  set with `Config::builder(..).platform(..)`.
+- **A shared type with the name of a generated type is now an error from the
+  function that generates the language.** Before, `TypeRegistry::build` returned
+  the error. For example, `CodeGenerator::swift` now returns it if a type is
+  called `EffectHandler`. A name is reserved only in a language that uses it:
+  `IEffectHandler` only in C#, and `FfiBridge` only if you configure `boltffi`.
+- **The C# runtime class `BincodeHelpers` is now called `BincodeContainers`.** If
+  your own code uses the class, change the name. If you generate C# and a shared
+  type or a variant is called `BincodeContainers`, rename it with
+  `#[facet(rename = "...")]`.
 
 ### 🚀 Features
 
@@ -85,11 +101,11 @@ and this project adheres to
 
   A type that implements all of `EffectHandler` still compiles. If no variant
   is in a group, the generated code does not change. `TypeRegistry::build`
-  rejects `Render` in a group. It also rejects a group whose handler has the
-  name of a registered type or a name that the shell API uses, and a group
-  with the name of a variant in no group. If the effect has groups, a
-  registered type in the namespace of the effect cannot be called `Pick`,
-  `GroupedEffectHandler` or `IGroupedEffectHandler`.
+  rejects `Render` in a group, and a group with the name of a variant in no
+  group. If the effect has groups, it also rejects a registered type called
+  `Pick` in the namespace of the effect. If the handler of a group has the
+  name of a registered type, or a name that the shell API uses, the function
+  that generates the language returns an error.
   `EffectBuilder::group` records the group, and `EffectVariantMeta` has a new
   `group` field. See the
   [effect groups RFC](https://redbadger.github.io/crux/rfcs/effect-groups.html)
@@ -97,6 +113,9 @@ and this project adheres to
 
 ### 🐛 Bug Fixes
 
+- **An error in the types or in their names doesn't remove the output of an
+  earlier run.** Type generation now checks both before it empties the output
+  directory.
 - **The generated C# project can now reference the `BoltFFI` package.**
   `FfiBridge.cs` uses `CoreFfi`, which is in the `NuGet` package that
   `boltffi pack csharp` builds, so the generated project did not compile until
@@ -154,9 +173,8 @@ and this project adheres to
 
 ### ⚙️ Miscellaneous Tasks
 
-- **Facet type generation now requires exactly `facet_generate` 0.23.5.** If your
-  app depends on `facet_generate` directly, use the same version. The generated
-  code does not change.
+- **Facet type generation now requires `facet_generate` 0.24.** If your app
+  depends on `facet_generate` directly, use the same version.
 
 ## [0.21.0](https://github.com/redbadger/crux/compare/crux_core-v0.20.0...crux_core-v0.21.0) - 2026-09-06
 

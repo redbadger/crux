@@ -1,45 +1,35 @@
 //! TypeScript: the `CoreBridge` interface and the `Core` class.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        bincode::typescript::write_serialize_value,
+        bincode::typescript::serialize_value,
         code::{Code, code},
-        indent::IndentWrite,
-        typescript::{TypeScript, code, render_type},
+        plugin::Item,
+        typescript::{TypeScript, code},
     },
     reflection::format::{Format, QualifiedTypeName},
 };
 use heck::ToUpperCamelCase;
 
-use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect};
+use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect, CorePlugin};
 
-/// `app` refers to the event and the view model as `config`'s module does.
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    effect: &CoreEffect<'_>,
-    app: &AppMeta,
-    config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<()> {
-    let bridge = bridge();
-    // TypeScript generates one file per module, so the bridge goes in here
-    // rather than into a companion file.
-    let bridged = ffi.filter(|ffi| ffi.typescript_ffi().is_some());
-    let ffi_bridge = bridged.map(|ffi| ffi_bridge(ffi.class_name()));
-    let core = core(effect, app, config, bridged)?;
+/// `CoreBridge`, `Core` and, if the TypeScript bindings are configured,
+/// `FfiBridge`. TypeScript has one file for each module, so `FfiBridge` goes
+/// beside `Core`.
+pub(super) fn items(plugin: &CorePlugin, config: &CodeGeneratorConfig) -> Vec<Item> {
+    let app = plugin.app.qualified_for::<TypeScript>(config);
+    let class = plugin
+        .ffi_for(BoltFfi::typescript_ffi)
+        .map(|(class, _)| class);
 
-    code! {
-
-        $bridge
-
-        $ffi_bridge
-
-        $core
-    }
-    .write(w)
+    let mut items = vec![Item::interface("CoreBridge", CORE_BRIDGE)];
+    items.extend(class.map(|class| Item::class("FfiBridge", ffi_bridge(class))));
+    items.push(Item::class(
+        "Core",
+        core(&plugin.effect, &app, config, class),
+    ));
+    items
 }
 
 /// `FfiBridge`, the `CoreBridge` over `BoltFFI`'s wasm bindings.
@@ -71,47 +61,39 @@ fn ffi_bridge(class: &str) -> Code {
     }
 }
 
-fn bridge() -> Code {
-    code! {
-        /**
-         * The core's FFI surface, as bytes. Implement it around the bindings your
-         * Rust crate exports, or with a fake for tests.
-         */
-        export interface CoreBridge {
-            update(event: Uint8Array): Uint8Array;
-            resolve(id: uint32, output: Uint8Array): Uint8Array;
-            view(): Uint8Array;
-        }
+const CORE_BRIDGE: Code = code! {
+    /**
+     * The core's FFI surface, as bytes. Implement it around the bindings your
+     * Rust crate exports, or with a fake for tests.
+     */
+    export interface CoreBridge {
+        update(event: Uint8Array): Uint8Array;
+        resolve(id: uint32, output: Uint8Array): Uint8Array;
+        view(): Uint8Array;
     }
-}
+};
 
 fn core(
-    effect: &CoreEffect<'_>,
+    effect: &CoreEffect,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<Code> {
-    let render = Code::raw(effect.render_variant);
-    let render_kind = code::string_literal(effect.render_variant);
+    ffi_class: Option<&str>,
+) -> Code {
+    let render = Code::raw(&effect.render_variant);
+    let render_kind = code::string_literal(&effect.render_variant);
     let event_format = Format::TypeName(app.event.clone());
     let event = code::render_type(&event_format, config);
-    let serialize_event =
-        Code::from_writer(|w| write_serialize_value(w, "event", &event_format, config))?;
+    let serialize_event = serialize_value(&code! { event }, &event_format, config);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let deserialize_view = deserialize_expr(&app.view_model, config);
     let handler_api = |name| {
-        Code::raw(qualify_for_namespace::<TypeScript>(
-            name,
-            &effect.name.namespace,
-            config,
-            render_type,
-        ))
+        qualify_for_namespace::<TypeScript>(name, &effect.name.namespace, config, code::render_type)
     };
     let handler = handler_api("EffectHandler");
     let dispatcher = handler_api("EffectDispatcher");
-    let create = ffi.map(|ffi| create(ffi.class_name(), &handler, &view_model));
+    let create = ffi_class.map(|class| create(class, &handler, &view_model));
 
-    Ok(code! {
+    code! {
         /**
          * The shell's side of the core: it serializes events, dispatches the
          * requests that come back, and resolves them through the bridge.
@@ -166,7 +148,7 @@ fn core(
                 return $deserialize_view;
             }
         }
-    })
+    }
 }
 
 /// The one-argument constructor, as a static factory: the wasm module has to

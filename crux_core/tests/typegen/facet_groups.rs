@@ -8,6 +8,7 @@ use crux_core::{
 };
 
 use super::{
+    facet_clash_test::{assert_rejected_by, name_errors},
     facet_shared::{Event, Get, Legacy, Probe, Publish, Subscribe, ViewModel},
     toolchain::{build, kotlinc_build, swift_build},
 };
@@ -696,21 +697,27 @@ mod render_group {
     }
 }
 
+/// A group called `Effect` gives a second `EffectHandler`.
 #[test]
 fn a_group_cannot_generate_effect_handler() {
-    let message = build_error::<effect_group::Effect>();
-    assert!(
-        message.contains("effect group `Effect` would generate `EffectHandler`"),
-        "unexpected message: {message}"
+    let generator = build_with::<effect_group::Effect>().expect("should build the registry");
+    assert_rejected_by(
+        &generator,
+        &["swift", "kotlin", "csharp", "typescript"],
+        "EffectHandler`, which `EffectHandlerPlugin` declares for the effect group `Effect`",
     );
 }
 
+/// Only Swift and C# have a type for the grouped handler.
 #[test]
 fn a_group_cannot_generate_grouped_effect_handler() {
-    let message = build_error::<grouped_effect_group::Effect>();
-    assert!(
-        message.contains("effect group `GroupedEffect` would generate `GroupedEffectHandler`"),
-        "unexpected message: {message}"
+    let generator =
+        build_with::<grouped_effect_group::Effect>().expect("should build the registry");
+    assert_rejected_by(
+        &generator,
+        &["swift", "csharp"],
+        "GroupedEffectHandler`, which `EffectHandlerPlugin` declares for the effect group \
+         `GroupedEffect`",
     );
 }
 
@@ -761,58 +768,42 @@ pub struct IGroupedEffectHandler {
     pub whoops: String,
 }
 
-#[test]
-fn a_type_cannot_have_the_name_of_a_group_handler() {
-    let message = clash_error::<StoreHandler>();
-    assert!(
-        message.contains(
-            "effect group `Store` would generate `StoreHandler`, but a shared type has that name"
-        ),
-        "unexpected message: {message}"
-    );
-}
-
-/// Registers the app with groups and the type `T`, and returns the error
-/// that `build` gives.
-fn clash_error<T: for<'a> facet::Facet<'a>>() -> String {
-    let error = TypeRegistry::new()
+/// The result of `build` for the app with groups and the type `T`.
+fn app_with<T: for<'a> facet::Facet<'a>>() -> Result<CodeGenerator, TypeGenError> {
+    TypeRegistry::new()
         .register_app::<App>()
         .expect("should register the app")
         .register_type::<T>()
         .expect("should register the clashing type")
         .build()
-        .err()
-        .expect("should reject the clashing type");
+}
 
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    message
+/// In C#, the name is `IStoreHandler`.
+#[test]
+fn a_type_cannot_have_the_name_of_a_group_handler() {
+    assert_rejected_by(
+        &app_with::<StoreHandler>().expect("should build the registry"),
+        &["swift", "kotlin", "typescript"],
+        "has the same name as `StoreHandler`, which `EffectHandlerPlugin` declares",
+    );
 }
 
 /// `GroupedEffectHandler` (Swift) and `IGroupedEffectHandler` (C#) are
 /// generated only when the effect has groups.
 #[test]
 fn a_type_cannot_be_called_grouped_effect_handler_when_the_effect_has_groups() {
-    for (message, name) in [
-        (
-            clash_error::<GroupedEffectHandler>(),
-            "GroupedEffectHandler",
-        ),
-        (
-            clash_error::<IGroupedEffectHandler>(),
-            "IGroupedEffectHandler",
-        ),
-    ] {
-        assert!(
-            message.contains(&format!(
-                "`{name}` is generated for the shell API when an effect has groups"
-            )),
-            "unexpected message: {message}"
-        );
-    }
+    assert_rejected_by(
+        &app_with::<GroupedEffectHandler>().expect("should build the registry"),
+        &["swift"],
+        "has the same name as `GroupedEffectHandler`, which `EffectHandlerPlugin` declares",
+    );
+    assert_rejected_by(
+        &app_with::<IGroupedEffectHandler>().expect("should build the registry"),
+        &["csharp"],
+        "has the same name as `IGroupedEffectHandler`, which `EffectHandlerPlugin` declares",
+    );
 
-    TypeRegistry::new()
+    let without_groups = TypeRegistry::new()
         .register_app::<super::facet_shared::App>()
         .expect("should register the app without groups")
         .register_type::<GroupedEffectHandler>()
@@ -820,7 +811,8 @@ fn a_type_cannot_be_called_grouped_effect_handler_when_the_effect_has_groups() {
         .register_type::<IGroupedEffectHandler>()
         .expect("should register the type")
         .build()
-        .expect("an app without groups can have types with these names");
+        .expect("should build the registry");
+    assert_eq!(name_errors(&without_groups), vec![]);
 }
 
 #[allow(clippy::unsafe_derive_deserialize)]
@@ -833,7 +825,9 @@ pub struct Pick {
 /// type `Pick`, which a shared type with the same name would hide.
 #[test]
 fn a_type_cannot_be_called_pick_when_the_effect_has_groups() {
-    let message = clash_error::<Pick>();
+    let Err(TypeGenError::Generation(message)) = app_with::<Pick>() else {
+        panic!("expected a generation error");
+    };
     assert!(
         message.contains("the generated TypeScript uses the utility type `Pick`"),
         "unexpected message: {message}"

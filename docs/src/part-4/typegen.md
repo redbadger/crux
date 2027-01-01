@@ -1046,10 +1046,10 @@ larger one.
   `@available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)`,
   because `Task {}` needs those versions and the generated
   `Package.swift` declares no `platforms:`. A package that declares its
-  own platforms conforms without repeating the annotation. Note also
-  that the generated operation and output types are not `Sendable`, so
-  a `@MainActor` type conforming to the `Sendable` `EffectHandler`
-  needs a `nonisolated` extension (see the
+  own platforms conforms without repeating the annotation. The methods
+  for notifications and streams are synchronous and not isolated to an
+  actor, so a `@MainActor` type that conforms to `EffectHandler` needs
+  them in a `nonisolated` extension (see the
   [iOS chapter](../part-2/shell/ios.md)). The generated `Core` is
   `@Observable`, so it alone carries
   `@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)` and the
@@ -1064,8 +1064,16 @@ larger one.
   (and their C# `I`-prefixed forms) are reserved names in the namespace of
   the effect. `Core`, `CoreBridge`, `ICoreBridge`, `FfiBridge` and the C#
   `EffectDispatcherExtensions` are reserved names in the root namespace.
-  `TypeRegistry::build` fails if one of your shared types or effect
-  variants claims one.
+  If one of your shared types has the name of a generated type, the
+  function that generates the language (for example `swift`) returns an
+  error and doesn't change the output of an earlier run. A name is
+  reserved only in a language that uses it, and `FfiBridge` only if you
+  configure `boltffi`. An effect variant called `OperationKind` is an
+  error from `TypeRegistry::build`.
+- The generated Swift package needs Swift 6.0 (Xcode 16) or later, and it
+  builds in the Swift 6 language mode. Your app can keep its own language
+  mode. Each generated type is `Sendable`, so a type from an external
+  package must be `Sendable` too.
 - `CodeGenerator::without_core()` turns off `Core` and `CoreBridge`, and
   with them the BoltFFI bridge, which is an error to configure alongside
   it; `CodeGenerator::without_effect_handlers()` turns off those and the
@@ -1081,5 +1089,5 @@ larger one.
   and TypeScript, and every shell then has to alias one of them at the
   import. The bundled capabilities avoid this with verb+noun names such as
   `SetValue`, and your own operations are worth naming the same way.
-- Facet type generation requires exactly `facet_generate` 0.23.5. If your app
-  depends on `facet_generate` directly, use the same version.
+- Facet type generation requires `facet_generate` 0.24. If your app depends on
+  `facet_generate` directly, use the same version.

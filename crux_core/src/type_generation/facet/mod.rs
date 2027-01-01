@@ -124,7 +124,6 @@ use std::{
     path::Path,
     process::Command,
     result::Result,
-    sync::Arc,
 };
 
 use facet::Facet;
@@ -145,8 +144,7 @@ pub use self::app::AppMeta;
 pub use self::boltffi::{BoltFfi, CSharpFfi, KotlinFfi, SwiftFfi, TypeScriptFfi};
 pub use self::effects::{EffectBuilder, EffectMeta, EffectVariantMeta};
 use self::plugins::{
-    CSHARP_DISPATCH_EXTENSIONS, CorePlugin, EffectHandlerPlugin, FFI_BRIDGE_FILE,
-    OperationKindPlugin, RootEffect,
+    AppEffect, CorePlugin, DispatchRequestPlugin, EffectHandlerPlugin, OperationKindPlugin,
 };
 use crate::{App, EffectFFI};
 
@@ -195,33 +193,6 @@ impl Export for () {
     }
 }
 
-/// Names that the generated handler API uses in the namespace of the app's
-/// effect. A registered type with one of these names in that namespace would
-/// be silently shadowed, so [`TypeRegistry::build`] rejects it instead.
-const EFFECT_TYPE_NAMES: &[&str] = &[
-    "OperationKind",
-    "EffectHandler",
-    "IEffectHandler",
-    "EffectSink",
-    "IEffectSink",
-    "EffectDispatcher",
-];
-
-/// Names that the generated `Core` and its bridge use in the namespace of
-/// `Request`, which is ROOT. [`TypeRegistry::build`] rejects a registered type
-/// with one of these names in that namespace.
-const REQUEST_TYPE_NAMES: &[&str] = &[
-    "Core",
-    "CoreBridge",
-    "ICoreBridge",
-    // The C# class of the `Dispatch(request)` extension method.
-    CSHARP_DISPATCH_EXTENSIONS,
-    // Only emitted when `boltffi` is configured, but reserved unconditionally:
-    // whether a shared type clashes should not depend on how the shell is
-    // wired up. The type is named like the file it is written into.
-    FFI_BRIDGE_FILE,
-];
-
 /// The range of the `typescript` dev dependency in the `package.json` that
 /// [`CodeGenerator::typescript`] writes, unless the app sets a different range
 /// with [`CodeGenerator::typescript_version`].
@@ -248,16 +219,6 @@ pub const DEFAULT_TYPESCRIPT_VERSION: &str = "^7.0.2";
 /// Upstream issue: <https://github.com/boltffi/boltffi/issues/1125>
 pub const DEFAULT_BOLTFFI_RUNTIME_VERSION: &str = "0.32.1";
 
-/// Names that the generated shell API claims only when a variant of the
-/// effect is in a handler group: the Swift protocol and the C# interface that
-/// forward the methods of each group. An app without groups can still use
-/// them.
-///
-/// The TypeScript function `groupedEffectHandler` is a value, not a type. Its
-/// name is in lower camel case, and the names of Rust types are in upper camel
-/// case, so it needs no check.
-const GROUPED_TYPE_NAMES: &[&str] = &["GroupedEffectHandler", "IGroupedEffectHandler"];
-
 /// The TypeScript utility type in the signature of `groupedEffectHandler`. A
 /// shared type with this name would hide it, and the generated code would not
 /// compile.
@@ -280,10 +241,12 @@ pub struct TypeRegistry {
 
 pub struct CodeGenerator {
     registry: Registry,
-    effects: Arc<[EffectMeta]>,
+    effects: Vec<EffectMeta>,
     app: Option<AppMeta>,
-    /// The app's effect and its `Request`, or `None` if no app is registered.
-    root_effect: Option<RootEffect>,
+    /// The app's effect, or `None` if no app is registered.
+    effect: Option<AppEffect>,
+    /// The registry name of `Request`, or `None` if no app is registered.
+    request: Option<QualifiedTypeName>,
     handlers: bool,
     core: bool,
     boltffi: Option<BoltFfi>,
@@ -509,8 +472,10 @@ impl TypeRegistry {
     /// # Errors
     /// Returns a [`TypeGenError`] if the type registration fails, if an effect
     /// is registered without [`register_app`](Self::register_app), if more than
-    /// one effect is registered, or if a registered type or effect variant
-    /// claims a name that is already taken.
+    /// one effect is registered, or if an effect variant or a handler group has a
+    /// name that the generated shell API cannot use. A registered type with the
+    /// name of a generated type gives an error later, from the function that
+    /// generates a language.
     pub fn build(&mut self) -> Result<CodeGenerator, TypeGenError> {
         if let Some(effect) = self.effects.first()
             && self.effect.is_none()
@@ -528,28 +493,25 @@ impl TypeRegistry {
                 first.effect, second.effect
             )));
         }
-        let effects: Arc<[EffectMeta]> = std::mem::take(&mut self.effects).into();
+        let effects = std::mem::take(&mut self.effects);
 
         let builder = std::mem::take(&mut self.builder);
         let registry = builder
             .build()
             .map_err(|e| TypeGenError::Generation(e.to_string()))?;
 
-        let root_effect = root_effect(
-            &registry,
-            &effects,
-            self.effect.as_ref(),
-            self.request.as_ref(),
-        );
-        if !effects.is_empty() {
-            validate_names(&registry, &effects, root_effect.as_ref())?;
-        }
+        let effect = effects
+            .iter()
+            .find(|meta| Some(&meta.effect) == self.effect.as_ref())
+            .and_then(|meta| AppEffect::new(&registry, meta));
+        validate_names(&registry, &effects)?;
 
         Ok(CodeGenerator {
             registry,
             effects,
             app: self.app.clone(),
-            root_effect,
+            effect,
+            request: self.request.clone(),
             handlers: true,
             core: true,
             typescript_version: DEFAULT_TYPESCRIPT_VERSION.to_string(),
@@ -558,52 +520,19 @@ impl TypeRegistry {
     }
 }
 
-/// The app's effect and its `Request`, from the registry names that
-/// [`TypeRegistry::register_app`] records. Returns `None` if a name is missing,
-/// or if no metadata is recorded for the effect.
-fn root_effect(
-    registry: &Registry,
-    effects: &[EffectMeta],
-    effect: Option<&QualifiedTypeName>,
-    request: Option<&QualifiedTypeName>,
-) -> Option<RootEffect> {
-    let effect = effects.iter().find(|meta| Some(&meta.effect) == effect)?;
-    RootEffect::new(registry, effect, request?)
-}
-
-/// Rejects registered types and effect variants that would collide with the
-/// generated effect handler API.
-fn validate_names(
-    registry: &Registry,
-    effects: &[EffectMeta],
-    root_effect: Option<&RootEffect>,
-) -> Result<(), TypeGenError> {
-    let Some(primary) = effects.first() else {
-        return Ok(());
-    };
-
-    for name in registry.keys() {
-        let claimed = (name.namespace == primary.effect.namespace
-            && EFFECT_TYPE_NAMES.contains(&name.name.as_str()))
-            || root_effect.is_some_and(|root_effect| {
-                name.namespace == root_effect.request.namespace
-                    && REQUEST_TYPE_NAMES.contains(&name.name.as_str())
-            });
-        if claimed {
-            return Err(TypeGenError::Generation(format!(
-                "`{}` is generated for the shell API, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`.",
-                name.name
-            )));
-        }
-    }
-
+/// Rejects effect variants and handler groups that the generated shell API
+/// cannot express.
+///
+/// The generator checks the names of the types itself, because it reads the
+/// names of the items that the plugins add to a module.
+fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
     validate_groups(registry, effects)?;
 
     for effect in effects {
         let registry_variants = match registry.get(&effect.effect) {
-            Some(facet_generate::reflection::format::ContainerFormat::Enum(variants, _, _)) => {
-                Some(variants)
-            }
+            Some(facet_generate::reflection::format::ContainerFormat::Enum(
+                facet_generate::reflection::format::EnumFormat { variants, .. },
+            )) => Some(variants),
             _ => None,
         };
         for variant in &effect.variants {
@@ -645,14 +574,14 @@ fn operation_kind_collision(effect: &str, ident: &str, registry_name: &str) -> O
         ));
     }
 
-    let record = csharp::variant_record_name(effect, registry_name);
+    let record = csharp::code::variant_record_name(effect, registry_name).into_string();
     if record == KIND {
         return Some(format!(
             "`{KIND}` type, because the C# record of the variant is called `{record}`"
         ));
     }
 
-    let case = swift::case_name(registry_name);
+    let case = swift::code::case_name(registry_name).into_string();
     if case == "operationKind" {
         return Some(format!(
             "`operationKind` accessor, because the Swift case of the variant is called `{case}`"
@@ -821,19 +750,13 @@ fn run_pnpm(dir: &Path, args: &[&str]) -> Result<(), TypeGenError> {
 /// Rejects handler groups that the generated handler API cannot express.
 ///
 /// A group name must be in upper camel case. The render variant cannot be in
-/// a group, because `EffectHandler` declares `render` itself. The generated
-/// `<Group>Handler` (and `I<Group>Handler` in C#) must not be a name that the
-/// shell API uses or the name of a registered type. A group cannot have the
-/// name of a variant in no group, because in C# its property would have the
+/// a group, because `EffectHandler` declares `render` itself. A group cannot have
+/// the name of a variant in no group, because in C# its property would have the
 /// name of the method of that variant. Two variants with the same group name
 /// are in the same group, not in two groups.
 ///
-/// If the effect has groups, a registered type cannot have a name in
-/// [`GROUPED_TYPE_NAMES`], or the name [`TYPESCRIPT_PICK`].
-///
-/// The plugins write the group handlers and `GroupedEffectHandler` next to
-/// the effect enum, so the check compares with the registered types in the
-/// namespace of the effect enum only.
+/// If the effect has groups, a registered type in the namespace of the effect
+/// cannot have the name [`TYPESCRIPT_PICK`].
 fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
     use facet_generate::reflection::format::{ContainerFormat, Namespace};
     use heck::ToUpperCamelCase;
@@ -854,7 +777,10 @@ fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), Ty
     // name is the Rust identifier.
     let emitted_name = |effect: &QualifiedTypeName, variant: &EffectVariantMeta| {
         let named = match registry.get(effect) {
-            Some(ContainerFormat::Enum(variants, ..)) => u32::try_from(variant.index)
+            Some(ContainerFormat::Enum(facet_generate::reflection::format::EnumFormat {
+                variants,
+                ..
+            })) => u32::try_from(variant.index)
                 .ok()
                 .and_then(|index| variants.get(&index)),
             _ => None,
@@ -911,31 +837,8 @@ fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), Ty
                     "effect group `{group}` has the same name as the variant `{variant}`, which is in no group. In C#, the property of the group and the method of the variant would have the same name. Choose a different group name."
                 )));
             }
-            for handler in [format!("{group}Handler"), format!("I{group}Handler")] {
-                if EFFECT_TYPE_NAMES.contains(&handler.as_str())
-                    || GROUPED_TYPE_NAMES.contains(&handler.as_str())
-                {
-                    return Err(TypeGenError::Generation(format!(
-                        "effect group `{group}` would generate `{handler}`, which the shell API uses for something else. Choose a different group name."
-                    )));
-                }
-                if registered(namespace, &handler) {
-                    return Err(TypeGenError::Generation(format!(
-                        "effect group `{group}` would generate `{handler}`, but a shared type has that name. Choose a different group name, or rename the type with `#[facet(rename = \"...\")]`."
-                    )));
-                }
-            }
         }
 
-        if !seen.is_empty()
-            && let Some(name) = GROUPED_TYPE_NAMES
-                .iter()
-                .find(|name| registered(namespace, name))
-        {
-            return Err(TypeGenError::Generation(format!(
-                "`{name}` is generated for the shell API when an effect has groups, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`."
-            )));
-        }
         if !seen.is_empty() && registered(namespace, TYPESCRIPT_PICK) {
             return Err(TypeGenError::Generation(format!(
                 "when an effect has groups, the generated TypeScript uses the utility type `{TYPESCRIPT_PICK}`, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`."
@@ -985,6 +888,9 @@ impl CodeGenerator {
     /// `<package_name>` folder of the output directory, so keep your own files
     /// out of it.
     ///
+    /// An error in the types or in their names does not remove the output of an
+    /// earlier run.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn swift(&self, config: &Config) -> Result<(), TypeGenError> {
@@ -992,22 +898,20 @@ impl CodeGenerator {
         self.check_boltffi()?;
         let path = config.out_dir.join(&config.package_name);
 
+        let installer = swift::Installer::new(&config.package_name, &path)
+            .plugin(BincodePlugin)
+            .external_packages(&config.external_packages)
+            .platforms(&config.platforms)
+            .maybe_plugin(self.operation_kind_plugin())
+            .maybe_plugin(self.effect_handler_plugin())
+            .maybe_plugin(self.dispatch_request_plugin())
+            .maybe_plugin(self.core_plugin());
+        installer.check(&self.registry)?;
+
         // remove the package of an earlier run, so that no file stays that this run does not write
         empty_dir(&path)?;
 
-        let mut installer = swift::Installer::new(&config.package_name, &path)
-            .plugin(BincodePlugin)
-            .plugin(OperationKindPlugin::new(&self.effects));
-        if self.handlers {
-            installer = installer.plugin(self.handler_plugin());
-            if let Some(core) = self.core_plugin() {
-                installer = installer.plugin(core);
-            }
-        }
-        installer
-            .external_packages(&config.external_packages)
-            .platforms(&config.platforms)
-            .generate(&self.registry)?;
+        installer.generate(&self.registry)?;
 
         Ok(())
     }
@@ -1031,11 +935,24 @@ impl CodeGenerator {
     /// keep your own files out of them. The runtime folder stays if an external
     /// package provides the runtime.
     ///
+    /// An error in the types or in their names does not remove the output of an
+    /// earlier run.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn kotlin(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating Kotlin types");
         self.check_boltffi()?;
+        let installer = kotlin::Installer::new(&config.package_name, &config.out_dir)
+            .package_manifest(false)
+            .plugin(BincodePlugin)
+            .external_packages(&config.external_packages)
+            .maybe_plugin(self.operation_kind_plugin())
+            .maybe_plugin(self.effect_handler_plugin())
+            .maybe_plugin(self.dispatch_request_plugin())
+            .maybe_plugin(self.core_plugin());
+        installer.check(&self.registry)?;
+
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -1052,19 +969,7 @@ impl CodeGenerator {
         // so this also removes the file that an earlier version wrote.
         remove_if_present(&config.out_dir.join("build.gradle.kts"))?;
 
-        let mut installer = kotlin::Installer::new(&config.package_name, &config.out_dir)
-            .package_manifest(false)
-            .plugin(BincodePlugin)
-            .plugin(OperationKindPlugin::new(&self.effects));
-        if self.handlers {
-            installer = installer.plugin(self.handler_plugin());
-            if let Some(core) = self.core_plugin() {
-                installer = installer.plugin(core);
-            }
-        }
-        installer
-            .external_packages(&config.external_packages)
-            .generate(&self.registry)?;
+        installer.generate(&self.registry)?;
 
         Ok(())
     }
@@ -1088,11 +993,23 @@ impl CodeGenerator {
     /// so keep your own files out of them. The runtime folder stays if an
     /// external package provides the runtime.
     ///
+    /// An error in the types or in their names does not remove the output of an
+    /// earlier run.
+    ///
     /// # Errors
     /// Errors that can occur during type generation.
     pub fn csharp(&self, config: &Config) -> Result<(), TypeGenError> {
         info!("Generating C# types");
         self.check_boltffi()?;
+        let installer = csharp::Installer::new(&config.package_name, &config.out_dir)
+            .plugin(BincodePlugin)
+            .external_packages(&config.external_packages)
+            .maybe_plugin(self.operation_kind_plugin())
+            .maybe_plugin(self.effect_handler_plugin())
+            .maybe_plugin(self.dispatch_request_plugin())
+            .maybe_plugin(self.core_plugin());
+        installer.check(&self.registry)?;
+
         fs::create_dir_all(&config.out_dir)?;
 
         let package_path = config.package_name.replace('.', "/");
@@ -1103,18 +1020,7 @@ impl CodeGenerator {
             remove_if_present(&config.out_dir.join("Facet/Runtime"))?;
         }
 
-        let mut installer = csharp::Installer::new(&config.package_name, &config.out_dir)
-            .plugin(BincodePlugin)
-            .plugin(OperationKindPlugin::new(&self.effects));
-        if self.handlers {
-            installer = installer.plugin(self.handler_plugin());
-            if let Some(core) = self.core_plugin() {
-                installer = installer.plugin(core);
-            }
-        }
-        installer
-            .external_packages(&config.external_packages)
-            .generate(&self.registry)?;
+        installer.generate(&self.registry)?;
 
         Ok(())
     }
@@ -1144,6 +1050,9 @@ impl CodeGenerator {
     /// earlier run stays, a lockfile from an earlier build cannot stop
     /// `pnpm install` (for example a frozen install on CI), and
     /// `tsc --build` always emits the modules again.
+    ///
+    /// An error in the types or in their names does not remove the output of an
+    /// earlier run.
     ///
     /// If the output directory has files, it must also have a `package.json`
     /// with the name `<package_name>`, which an earlier run writes. If it
@@ -1179,24 +1088,21 @@ impl CodeGenerator {
         }
         let output_dir = &config.out_dir;
 
+        let installer = typescript::Installer::new(&config.package_name, output_dir)
+            .typescript_version(&self.typescript_version)
+            .plugin(BincodePlugin)
+            .external_packages(&config.external_packages)
+            .maybe_plugin(self.operation_kind_plugin())
+            .maybe_plugin(self.effect_handler_plugin())
+            .maybe_plugin(self.core_plugin());
+        installer.check(&self.registry)?;
+
         // Remove the package of an earlier run. A module that this run does
         // not write must not stay, a stale lockfile fails a frozen install,
         // and a stale build info file can make `tsc --build` skip the emit.
         empty_npm_package_dir(output_dir, &config.package_name)?;
 
-        let mut installer = typescript::Installer::new(&config.package_name, output_dir)
-            .typescript_version(&self.typescript_version)
-            .plugin(BincodePlugin)
-            .plugin(OperationKindPlugin::new(&self.effects));
-        if self.handlers {
-            installer = installer.plugin(self.handler_plugin());
-            if let Some(core) = self.core_plugin() {
-                installer = installer.plugin(core);
-            }
-        }
-        installer
-            .external_packages(&config.external_packages)
-            .generate(&self.registry)?;
+        installer.generate(&self.registry)?;
 
         add_typescript_exports(output_dir, &config.package_name)?;
 
@@ -1330,7 +1236,7 @@ impl CodeGenerator {
             Some("`without_effect_handlers()` turns the generated `Core` off")
         } else if !self.core {
             Some("`without_core()` turns the generated `Core` off")
-        } else if self.app.is_none() || self.root_effect.is_none() {
+        } else if self.app.is_none() || self.request.is_none() {
             Some("no app was registered, so there is no `Core` to construct")
         } else if !self.emits_core() {
             Some("the effect of the app has no render variant, so no `Core` is generated")
@@ -1346,35 +1252,46 @@ impl CodeGenerator {
     }
 
     /// Whether the app's effect has a render variant, which is what the `Core`
-    /// plugin needs to emit anything.
+    /// plugin needs.
     fn emits_core(&self) -> bool {
-        self.root_effect
+        self.effect
             .as_ref()
-            .is_some_and(|root_effect| root_effect.render_variant.is_some())
+            .is_some_and(|effect| effect.render_variant().is_some())
     }
 
-    /// The plugin that emits the handler API.
-    fn handler_plugin(&self) -> EffectHandlerPlugin {
-        EffectHandlerPlugin::new(&self.effects, self.root_effect.clone())
+    /// The plugin that emits `OperationKind`. Returns `None` if there is no
+    /// effect.
+    fn operation_kind_plugin(&self) -> Option<OperationKindPlugin> {
+        self.effect.as_ref().map(OperationKindPlugin::new)
     }
 
-    /// The plugin that emits `CoreBridge` and `Core`.
-    ///
-    /// `Core` wraps the effect dispatcher and is emitted into the module where
-    /// `Request` is defined. Returns `None` if either the app or the `Request`
-    /// definition site is undefined, or if the handlers or `Core` are turned
-    /// off.
+    /// The plugin that emits the handler API. Returns `None` if there is no
+    /// effect, or if the handlers are turned off.
+    fn effect_handler_plugin(&self) -> Option<EffectHandlerPlugin> {
+        let effect = self.effect.as_ref().filter(|_| self.handlers)?;
+        Some(EffectHandlerPlugin::new(effect))
+    }
+
+    /// The plugin that emits `dispatch(request)`. Returns `None` if there is no
+    /// `Request`, or if the handlers are turned off.
+    fn dispatch_request_plugin(&self) -> Option<DispatchRequestPlugin> {
+        let effect = self.effect.as_ref().filter(|_| self.handlers)?;
+        Some(DispatchRequestPlugin::new(effect, self.request.as_ref()?))
+    }
+
+    /// The plugin that emits `CoreBridge` and `Core`. Returns `None` if no app is
+    /// registered, if its effect has no render variant, or if the handlers or
+    /// `Core` are turned off.
     fn core_plugin(&self) -> Option<CorePlugin> {
-        if !(self.handlers && self.core) {
-            return None;
-        }
-        let app = self.app.clone()?;
-        let root_effect = self.root_effect.clone()?;
-        Some(CorePlugin::new(
-            &self.effects,
-            root_effect,
-            app,
+        let effect = self
+            .effect
+            .as_ref()
+            .filter(|_| self.handlers && self.core)?;
+        CorePlugin::new(
+            effect,
+            self.request.as_ref()?,
+            self.app.clone()?,
             self.boltffi.clone(),
-        ))
+        )
     }
 }

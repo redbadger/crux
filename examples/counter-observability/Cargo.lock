@@ -400,8 +400,7 @@ dependencies = [
 [[package]]
 name = "facet-generate-attrs"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fb455aa19b75f43a4936f2b09d473a618dc9151e5df22931c9e22674461d618"
+source = "git+https://github.com/redbadger/facet-generate?branch=main#9d61a27933337a5ef64a296ae236aca5cdc32b55"
 dependencies = [
  "facet",
 ]
