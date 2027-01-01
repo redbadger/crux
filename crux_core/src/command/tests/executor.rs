@@ -242,7 +242,10 @@ mod pending_stream {
     use futures::{FutureExt as _, StreamExt as _};
 
     use super::{Command, CommandContext, Effect, Event, Op};
-    use crate::{OperationKind, command::CommandOutput};
+    use crate::{
+        OperationKind,
+        command::{CommandOutput, EffectState},
+    };
 
     struct WakeFlag(AtomicBool);
 
@@ -371,5 +374,81 @@ mod pending_stream {
         drop(ctx);
         assert!(next().is_none());
         drop((request, subscription));
+    }
+
+    #[test]
+    #[ignore = "a forwarded output doesn't wake the stream, see #441"]
+    fn forwarding_a_command_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut child = Box::pin(Command::event(Event::Count(42)).into_future(ctx.clone()));
+        assert!((&mut child).now_or_never().is_some());
+        // `ctx` is still live, so the wake is not from the drop of the last context.
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+        drop(ctx);
+    }
+
+    #[test]
+    #[ignore = "the request panics if its command has finished, see #773"]
+    fn a_request_polled_after_the_command_finished_stays_pending() {
+        let (ctx, next) = park_command();
+        let mut request = ctx.request_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+
+        assert!((&mut request).now_or_never().is_none());
+        assert_eq!(request.state(), EffectState::Aborted);
+        assert!((&mut request).now_or_never().is_none());
+    }
+
+    #[test]
+    #[ignore = "the subscription panics if its command has finished, see #773"]
+    fn a_subscription_polled_after_the_command_finished_ends() {
+        let (ctx, next) = park_command();
+        let mut subscription = ctx.stream_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+
+        assert!(futures::executor::block_on(subscription.next()).is_none());
+        assert_eq!(subscription.state(), EffectState::Aborted);
+    }
+
+    // The task is lost only if it is spawned after the command runs its tasks
+    // and before the command checks for completion, so we try many times.
+    #[test]
+    #[ignore = "a task spawned during the completion check can be lost, see #773"]
+    fn a_task_spawned_during_the_completion_check_runs() {
+        const ATTEMPTS: usize = 20_000;
+
+        let (contexts, received) = std::sync::mpsc::channel::<CommandContext<Effect, Event>>();
+        let (results, ran) = std::sync::mpsc::channel();
+        let spawner = std::thread::spawn(move || {
+            for ctx in received {
+                let has_run = Arc::new(AtomicBool::new(false));
+                let flag = has_run.clone();
+                // The future doesn't hold a context, so only the queued task
+                // shows that the command has work to do.
+                ctx.spawn(|_| async move { flag.store(true, Ordering::Release) });
+                drop(ctx);
+                results.send(has_run).unwrap();
+            }
+        });
+
+        let lost = (0..ATTEMPTS)
+            .filter(|_| {
+                let mut command = Command::done();
+                contexts.send(command.context_builder.build()).unwrap();
+                while !command.is_done() {
+                    std::hint::spin_loop();
+                }
+                !ran.recv().unwrap().load(Ordering::Acquire)
+            })
+            .count();
+
+        drop(contexts);
+        spawner.join().unwrap();
+        assert_eq!(lost, 0, "tasks were lost in {ATTEMPTS} attempts");
     }
 }
