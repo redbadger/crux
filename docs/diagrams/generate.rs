@@ -1768,7 +1768,7 @@ fn generated_core() -> String {
                 the event and calls update on the bridge. The bridge is FfiBridge, which \
                 implements CoreBridge over the CoreFfi bindings that BoltFFI generates. \
                 Without a BoltFFI config, the shell writes its own CoreBridge. The bytes \
-                cross the FFI to CoreFfi in ffi.rs, which wraps Bridge<App> and Core<App>. \
+                cross the FFI to CoreFfi in the shared crate, which wraps Bridge<App> and Core<App>. \
                 The requests come back up to Core. Core handles Render itself and gives \
                 the other requests to EffectDispatcher. The dispatcher calls a method of \
                 the shell's EffectHandler, which returns the output. The dispatcher \
@@ -1866,7 +1866,7 @@ fn generated_core() -> String {
         .map(|i| Rect::new(ax + i as f64 * (rust_w + rust_gap), r5, rust_w, r5h))
         .collect();
     for (r, (name, sub)) in rust.iter().zip([
-        ("CoreFfi", "ffi.rs"),
+        ("CoreFfi", "ffi! macro"),
         ("Bridge<App>", "bytes to types"),
         ("Core<App>", "your App"),
     ]) {

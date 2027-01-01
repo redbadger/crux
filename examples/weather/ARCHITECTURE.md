@@ -57,7 +57,6 @@ graph TB
 shared/src/
 ├── app.rs                          # App trait impl — delegates to Model
 ├── lib.rs                          # Module root & re-exports
-├── ffi.rs                          # Byte-oriented CoreFfi bridge exported with BoltFFI
 ├── bin/codegen.rs                  # Type generation binary (facet_typegen)
 ├── model/
 │   ├── mod.rs                      # Top-level Model enum & Event enum, master dispatcher

@@ -38,14 +38,8 @@ The example's workspace defines more than the one we set up: drop the
 ## The FFI
 
 The shells reach the core through a `CoreFfi` type, which BoltFFI exports from
-`shared/src/ffi.rs`. It takes and returns bytes, and you will rarely need to
-change it:
-
-```rust,noplayground
-{{#include ../../../examples/counter/shared/src/ffi.rs}}
-```
-
-`lib.rs` exposes it:
+the shared crate. It takes and returns bytes. The `crux_core::ffi!` macro writes
+it for your app.
 
 `shared/src/lib.rs`:
 
@@ -76,8 +70,8 @@ and the core.
 ```
 
 The `.boltffi(...)` call connects the generated `Core` to the BoltFFI bindings
-of the core. It repeats the names that `boltffi.toml` and `ffi.rs` already use,
-and lists only the languages for which you build shells.
+of the core. It repeats the names that `boltffi.toml` already uses, and
+lists only the languages for which you build shells.
 [Bridging to BoltFFI](../part-4/typegen.md#bridging-to-boltffi) explains each
 option, including the `platform(...)` calls for Swift.
 

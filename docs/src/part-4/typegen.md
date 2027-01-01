@@ -735,7 +735,7 @@ Things worth knowing:
 
 Type generation does not read BoltFFI's output: the two generators are
 independent, and the package, module and class names BoltFFI uses are
-decisions you made in `boltffi.toml` and `ffi.rs`. Repeat them in the
+decisions you made in `boltffi.toml` and in the shared crate. Repeat them in the
 codegen and type generation emits the bridge for you:
 
 ```rust,ignore
