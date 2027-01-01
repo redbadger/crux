@@ -16,6 +16,7 @@ The `shared` directory is a crate that implements the shared crux core. It conta
 
 - SwiftUI (iOS/macOS) — `apple/`
 - Android/Kotlin — `Android/`
+- Flutter (desktop / mobile via FRB) — `flutter/` (`just generate`, `just run`)
 - WinUI3 / C# (Windows, .NET 10) — `windows/`
 - Leptos — `web-leptos/`
 - NextJS — `web-nextjs/`
