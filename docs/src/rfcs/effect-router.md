@@ -199,7 +199,7 @@ At runtime, the flow is:
 2. router dispatches each effect to the selected lane/handler
 3. shell/local handler eventually resolves the request
 4. resolution goes through router, so the effect runtime is moved forward
-5. router collets and routes follow-up effects
+5. router collects and routes follow-up effects
 6. repeat until settled (no more follow up effects)
 
 This flow was (almost) possible without any of this scaffolding, but the router

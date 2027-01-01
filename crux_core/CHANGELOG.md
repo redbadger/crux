@@ -1087,8 +1087,8 @@ callbacks. (see https://github.com/redbadger/crux/pull/229 for more info)
 ### Other
 
 - deps
-- remove Copy ound from map_event
-- relax vaious func traits from Fn to FnOnce
+- remove Copy bound from map_event
+- relax various func traits from Fn to FnOnce
 - deps
 - update all deps and dioxus examples
 - typos

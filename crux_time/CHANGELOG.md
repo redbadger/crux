@@ -346,7 +346,7 @@ The API has been improved, which is a breaking change. More details in these PR 
 - deps
 - Merge branch 'master' into relax-callback-bounds
 - address comments
-- relax vaious func traits from Fn to FnOnce
+- relax various func traits from Fn to FnOnce
 
 ## [0.4.0](https://github.com/redbadger/crux/compare/crux_time-v0.3.1...crux_time-v0.4.0) - 2024-04-29
 
