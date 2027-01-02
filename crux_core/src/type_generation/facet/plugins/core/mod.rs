@@ -7,10 +7,10 @@
 //! with what comes back, and go round again — so it is generated rather than
 //! written out once per app.
 //!
-//! `Core` and `CoreBridge` refer to `Request` and `Requests`, so they go in the
-//! module of `Request`, which is ROOT (see [`RootEffect`]). They cannot go
-//! beside the app's effect, because that effect can be in a namespace, and the
-//! module of a namespace cannot refer to ROOT.
+//! `Core` and `CoreBridge` refer to `Request` and `Requests`, so the installer
+//! attaches [`CorePlugin`] to the module of `Request`, which is ROOT. They cannot
+//! go beside the app's effect, because that effect can be in a namespace, and
+//! the module of a namespace cannot refer to ROOT.
 //!
 //! `Core` owns the render variant: it intercepts it before dispatching,
 //! re-reads the view from the bridge and notifies. That is why it is emitted
@@ -28,238 +28,144 @@ mod kotlin;
 mod swift;
 mod typescript;
 
-use std::{io, sync::Arc};
-
 use facet_generate::{
     generation::{
-        CodeGeneratorConfig,
-        code::Code,
+        CodeGeneratorConfig, GenerationError,
         csharp::CSharp,
-        indent::{IndentWrite, IndentedWriter},
         kotlin::Kotlin,
-        plugin::{CompanionFile, EmitContext, EmitterPlugin},
+        plugin::{EmitterPlugin, Item, ModuleView},
         swift::Swift,
         typescript::TypeScript,
     },
     reflection::format::{Format, QualifiedTypeName},
 };
 
-use super::{Requalify, RootEffect, bincode_import_path, serializes_output};
-use crate::type_generation::facet::{AppMeta, BoltFfi, EffectMeta};
+use super::{AppEffect, Requalify, bincode_import_path};
+use crate::type_generation::facet::{AppMeta, BoltFfi};
 
-/// The stem of the companion file the bridge is written into, beside the
-/// module: `FfiBridge.swift`, `FfiBridge.kt` and `FfiBridge.cs`.
-pub const FFI_BRIDGE_FILE: &str = "FfiBridge";
-
-/// Emits `CoreBridge` and `Core`, and — when the FFI bindings are named —
-/// `FfiBridge`.
+/// Emits `CoreBridge` and `Core` in the module of `Request`, and `FfiBridge` if
+/// the FFI bindings are configured.
 #[derive(Debug, Clone)]
 pub struct CorePlugin {
-    effects: Arc<[EffectMeta]>,
-    root_effect: RootEffect,
+    effect: CoreEffect,
+    /// The registry name of `Request`.
+    request: QualifiedTypeName,
     app: AppMeta,
     ffi: Option<BoltFfi>,
 }
 
+/// What `Core` uses from the app's effect.
+#[derive(Debug, Clone)]
+struct CoreEffect {
+    /// The registry name of the effect enum. The handler API is in the same
+    /// namespace.
+    name: QualifiedTypeName,
+    /// The registry name of the variant that `Core` handles itself.
+    render_variant: String,
+}
+
 impl CorePlugin {
+    /// Returns `None` if the effect has no render variant, because `Core` owns
+    /// the view loop.
     pub fn new(
-        effects: &Arc<[EffectMeta]>,
-        root_effect: RootEffect,
+        effect: &AppEffect,
+        request: &QualifiedTypeName,
         app: AppMeta,
         ffi: Option<BoltFfi>,
-    ) -> Self {
-        Self {
-            effects: Arc::clone(effects),
-            root_effect,
+    ) -> Option<Self> {
+        let effect = CoreEffect {
+            name: effect.name.clone(),
+            render_variant: effect.render_variant()?.name.clone(),
+        };
+        Some(Self {
+            effect,
+            request: request.clone(),
             app,
             ffi,
-        }
-    }
-
-    /// The app's event and view model in `Language`'s spelling. [`AppMeta`] records
-    /// them as the registry names them, so this is the one place they are
-    /// respelled.
-    fn app<Language: Requalify>(&self, config: &CodeGeneratorConfig) -> AppMeta {
-        AppMeta {
-            event: Language::requalify(config, &self.app.event),
-            view_model: Language::requalify(config, &self.app.view_model),
-        }
-    }
-
-    /// `Core` owns the view loop, so it is emitted only if the app's effect has a
-    /// render variant.
-    const fn emits_core(&self) -> bool {
-        self.root_effect.render_variant.is_some()
-    }
-
-    /// The effect to write `Core` for, if `ctx` is for `Request` and the effect
-    /// has a render variant.
-    fn effect_at_request(&self, ctx: &EmitContext) -> Option<CoreEffect<'_>> {
-        if !self.root_effect.is_request(ctx) {
-            return None;
-        }
-        Some(CoreEffect {
-            name: &self.root_effect.name,
-            render_variant: self.root_effect.render_variant.as_deref()?,
         })
     }
 
-    /// Whether `Core` is emitted into the module `config` describes. That is
-    /// the module of `Request`, because `Core` is written after `Request`.
-    ///
-    /// `Core` itself lands in the right place without asking, because
-    /// `after_type` only writes it for `Request`. The module-level hooks are
-    /// called for every module, though, and only this one declares
-    /// `CoreBridge`. An `FfiBridge` or an import anywhere else is not merely
-    /// untidy: the companion file names `CoreBridge`, so it does not compile.
-    ///
-    /// The package-level `manifest_dependencies` hooks keep using the unscoped
-    /// `emits_core`. A manifest describes a whole package, the installers
-    /// write one for each package, and the hook gets no module config to
-    /// scope by.
-    fn emits_core_in(&self, config: &CodeGeneratorConfig) -> bool {
-        self.emits_core() && self.root_effect.generates_request(config)
+    /// The app's event, view model and effect enum. `Core` refers to them, and
+    /// without this list the module does not import their namespaces.
+    fn referenced(&self) -> Vec<Format> {
+        [&self.app.event, &self.app.view_model, &self.effect.name]
+            .map(|name| Format::TypeName(name.clone()))
+            .to_vec()
     }
 
-    /// The app's event, view model and effect enum, as `Format::TypeName` in
-    /// registry spelling. The list is empty for any module other than the one
-    /// that gets `Core`.
-    ///
-    /// `Core` refers to the event, the view model and the handler API of the
-    /// effect. Nothing else in the module needs to refer to them, so without
-    /// this list the module does not import their namespaces.
-    fn referenced(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        if !self.emits_core_in(config) {
-            return vec![];
+    /// The name of the FFI class, and what `bindings` gives for one language, if
+    /// that language is configured.
+    fn ffi_for<'a, Bindings>(
+        &'a self,
+        bindings: impl FnOnce(&'a BoltFfi) -> Option<&'a Bindings>,
+    ) -> Option<(&'a str, &'a Bindings)> {
+        let ffi = self.ffi.as_ref()?;
+        Some((ffi.class_name(), bindings(ffi)?))
+    }
+}
+
+impl AppMeta {
+    /// The event and the view model, as `Language` refers to them in the module
+    /// of `config`.
+    fn qualified_for<Language: Requalify>(&self, config: &CodeGeneratorConfig) -> Self {
+        Self {
+            event: Language::requalify(config, &self.event),
+            view_model: Language::requalify(config, &self.view_model),
         }
-        vec![
-            Format::TypeName(self.app.event.clone()),
-            Format::TypeName(self.app.view_model.clone()),
-            Format::TypeName(self.root_effect.name.clone()),
-        ]
     }
-
-    /// Whether the handler plugin imports the TypeScript serializer into the
-    /// module that `config` describes. It does that in the module of the
-    /// effect, if the dispatcher serializes an output.
-    fn handler_imports_serializer(&self, config: &CodeGeneratorConfig) -> bool {
-        serializes_output(&self.effects) && config.generates(&self.root_effect.name)
-    }
-
-    /// The bridge configuration, if there is a `Core` for a bridge to belong
-    /// to.
-    fn ffi(&self) -> Option<&BoltFfi> {
-        self.ffi.as_ref().filter(|_| self.emits_core())
-    }
-}
-
-/// What `Core` uses from the app's effect.
-struct CoreEffect<'a> {
-    /// The registry name of the effect enum. The handler API is in the same
-    /// namespace.
-    name: &'a QualifiedTypeName,
-    /// The registry name of the variant that `Core` handles itself.
-    render_variant: &'a str,
-}
-
-/// Render a companion file's body into a string, indented the way the module
-/// it sits beside is.
-fn render(config: &CodeGeneratorConfig, code: &Code) -> io::Result<String> {
-    let mut buffer = Vec::new();
-    code.write(&mut IndentedWriter::new(&mut buffer, config.indent()))?;
-    String::from_utf8(buffer).map_err(io::Error::other)
 }
 
 impl EmitterPlugin<Swift> for CorePlugin {
-    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        self.referenced(config)
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.request)
     }
 
-    /// `Core` is `@Observable`, which lives in the `Observation` framework and
-    /// is not implicitly available.
-    ///
-    /// The FFI module is deliberately *not* imported here: only `FfiBridge`
-    /// names it, and that lives in its own file.
-    fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
+    fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {
+        self.referenced()
+    }
+
+    /// `Core` is `@Observable`, which is in the `Observation` framework.
+    fn imports(&self, _config: &CodeGeneratorConfig) -> Vec<String> {
         vec!["Observation".to_string()]
     }
 
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        let Some(effect) = self.effect_at_request(ctx) else {
-            return Ok(());
-        };
-        swift::emit(
-            w,
-            &effect,
-            &self.app::<Swift>(ctx.config),
-            ctx.config,
-            self.ffi(),
-        )
+    fn module_items(&self, module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(swift::items(self, module.config()))
     }
 
-    fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
-        let Some(ffi) = self.ffi() else {
-            return vec![];
-        };
-        let Some(swift) = ffi.swift_ffi() else {
-            return vec![];
-        };
-
-        render(config, &swift::ffi_bridge(swift, ffi.class_name())).map_or_else(
-            |_| vec![],
-            |contents| {
-                vec![CompanionFile::new(
-                    format!("{FFI_BRIDGE_FILE}.swift"),
-                    // `Data` is Foundation's; `CoreFfi` is the FFI module's.
-                    vec!["Foundation".to_string(), swift.module.clone()],
-                    contents,
-                )]
-            },
-        )
-    }
-
-    /// The generated package has to depend on the package the bindings are in.
+    /// The generated package depends on the package the bindings are in.
     fn manifest_dependencies(&self) -> Vec<String> {
-        self.ffi()
-            .and_then(BoltFfi::swift_ffi)
-            .map(|swift| vec![format!(r#".package(path: "{}")"#, swift.package_path)])
-            .unwrap_or_default()
+        self.ffi_for(BoltFfi::swift_ffi)
+            .map(|(_, swift)| format!(r#".package(path: "{}")"#, swift.package_path))
+            .into_iter()
+            .collect()
     }
 
-    /// …and the generated target has to depend on its product: the target
-    /// `Core` is in, which is the only one that names the bridge.
-    fn target_dependencies(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
-        self.ffi()
-            .and_then(BoltFfi::swift_ffi)
-            .map(|swift| {
-                vec![format!(
+    /// The target of the module depends on the product of that package.
+    fn target_dependencies(&self, _config: &CodeGeneratorConfig) -> Vec<String> {
+        self.ffi_for(BoltFfi::swift_ffi)
+            .map(|(_, swift)| {
+                format!(
                     r#".product(name: "{}", package: "{}")"#,
                     swift.product,
                     swift::package_name(&swift.package_path)
-                )]
+                )
             })
-            .unwrap_or_default()
+            .into_iter()
+            .collect()
     }
 }
 
 impl EmitterPlugin<Kotlin> for CorePlugin {
-    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        self.referenced(config)
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.request)
     }
 
-    fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
+    fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {
+        self.referenced()
+    }
+
+    fn imports(&self, _config: &CodeGeneratorConfig) -> Vec<String> {
         [
             "import kotlinx.coroutines.CoroutineScope",
             "import kotlinx.coroutines.launch",
@@ -267,171 +173,75 @@ impl EmitterPlugin<Kotlin> for CorePlugin {
             "import kotlinx.coroutines.flow.StateFlow",
             "import kotlinx.coroutines.flow.asStateFlow",
         ]
-        .iter()
         .map(ToString::to_string)
-        .collect()
+        .to_vec()
     }
 
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        let Some(effect) = self.effect_at_request(ctx) else {
-            return Ok(());
-        };
-        kotlin::emit(
-            w,
-            &effect,
-            &self.app::<Kotlin>(ctx.config),
-            ctx.config,
-            self.ffi(),
-        )
-    }
-
-    fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
-        let Some(ffi) = self.ffi() else {
-            return vec![];
-        };
-        let Some(kotlin) = ffi.kotlin_ffi() else {
-            return vec![];
-        };
-
-        render(config, &kotlin::ffi_bridge(ffi.class_name())).map_or_else(
-            |_| vec![],
-            |contents| {
-                // `CoreFfi` resolves without an import when BoltFFI generated
-                // it into the package the types are generated into.
-                let imports = kotlin
-                    .package
-                    .iter()
-                    .filter(|package| *package != config.module_name())
-                    .map(|package| format!("import {package}.{}", ffi.class_name()))
-                    .collect();
-
-                vec![CompanionFile::new(
-                    format!("{FFI_BRIDGE_FILE}.kt"),
-                    imports,
-                    contents,
-                )]
-            },
-        )
+    fn module_items(&self, module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(kotlin::items(self, module.config()))
     }
 }
 
 impl EmitterPlugin<TypeScript> for CorePlugin {
-    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        self.referenced(config)
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.request)
+    }
+
+    fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {
+        self.referenced()
     }
 
     fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
         let path = bincode_import_path(config);
-        // TypeScript imports are written verbatim, so only ask for the
-        // serializer if the handler plugin has not already imported it.
-        let mut imports = vec![format!(
-            r#"import {{ BincodeDeserializer }} from "{path}";"#
-        )];
-        if !self.handler_imports_serializer(config) {
-            imports.push(format!(r#"import {{ BincodeSerializer }} from "{path}";"#));
-        }
+        let mut imports = vec![
+            format!(r#"import {{ BincodeDeserializer }} from "{path}";"#),
+            format!(r#"import {{ BincodeSerializer }} from "{path}";"#),
+        ];
         // The whole namespace, because the module's `initialized` promise is
         // not in its type declarations.
-        if let Some(ts) = self.ffi().and_then(BoltFfi::typescript_ffi) {
+        if let Some((_, typescript)) = self.ffi_for(BoltFfi::typescript_ffi) {
             imports.push(format!(
                 r#"import * as boltffi from "{}";"#,
-                ts.package.clone()
+                typescript.package
             ));
         }
         imports
     }
 
-    /// TypeScript generates one file per module, so `FfiBridge` goes in beside
-    /// `Core` rather than into a companion file.
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        let Some(effect) = self.effect_at_request(ctx) else {
-            return Ok(());
-        };
-        typescript::emit(
-            w,
-            &effect,
-            &self.app::<TypeScript>(ctx.config),
-            ctx.config,
-            self.ffi(),
-        )
+    fn module_items(&self, module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(typescript::items(self, module.config()))
     }
 
     fn manifest_dependencies(&self) -> Vec<String> {
-        self.ffi()
+        self.ffi
+            .as_ref()
             .map(BoltFfi::typescript_manifest_dependencies)
             .unwrap_or_default()
     }
 }
 
 impl EmitterPlugin<CSharp> for CorePlugin {
-    fn referenced_formats(&self, config: &CodeGeneratorConfig) -> Vec<Format> {
-        self.referenced(config)
+    fn module_of(&self) -> Option<&QualifiedTypeName> {
+        Some(&self.request)
+    }
+
+    fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {
+        self.referenced()
     }
 
     /// `Core` raises `PropertyChanged`, so it needs the interface, the delegate
     /// and the event args.
-    fn imports(&self, config: &CodeGeneratorConfig) -> Vec<String> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
+    fn imports(&self, _config: &CodeGeneratorConfig) -> Vec<String> {
         vec!["using System.ComponentModel;".to_string()]
     }
 
-    fn after_type(&self, w: &mut dyn IndentWrite, ctx: &EmitContext) -> io::Result<()> {
-        let Some(effect) = self.effect_at_request(ctx) else {
-            return Ok(());
-        };
-        csharp::emit(
-            w,
-            &effect,
-            &self.app::<CSharp>(ctx.config),
-            ctx.config,
-            self.ffi(),
-        )
-    }
-
-    fn companion_files(&self, config: &CodeGeneratorConfig) -> Vec<CompanionFile> {
-        if !self.emits_core_in(config) {
-            return vec![];
-        }
-        let Some(ffi) = self.ffi() else {
-            return vec![];
-        };
-        let Some(csharp) = ffi.csharp_ffi() else {
-            return vec![];
-        };
-
-        render(config, &csharp::ffi_bridge(ffi.class_name())).map_or_else(
-            |_| vec![],
-            |contents| {
-                // The module header already declares the generated namespace,
-                // so a `using` is needed only for another one.
-                let module =
-                    facet_generate::generation::csharp::namespace_name(config.module_name());
-                let imports = csharp
-                    .namespace
-                    .iter()
-                    .filter(|ns| **ns != module)
-                    .map(|ns| format!("using {ns};"))
-                    .collect();
-
-                vec![CompanionFile::new(
-                    format!("{FFI_BRIDGE_FILE}.cs"),
-                    imports,
-                    contents,
-                )]
-            },
-        )
+    fn module_items(&self, module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
+        Ok(csharp::items(self, module.config()))
     }
 
     fn manifest_dependencies(&self) -> Vec<String> {
-        self.ffi()
+        self.ffi
+            .as_ref()
             .map(BoltFfi::csharp_manifest_dependencies)
             .unwrap_or_default()
     }

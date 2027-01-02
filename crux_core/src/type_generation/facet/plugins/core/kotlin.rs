@@ -1,55 +1,50 @@
 //! Kotlin: the `CoreBridge` interface and the `Core` class.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
         code::{Code, code},
-        indent::IndentWrite,
-        kotlin::{Kotlin, code, render_type},
+        kotlin::{Kotlin, code},
+        plugin::Item,
     },
     reflection::format::Format,
 };
 
-use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect};
+use super::{super::qualify_for_namespace, AppMeta, BoltFfi, CoreEffect, CorePlugin};
 
-/// `app` refers to the event and the view model as `config`'s module does.
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    effect: &CoreEffect<'_>,
-    app: &AppMeta,
-    config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<()> {
-    let bridge = bridge();
-    // The secondary constructor is only correct when `FfiBridge` is written
-    // beside the module, which is what naming the Kotlin bindings asks for.
-    let bridged = ffi.filter(|ffi| ffi.kotlin_ffi().is_some());
-    let core = core(effect, app, config, bridged);
+/// `CoreBridge`, `Core` and, if the Kotlin bindings are configured,
+/// `FfiBridge`, in a file of its own.
+pub(super) fn items(plugin: &CorePlugin, config: &CodeGeneratorConfig) -> Vec<Item> {
+    let app = plugin.app.qualified_for::<Kotlin>(config);
+    // `Core` has the secondary constructor only if there is an `FfiBridge`.
+    let ffi = plugin.ffi_for(BoltFfi::kotlin_ffi);
+    let class = ffi.map(|(class, _)| class);
 
-    code! {
-
-        $bridge
-
-        $core
+    let mut items = vec![
+        Item::interface("CoreBridge", CORE_BRIDGE),
+        Item::class("Core", core(&plugin.effect, &app, config, class)),
+    ];
+    if let Some((class, kotlin)) = ffi {
+        // The class resolves without an import when BoltFFI generated it into
+        // the package the types are generated into.
+        let imports = kotlin
+            .package
+            .iter()
+            .filter(|package| *package != config.module_name())
+            .map(|package| format!("import {package}.{class}"));
+        items.push(Item::class("FfiBridge", ffi_bridge(class)).in_own_file(imports));
     }
-    .write(w)
+    items
 }
 
 /// Returns `name`, a type of the handler API, in the form used by the `Core`.
-fn handler_api(effect: &CoreEffect<'_>, config: &CodeGeneratorConfig, name: &str) -> Code {
-    Code::raw(qualify_for_namespace::<Kotlin>(
-        name,
-        &effect.name.namespace,
-        config,
-        render_type,
-    ))
+fn handler_api(effect: &CoreEffect, config: &CodeGeneratorConfig, name: &str) -> Code {
+    qualify_for_namespace::<Kotlin>(name, &effect.name.namespace, config, code::render_type)
 }
 
 /// `FfiBridge`, the `CoreBridge` over `BoltFFI`'s class, for its own file in the
 /// generated package.
-pub(super) fn ffi_bridge(class: &str) -> Code {
+fn ffi_bridge(class: &str) -> Code {
     let class = Code::raw(class);
 
     code! {
@@ -74,19 +69,17 @@ pub(super) fn ffi_bridge(class: &str) -> Code {
     }
 }
 
-fn bridge() -> Code {
-    code! {
-        /**
-         * The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
-         * Rust crate exports, or with a fake for tests.
-         */
-        interface CoreBridge {
-            fun update(event: ByteArray): ByteArray
-            fun resolve(id: UInt, output: ByteArray): ByteArray
-            fun view(): ByteArray
-        }
+const CORE_BRIDGE: Code = code! {
+    /**
+     * The core's FFI surface, as bytes. Implement it around the `CoreFfi` your
+     * Rust crate exports, or with a fake for tests.
+     */
+    interface CoreBridge {
+        fun update(event: ByteArray): ByteArray
+        fun resolve(id: UInt, output: ByteArray): ByteArray
+        fun view(): ByteArray
     }
-}
+};
 
 /// The secondary constructor that builds the generated `FfiBridge`, so a shell
 /// that uses the `BoltFFI` bindings never names a bridge at all.
@@ -103,19 +96,19 @@ fn ffi_constructor(class: &str, handler: &Code) -> Code {
 }
 
 fn core(
-    effect: &CoreEffect<'_>,
+    effect: &CoreEffect,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
+    ffi_class: Option<&str>,
 ) -> Code {
-    let render = Code::raw(effect.render_variant);
-    let render_class = code::nested_variant_class_name(&effect.name.name, effect.render_variant);
+    let render = Code::raw(&effect.render_variant);
+    let render_class = code::variant_class_name(&effect.name.name, &effect.render_variant);
     let effect_type = handler_api(effect, config, &effect.name.name);
     let handler = handler_api(effect, config, "EffectHandler");
     let dispatcher = handler_api(effect, config, "EffectDispatcher");
     let event = code::render_type(&Format::TypeName(app.event.clone()), config);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
-    let ffi_constructor = ffi.map(|ffi| ffi_constructor(ffi.class_name(), &handler));
+    let ffi_constructor = ffi_class.map(|class| ffi_constructor(class, &handler));
 
     code! {
         /**

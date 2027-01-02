@@ -1,78 +1,67 @@
 //! Kotlin: `EffectSink`, the `EffectHandler` interface and
 //! `EffectDispatcher`.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        bincode::kotlin::write_serialize_value,
+        bincode::kotlin::serialize_value,
         code::{Code, code},
-        indent::IndentWrite,
-        kotlin::{Kotlin, code, render_type},
+        kotlin::{Kotlin, code},
+        plugin::Item,
     },
     reflection::format::Namespace,
 };
 
 use super::{
     super::{Member, Variant, lower_camel, qualify_for_namespace},
-    Matched,
+    AppEffect,
 };
 use crate::OperationKind;
 
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let sink = sink();
-    let serialize_helper = serialize_helper();
+/// The handler API. `m` refers to each type as `config`'s module does.
+pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {
     let members = m.members();
-    let handler = if members.is_empty() {
-        handler(m, config)
+    let mut items = vec![
+        Item::interface("EffectSink", EFFECT_SINK),
+        Item::function("effectOutputBytes", EFFECT_OUTPUT_BYTES),
+    ];
+    if members.is_empty() {
+        items.push(Item::interface("EffectHandler", handler(m, config)));
     } else {
-        extended_handler(m, &members, config)
-    };
-    let dispatcher = dispatcher(m, config)?;
-
-    code! {
-
-        $sink
-
-        $serialize_helper
-
-        $handler
-
-        $dispatcher
+        items.extend(members.iter().map(|member| {
+            Item::interface(member.handler(), group_handler(m, member, config))
+                .origin(member.origin())
+        }));
+        items.push(Item::interface(
+            "EffectHandler",
+            extended_handler(m, &members, config),
+        ));
     }
-    .write(w)
+    items.push(Item::class("EffectDispatcher", dispatcher(m, config)));
+    items
 }
 
-fn sink() -> Code {
-    code! {
-        /**
-         * Receives the items of a streaming effect.
-         *
-         * Every item sent is one resolution of the request that started the stream.
-         */
-        fun interface EffectSink<in T> {
-            fun send(item: T)
-        }
+const EFFECT_SINK: Code = code! {
+    /**
+     * Receives the items of a streaming effect.
+     *
+     * Every item sent is one resolution of the request that started the stream.
+     */
+    fun interface EffectSink<in T> {
+        fun send(item: T)
     }
-}
+};
 
-fn serialize_helper() -> Code {
-    code! {
-        private fun effectOutputBytes(body: (Serializer) -> Unit): ByteArray {
-            val serializer = BincodeSerializer()
-            body(serializer)
-            return serializer.get_bytes()
-        }
+const EFFECT_OUTPUT_BYTES: Code = code! {
+    private fun effectOutputBytes(body: (Serializer) -> Unit): ByteArray {
+        val serializer = BincodeSerializer()
+        body(serializer)
+        return serializer.get_bytes()
     }
-}
+};
 
-fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
-    let effect = code::type_name(m.name);
+fn handler(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
 
     code! {
@@ -88,9 +77,24 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The handler API when the app puts its effects into groups: one interface
-/// for each group, and `EffectHandler`, which extends them all and declares the
-/// methods of the variants in no group.
+/// The interface of the group `member`.
+fn group_handler(m: &AppEffect, member: &Member<'_>, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let group = Code::raw(member.name);
+    let handler = Code::raw(member.handler());
+    let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /** Handles the effects of `«effect»` in the `«group»` group. */
+        interface $handler {
+            $methods
+        }
+    }
+}
+
+/// `EffectHandler` when the app puts its effects into groups. It extends the
+/// interface of each group, and declares the methods of the variants in no
+/// group.
 ///
 /// Kotlin needs no generated type to forward the methods of a group. The app
 /// writes its own handler class and delegates each group interface to a
@@ -100,29 +104,12 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
 /// Delegation works because `EffectHandler` does not declare the methods of
 /// the groups again. If it did, each method would come from two
 /// supertypes, and Kotlin would ask for an explicit override.
-fn extended_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
-    let effect = code::type_name(m.name);
-    let groups: Vec<Code> = members
-        .iter()
-        .map(|member| {
-            let group = Code::raw(member.name);
-            let handler = Code::raw(member.handler());
-            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
-            code! {
-                /** Handles the effects of `«effect»` in the `«group»` group. */
-                interface $handler {
-                    $methods
-                }
-            }
-        })
-        .collect();
+fn extended_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
     let doc = extended_handler_doc(m, members);
     let handlers: Vec<Code> = members.iter().map(|m| Code::raw(m.handler())).collect();
     let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
 
     code! {
-        $(groups "\n\n")
-
         $doc
         interface EffectHandler : $(handlers ", ") {
             $methods
@@ -135,8 +122,8 @@ fn extended_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenera
 ///
 /// The template is the text of the comment, and `code::doc` adds the `*` to
 /// each line. In a comment, a hole with more than one line would not add it.
-fn extended_handler_doc(m: &Matched<'_>, members: &[Member<'_>]) -> Code {
-    let effect = code::type_name(m.name);
+fn extended_handler_doc(m: &AppEffect, members: &[Member<'_>]) -> Code {
+    let effect = code::type_name(&m.name.name);
     let (parameters, delegates): (Vec<Code>, Vec<Code>) = members
         .iter()
         .map(|member| {
@@ -176,10 +163,10 @@ fn extended_handler_doc(m: &Matched<'_>, members: &[Member<'_>]) -> Code {
 }
 
 /// The method of a handler interface for `variant`.
-fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
-    let doc = code::doc(variant.doc);
+fn method(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let doc = code::doc(&variant.doc);
     let method = method_name(variant);
-    let operation = code::render_type(variant.operation, config);
+    let operation = code::render_type(&variant.operation, config);
 
     match variant.kind {
         None => code! {
@@ -202,7 +189,7 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
         }
         Some(OperationKind::Notify) if variant.render => {
             // `Core` handles the render operation, so its method has a doc of its own.
-            let name = Code::raw(variant.name);
+            let name = Code::raw(&variant.name);
             code! {
                 /**
                  * `Core` handles `«name»` itself, so this does nothing; implement it
@@ -218,19 +205,19 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let effect = code::type_name(m.name);
-    let arms = m
+fn dispatcher(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let arms: Vec<Code> = m
         .variants
         .iter()
         .map(|variant| {
-            let class = code::nested_variant_class_name(m.name, variant.name);
-            let call = call(variant, config)?;
-            Ok(code! { is $effect.$class -> $call })
+            let class = code::variant_class_name(&m.name.name, &variant.name);
+            let call = call(variant, config);
+            code! { is $effect.$class -> $call }
         })
-        .collect::<io::Result<Vec<Code>>>()?;
+        .collect();
 
-    Ok(code! {
+    code! {
         /**
          * Routes each request to an `EffectHandler` and resolves it for you:
          * never for a notification, once for a request, once per item for a
@@ -247,39 +234,30 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
                 }
             }
         }
-    })
+    }
 }
 
 /// The `dispatch(request)` entry point, as an extension function of
 /// `EffectDispatcher` in the package of `Request`.
-pub(super) fn emit_dispatch_request(
-    w: &mut dyn IndentWrite,
-    namespace: &Namespace,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let dispatcher = Code::raw(qualify_for_namespace::<Kotlin>(
-        "EffectDispatcher",
-        namespace,
-        config,
-        render_type,
-    ));
+pub(super) fn dispatch_request(namespace: &Namespace, config: &CodeGeneratorConfig) -> Item {
+    let dispatcher =
+        qualify_for_namespace::<Kotlin>("EffectDispatcher", namespace, config, code::render_type);
 
-    code! {
-
+    let code = code! {
         /** Route `request` to the `EffectHandler`, and resolve it with its `id`. */
         suspend fun $dispatcher.dispatch(request: Request) = dispatch(request.effect, request.id)
-    }
-    .write(w)
+    };
+    Item::extension("EffectDispatcher", code)
 }
 
 /// The call of the handler method for `variant`.
-fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn call(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let method = method_name(variant);
 
-    Ok(match variant.kind {
+    match variant.kind {
         None => code! { handler.$method(effect.value, id) { bytes -> resolve(id, bytes) } },
         Some(OperationKind::Stream) => {
-            let resolve = resolve("item", variant, config)?;
+            let resolve = resolve(&code! { item }, variant, config);
             code! {
                 handler.$method(effect.value) { item ->
                     $resolve
@@ -287,7 +265,7 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Request) => {
-            let resolve = resolve("output", variant, config)?;
+            let resolve = resolve(&code! { output }, variant, config);
             code! {
                 {
                     val output = handler.$method(effect.value)
@@ -296,34 +274,33 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Notify) => code! { handler.$method(effect.value) },
-    })
+    }
 }
 
 /// Resolves the request with the variable `value`, which holds the output of
 /// `variant`.
-fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn resolve(value: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let serialize = variant
         .output
         .as_ref()
-        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
-        .transpose()?;
+        .map(|output| serialize_value(value, output, config));
 
-    Ok(code! {
+    code! {
         resolve(id, effectOutputBytes { serializer ->
             $serialize
         })
-    })
+    }
 }
 
 /// The name of the handler method for `variant`, escaped if it is a Kotlin
 /// keyword.
-fn method_name(variant: &Variant<'_>) -> Code {
-    code::escape_identifier(&lower_camel(variant.name))
+fn method_name(variant: &Variant) -> Code {
+    code::escape_identifier(&lower_camel(&variant.name))
 }
 
-fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn output_type(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     variant.output.as_ref().map_or_else(
-        || Code::raw("Unit"),
+        || code! { Unit },
         |format| code::render_type(format, config),
     )
 }

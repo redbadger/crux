@@ -1,65 +1,57 @@
 //! TypeScript: `EffectSink`, the `EffectHandler` interface and
 //! `EffectDispatcher`.
 
-use std::io;
-
 use facet_generate::generation::{
     CodeGeneratorConfig,
-    bincode::typescript::write_serialize_value,
+    bincode::typescript::serialize_value,
     code::{Code, code},
-    indent::IndentWrite,
+    plugin::Item,
     typescript::code,
 };
 
 use super::{
     super::{Member, Variant, lower_camel},
-    Matched,
+    AppEffect,
 };
 use crate::OperationKind;
 
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    config: &CodeGeneratorConfig,
-) -> io::Result<()> {
-    let sink = sink();
+/// The handler API. `m` refers to each type as `config`'s module does.
+pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {
     let members = m.members();
-    let handler = if members.is_empty() {
-        handler(m, config)
+    let mut items = vec![Item::interface("EffectSink", EFFECT_SINK)];
+    if members.is_empty() {
+        items.push(Item::interface("EffectHandler", handler(m, config)));
     } else {
-        extended_handler(m, &members, config)
-    };
-    let grouped = (!members.is_empty()).then(|| grouped_handler(m, &members, config));
-    let dispatcher = dispatcher(m, config)?;
-
-    code! {
-
-        $sink
-
-        $handler
-
-        $grouped
-
-        $dispatcher
+        items.extend(members.iter().map(|member| {
+            Item::interface(member.handler(), group_handler(m, member, config))
+                .origin(member.origin())
+        }));
+        items.push(Item::interface(
+            "EffectHandler",
+            extended_handler(m, &members, config),
+        ));
+        items.push(Item::function(
+            "groupedEffectHandler",
+            grouped_handler(m, &members, config),
+        ));
     }
-    .write(w)
+    items.push(Item::class("EffectDispatcher", dispatcher(m, config)));
+    items
 }
 
-fn sink() -> Code {
-    code! {
-        /**
-         * Receives the items of a streaming effect.
-         *
-         * Every item sent is one resolution of the request that started the stream.
-         */
-        export interface EffectSink<T> {
-            send(item: T): void;
-        }
+const EFFECT_SINK: Code = code! {
+    /**
+     * Receives the items of a streaming effect.
+     *
+     * Every item sent is one resolution of the request that started the stream.
+     */
+    export interface EffectSink<T> {
+        send(item: T): void;
     }
-}
+};
 
-fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
-    let effect = code::type_name(m.name);
+fn handler(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let methods: Vec<Code> = m.variants.iter().map(|v| method(v, config)).collect();
 
     code! {
@@ -75,31 +67,30 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The handler API when the app puts its effects into groups: one interface
-/// for each group, and `EffectHandler`, which extends them all and declares the
-/// methods of the variants in no group.
-fn extended_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
-    let effect = code::type_name(m.name);
-    let groups: Vec<Code> = members
-        .iter()
-        .map(|member| {
-            let group = Code::raw(member.name);
-            let handler = Code::raw(member.handler());
-            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
-            code! {
-                /** Handles the effects of `«effect»` in the `«group»` group. */
-                export interface $handler {
-                    $methods
-                }
-            }
-        })
-        .collect();
+/// The interface of the group `member`.
+fn group_handler(m: &AppEffect, member: &Member<'_>, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
+    let group = Code::raw(member.name);
+    let handler = Code::raw(member.handler());
+    let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+
+    code! {
+        /** Handles the effects of `«effect»` in the `«group»` group. */
+        export interface $handler {
+            $methods
+        }
+    }
+}
+
+/// `EffectHandler` when the app puts its effects into groups. It extends the
+/// interface of each group, and declares the methods of the variants in no
+/// group.
+fn extended_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     let handlers: Vec<Code> = members.iter().map(|m| Code::raw(m.handler())).collect();
     let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
 
     code! {
-        $(groups "\n\n")
-
         /**
          * Handles every effect `«effect»` can carry.
          *
@@ -134,8 +125,8 @@ fn extended_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenera
 /// The function forwards each method explicitly. An object spread of the
 /// handlers would not copy the methods of a class instance, because they are
 /// on its prototype.
-fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
-    let ungrouped: Vec<&Variant<'_>> = m.ungrouped().filter(|variant| !variant.render).collect();
+fn grouped_handler(m: &AppEffect, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let ungrouped: Vec<&Variant> = m.ungrouped().filter(|variant| !variant.render).collect();
     let render = m.render_variant();
 
     let doc = grouped_handler_doc(render, !ungrouped.is_empty());
@@ -150,7 +141,7 @@ fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
     let names: Vec<Code> = render
         .into_iter()
         .chain(ungrouped.iter().copied())
-        .map(|variant| code::string_literal(&lower_camel(variant.name)))
+        .map(|variant| code::string_literal(&lower_camel(&variant.name)))
         .collect();
     let ungrouped_parameter = if !ungrouped.is_empty() {
         Some(code! { ungrouped: Pick<EffectHandler, $(names " | ")>, })
@@ -165,11 +156,11 @@ fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
         // `ungrouped` in it, as in the other forwarders.
         let signature = signature(variant, config);
         let method = method_name(variant);
-        let target = Code::raw(if ungrouped.is_empty() {
-            "ungrouped?"
+        let target = if ungrouped.is_empty() {
+            code! { ungrouped? }
         } else {
-            "ungrouped"
-        });
+            code! { ungrouped }
+        };
         code! {
             $signature {
                 $target.$method?.(operation);
@@ -184,7 +175,7 @@ fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
             .iter()
             .map(move |variant| forwarder(&target, variant, config))
     });
-    let target = Code::raw("ungrouped");
+    let target = code! { ungrouped };
     let ungrouped_forwarders = ungrouped
         .iter()
         .map(|variant| forwarder(&target, variant, config));
@@ -212,7 +203,7 @@ fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGenerat
 ///
 /// The template is the text of the comment, and `code::doc` adds the `*` to
 /// each line. In a comment, an empty paragraph would leave its `*`.
-fn grouped_handler_doc(render: Option<&Variant<'_>>, has_ungrouped: bool) -> Code {
+fn grouped_handler_doc(render: Option<&Variant>, has_ungrouped: bool) -> Code {
     let ungrouped = has_ungrouped.then(|| {
         code!(
             r"
@@ -222,7 +213,7 @@ fn grouped_handler_doc(render: Option<&Variant<'_>>, has_ungrouped: bool) -> Cod
         )
     });
     let render = render.map(|variant| {
-        let render = Code::raw(lower_camel(variant.name));
+        let render = Code::raw(lower_camel(&variant.name));
         if has_ungrouped {
             code!(
                 r"
@@ -255,7 +246,7 @@ fn grouped_handler_doc(render: Option<&Variant<'_>>, has_ungrouped: bool) -> Cod
 
 /// One method of the object that `groupedEffectHandler` returns. It calls the
 /// same method on `target`, so `this` is `target` in that method.
-fn forwarder(target: &Code, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn forwarder(target: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let signature = signature(variant, config);
     let method = method_name(variant);
     let call = match variant.kind {
@@ -273,12 +264,12 @@ fn forwarder(target: &Code, variant: &Variant<'_>, config: &CodeGeneratorConfig)
 }
 
 /// The method of a handler interface for `variant`.
-fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn method(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     if variant.render && variant.kind == Some(OperationKind::Notify) {
         // `Core` handles the render operation, so its method has a doc of its own.
-        let name = Code::raw(variant.name);
+        let name = Code::raw(&variant.name);
         let method = method_name(variant);
-        let operation = code::render_type(variant.operation, config);
+        let operation = code::render_type(&variant.operation, config);
         return code! {
             /**
              * `Core` handles `«name»` itself, so this is optional; implement it
@@ -288,7 +279,7 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
         };
     }
 
-    let doc = code::doc(variant.doc);
+    let doc = code::doc(&variant.doc);
     let signature = signature(variant, config);
     code! {
         $doc
@@ -298,9 +289,9 @@ fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
 
 /// The signature of the handler method for `variant`, without the `;` of an
 /// interface member.
-fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn signature(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let method = method_name(variant);
-    let operation = code::render_type(variant.operation, config);
+    let operation = code::render_type(&variant.operation, config);
 
     match variant.kind {
         None => code! {
@@ -318,20 +309,16 @@ fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let effect = code::type_name(m.name);
+fn dispatcher(m: &AppEffect, config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(&m.name.name);
     // The module of the effect cannot import `Request` from ROOT, so the
     // overload takes any value with the same shape as a `Request`.
     let request = code! {
         { readonly id: uint32; readonly effect: $effect }
     };
-    let cases = m
-        .variants
-        .iter()
-        .map(|v| case(v, config))
-        .collect::<io::Result<Vec<Code>>>()?;
+    let cases: Vec<Code> = m.variants.iter().map(|v| case(v, config)).collect();
 
-    Ok(code! {
+    code! {
         /**
          * Routes each request to an `EffectHandler` and resolves it for you:
          * never for a notification, once for a request, once per item for a
@@ -360,32 +347,32 @@ fn dispatcher(m: &Matched<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
                 }
             }
         }
-    })
+    }
 }
 
 /// The `case` of the dispatcher for `variant`.
-fn case(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
-    let kind = code::string_literal(variant.name);
-    let call = call(variant, config)?;
+fn case(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
+    let kind = code::string_literal(&variant.name);
+    let call = call(variant, config);
 
-    Ok(code! {
+    code! {
         case $kind: {
             $call
             break;
         }
-    })
+    }
 }
 
 /// The call of the handler method for `variant`.
-fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn call(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let method = method_name(variant);
 
-    Ok(match variant.kind {
+    match variant.kind {
         None => code! {
             this.handler.$method(effect.value, id, (bytes) => this.resolve(id, bytes));
         },
         Some(OperationKind::Stream) => {
-            let resolve = resolve("item", variant, config)?;
+            let resolve = resolve(&code! { item }, variant, config);
             code! {
                 this.handler.$method(effect.value, {
                     send: (item) => {
@@ -395,7 +382,7 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             }
         }
         Some(OperationKind::Request) => {
-            let resolve = resolve("output", variant, config)?;
+            let resolve = resolve(&code! { output }, variant, config);
             code! {
                 void this.handler.$method(effect.value).then((output) => {
                     $resolve
@@ -406,32 +393,31 @@ fn call(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code>
             code! { this.handler.$method?.(effect.value); }
         }
         Some(OperationKind::Notify) => code! { this.handler.$method(effect.value); },
-    })
+    }
 }
 
 /// Resolves the request with the variable `value`, which holds the output of
 /// `variant`.
-fn resolve(value: &str, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
+fn resolve(value: &Code, variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     let serialize = variant
         .output
         .as_ref()
-        .map(|output| Code::from_writer(|w| write_serialize_value(w, value, output, config)))
-        .transpose()?;
+        .map(|output| serialize_value(value, output, config));
 
-    Ok(code! {
+    code! {
         const serializer = new BincodeSerializer();
         $serialize
         this.resolve(id, serializer.getBytes());
-    })
+    }
 }
 
-fn method_name(variant: &Variant<'_>) -> Code {
-    code::property_key(&lower_camel(variant.name))
+fn method_name(variant: &Variant) -> Code {
+    code::property_key(&lower_camel(&variant.name))
 }
 
-fn output_type(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+fn output_type(variant: &Variant, config: &CodeGeneratorConfig) -> Code {
     variant.output.as_ref().map_or_else(
-        || Code::raw("void"),
+        || code! { void },
         |format| code::render_type(format, config),
     )
 }

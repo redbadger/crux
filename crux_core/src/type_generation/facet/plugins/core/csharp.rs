@@ -1,49 +1,52 @@
 //! C#: the `ICoreBridge` interface and the `Core` class.
 
-use std::io;
-
 use facet_generate::{
     generation::{
         CodeGeneratorConfig,
-        bincode::csharp::write_serialize_value,
+        bincode::csharp::serialize_value,
         code::{Code, code},
-        csharp::{CSharp, code, render_type},
-        indent::IndentWrite,
+        csharp::{CSharp, code},
+        plugin::Item,
     },
     reflection::format::Format,
 };
 
 use super::{
     super::{generates_namespace, qualify_for_namespace},
-    AppMeta, BoltFfi, CoreEffect,
+    AppMeta, BoltFfi, CoreEffect, CorePlugin,
 };
 
-/// `app` refers to the event and the view model as `config`'s module does.
-pub(super) fn emit(
-    w: &mut dyn IndentWrite,
-    effect: &CoreEffect<'_>,
-    app: &AppMeta,
-    config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<()> {
-    let bridge = bridge();
-    // The one-argument constructor is only correct when `FfiBridge` is written
-    // beside the module, which is what naming the C# bindings asks for.
-    let bridged = ffi.filter(|ffi| ffi.csharp_ffi().is_some());
-    let core = core(effect, app, config, bridged)?;
+/// `ICoreBridge`, `Core` and, if the C# bindings are configured, `FfiBridge`,
+/// in a file of its own.
+pub(super) fn items(plugin: &CorePlugin, config: &CodeGeneratorConfig) -> Vec<Item> {
+    let app = plugin.app.qualified_for::<CSharp>(config);
+    // `Core` has the one-argument constructor only if there is an `FfiBridge`.
+    let ffi = plugin.ffi_for(BoltFfi::csharp_ffi);
+    let class = ffi.map(|(class, _)| class);
 
-    code! {
-
-        $bridge
-
-        $core
+    let mut items = vec![
+        Item::interface("ICoreBridge", bridge()),
+        Item::class("Core", core(&plugin.effect, &app, config, class)),
+    ];
+    if let Some((class, csharp)) = ffi {
+        // The module header already declares the generated namespace, so a
+        // `using` is needed only for another one. `IDisposable` is in `System`.
+        let module = code::namespace_name(config.module_name()).into_string();
+        let imports = std::iter::once("using System;".to_string()).chain(
+            csharp
+                .namespace
+                .iter()
+                .filter(|namespace| **namespace != module)
+                .map(|namespace| format!("using {namespace};")),
+        );
+        items.push(Item::class("FfiBridge", ffi_bridge(class)).in_own_file(imports));
     }
-    .write(w)
+    items
 }
 
 /// `FfiBridge`, the `ICoreBridge` over `BoltFFI`'s class, for its own file in the
 /// generated namespace.
-pub(super) fn ffi_bridge(class: &str) -> Code {
+fn ffi_bridge(class: &str) -> Code {
     let class = Code::raw(class);
     let event = code::escape_identifier("event");
 
@@ -100,14 +103,9 @@ struct HandlerApi {
 }
 
 impl HandlerApi {
-    fn new(effect: &CoreEffect<'_>, config: &CodeGeneratorConfig) -> Self {
+    fn new(effect: &CoreEffect, config: &CodeGeneratorConfig) -> Self {
         let spell = |name: &str| {
-            Code::raw(qualify_for_namespace::<CSharp>(
-                name,
-                &effect.name.namespace,
-                config,
-                render_type,
-            ))
+            qualify_for_namespace::<CSharp>(name, &effect.name.namespace, config, code::render_type)
         };
         let effect_type = if generates_namespace(config, &effect.name.namespace) {
             let ns = code::namespace_name(config.module_name());
@@ -125,24 +123,24 @@ impl HandlerApi {
 }
 
 fn core(
-    effect: &CoreEffect<'_>,
+    effect: &CoreEffect,
     app: &AppMeta,
     config: &CodeGeneratorConfig,
-    ffi: Option<&BoltFfi>,
-) -> io::Result<Code> {
+    ffi_class: Option<&str>,
+) -> Code {
     let HandlerApi {
         effect_type,
         handler,
         dispatcher,
     } = HandlerApi::new(effect, config);
-    let render = Code::raw(effect.render_variant);
+    let render = Code::raw(&effect.render_variant);
     let view_model = code::render_type(&Format::TypeName(app.view_model.clone()), config);
     let view_property = view_property(&render, &view_model);
-    let ffi_constructor = ffi.map(|ffi| ffi_constructor(ffi.class_name(), &handler));
-    let render_record = code::variant_record_name(&effect.name.name, effect.render_variant);
-    let methods = methods(app, config, &effect_type, &render_record, &view_model)?;
+    let ffi_constructor = ffi_class.map(|class| ffi_constructor(class, &handler));
+    let render_record = code::variant_record_name(&effect.name.name, &effect.render_variant);
+    let methods = methods(app, config, &effect_type, &render_record, &view_model);
 
-    Ok(code! {
+    code! {
         /// <summary>
         /// The shell's side of the core: it serializes events, dispatches the
         /// requests that come back, and resolves them through the bridge.
@@ -173,7 +171,7 @@ fn core(
 
             $methods
         }
-    })
+    }
 }
 
 /// The one-argument constructor that builds the generated `FfiBridge`, so a
@@ -217,13 +215,12 @@ fn methods(
     effect_type: &Code,
     render_record: &Code,
     view_model: &Code,
-) -> io::Result<Code> {
+) -> Code {
     let ns = code::namespace_name(config.module_name());
     let event_format = Format::TypeName(app.event.clone());
     let event_type = code::render_type(&event_format, config);
     let event = code::escape_identifier("event");
-    let serialize_event =
-        Code::from_writer(|w| write_serialize_value(w, event.as_str(), &event_format, config))?;
+    let serialize_event = serialize_value(&event, &event_format, config);
     // A C-style enum keeps its bincode entry points in a companion static
     // class, exactly as the bincode emitter spells it.
     let view_model_bincode = if config.is_unit_enum(&app.view_model) {
@@ -232,7 +229,7 @@ fn methods(
         view_model.clone()
     };
 
-    Ok(code! {
+    code! {
         /// <summary>
         /// Send an event to the core and run the loop it starts.
         /// </summary>
@@ -266,5 +263,5 @@ fn methods(
         }
 
         private $view_model ReadView() => $view_model_bincode.BincodeDeserialize(_bridge.View());
-    })
+    }
 }

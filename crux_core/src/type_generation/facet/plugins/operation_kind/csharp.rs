@@ -4,53 +4,43 @@
 //! `public abstract record Effect`, not `partial record`, so it cannot be
 //! re-opened from outside the way a Swift or Kotlin extension can.
 
-use std::io;
-
 use facet_generate::generation::{
     code::{Code, code},
     csharp::code,
-    indent::IndentWrite,
     plugin::EmitContext,
 };
 
-use super::Matched;
+use super::{AppEffect, Item};
 use crate::OperationKind;
 
-pub(super) fn emit_enum(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    if !m.primary {
-        return Ok(());
-    }
-
-    code! {
-
-        /// <summary>
-        /// How many times the shell is expected to resolve a request.
-        /// </summary>
-        public enum OperationKind
-        {
-            /// <summary>Never — the core is not waiting.</summary>
-            Notify,
-            /// <summary>Exactly once.</summary>
-            Request,
-            /// <summary>Any number of times, until the shell stops sending.</summary>
-            Stream
-        }
-    }
-    .write(w)
+pub(super) fn kind() -> Item {
+    Item::class("OperationKind", OPERATION_KIND)
 }
 
-pub(super) fn emit_accessor(
-    w: &mut dyn IndentWrite,
-    m: &Matched<'_>,
-    ctx: &EmitContext,
-) -> io::Result<()> {
+const OPERATION_KIND: Code = code! {
+    /// <summary>
+    /// How many times the shell is expected to resolve a request.
+    /// </summary>
+    public enum OperationKind
+    {
+        /// <summary>Never — the core is not waiting.</summary>
+        Notify,
+        /// <summary>Exactly once.</summary>
+        Request,
+        /// <summary>Any number of times, until the shell stops sending.</summary>
+        Stream
+    }
+};
+
+/// The `OperationKind` property of the effect record.
+pub(super) fn accessor(m: &AppEffect, ctx: &EmitContext) -> Code {
     let ns = code::namespace_name(ctx.config.module_name());
-    let effect = code::type_name(m.name);
+    let effect = code::type_name(&m.name.name);
     let arms: Vec<Code> = m
         .variants
         .iter()
         .map(|variant| {
-            let record = code::variant_record_name(m.name, variant.name);
+            let record = code::variant_record_name(&m.name.name, &variant.name);
             let kind = match variant.kind {
                 Some(OperationKind::Notify) => code! { $ns.OperationKind.Notify },
                 Some(OperationKind::Request) => code! { $ns.OperationKind.Request },
@@ -62,7 +52,6 @@ pub(super) fn emit_accessor(
         .collect();
 
     code! {
-
         /// <summary>
         /// How many times the shell resolves a request carrying this effect,
         /// or <c>null</c> when the operation leaves that to the call site.
@@ -73,5 +62,4 @@ pub(super) fn emit_accessor(
             _ => null,
         };
     }
-    .write(w)
 }

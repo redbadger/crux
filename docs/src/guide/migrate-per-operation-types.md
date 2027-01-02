@@ -668,10 +668,12 @@ returns nothing.
 
 ### Swift: `EffectHandler` and `CoreBridge` are `Sendable`, your handler is probably `@MainActor`
 
-The generated operation and output types are not `Sendable`, so a `@MainActor`
-class cannot witness the `Sendable` protocol's non-isolated requirements. The
-pattern that works is a `nonisolated` extension that hops to the main actor only
-where it touches main-actor state:
+The methods of `EffectHandler` are not isolated to an actor. The generated types
+are `Sendable`, so a `@MainActor` class can implement the `async` methods, which
+are the methods for requests. The methods for notifications and streams are
+synchronous, so a `@MainActor` class can't implement them directly. The pattern
+that works for every method is a `nonisolated` extension that hops to the main
+actor only where it touches main-actor state:
 
 ```swift
 nonisolated extension WeatherHandler: EffectHandler {

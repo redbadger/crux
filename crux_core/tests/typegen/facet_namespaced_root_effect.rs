@@ -7,7 +7,7 @@ use crux_core::{
     Command,
     macros::{Operation, effect},
     render::RenderOperation,
-    type_generation::facet::{Config, TypeRegistry},
+    type_generation::facet::{BoltFfi, Config, TypeRegistry},
 };
 use crux_http::protocol::HttpRequest;
 use facet::Facet;
@@ -178,6 +178,36 @@ fn the_generated_csharp_compiles() {
     generator()
         .csharp(&Config::builder("Example.Shared", dir.path()).build())
         .expect("c# type generation should succeed");
+
+    build(
+        "dotnet",
+        &["build", "--nologo"].map(std::ffi::OsStr::new),
+        dir.path(),
+    );
+}
+
+/// `FfiBridge` and `Core` are in ROOT, and the handler that `Core` takes is in
+/// the namespace of the effect. `CoreFfi` stands for the class that `BoltFFI`
+/// generates.
+#[test]
+fn the_generated_csharp_compiles_with_boltffi() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator()
+        .boltffi(BoltFfi::new().csharp())
+        .csharp(&Config::builder("Example.Shared", dir.path()).build())
+        .expect("c# type generation should succeed");
+    fs::write(
+        dir.path().join("CoreFfi.cs"),
+        "namespace Example.Shared;\n\n\
+         public sealed class CoreFfi : System.IDisposable\n{\n    \
+         public byte[] Update(byte[] data) => data;\n    \
+         public byte[] Resolve(uint id, byte[] data) => data;\n    \
+         public byte[] View() => [];\n    \
+         public void Dispose() { }\n}\n\n\
+         public static class Shell\n{\n    \
+         public static Core Start(Example.Shared.Feature.IEffectHandler handler) => new(handler);\n}\n",
+    )
+    .expect("should write the bindings");
 
     build(
         "dotnet",

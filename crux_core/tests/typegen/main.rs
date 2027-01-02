@@ -21,7 +21,7 @@ mod facet_plugin_referenced_types;
 /// `Option<u64>`, and no type of the app's module has a field of that format.
 /// The dispatcher serializes the output, so the module must still declare
 /// what the format needs in each language: for example, the TypeScript
-/// `Optional` and `uint64` aliases and the bincode helpers for an option.
+/// `Optional` and `uint64` aliases and the bincode functions for an option.
 #[cfg(feature = "facet_typegen")]
 mod facet_plugin_referenced_formats;
 

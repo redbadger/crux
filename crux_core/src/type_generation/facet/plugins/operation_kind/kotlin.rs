@@ -1,52 +1,40 @@
 //! Kotlin: an `OperationKind` enum class and an `operationKind` extension property
 //! on the effect.
 
-use std::io;
-
 use facet_generate::generation::{
     code::{Code, code},
-    indent::IndentWrite,
     kotlin::code,
-    plugin::EmitContext,
 };
 
-use super::Matched;
+use super::{AppEffect, Item};
 use crate::OperationKind;
 
-pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>, _ctx: &EmitContext) -> io::Result<()> {
-    let kind = m.primary.then(kind);
-    let accessor = accessor(m);
-
-    code! {
-
-        $kind
-
-        $accessor
-    }
-    .write(w)
+pub(super) fn items(m: &AppEffect) -> Vec<Item> {
+    vec![
+        Item::class("OperationKind", OPERATION_KIND),
+        Item::extension(code::type_name(&m.name.name).as_str(), accessor(m)),
+    ]
 }
 
-fn kind() -> Code {
-    code! {
-        /** How many times the shell is expected to resolve a request. */
-        enum class OperationKind {
-            /** Never — the core is not waiting for an answer. */
-            NOTIFY,
-            /** Exactly once. */
-            REQUEST,
-            /** Any number of times, until the shell stops sending. */
-            STREAM,
-        }
+const OPERATION_KIND: Code = code! {
+    /** How many times the shell is expected to resolve a request. */
+    enum class OperationKind {
+        /** Never — the core is not waiting for an answer. */
+        NOTIFY,
+        /** Exactly once. */
+        REQUEST,
+        /** Any number of times, until the shell stops sending. */
+        STREAM,
     }
-}
+};
 
-fn accessor(m: &Matched<'_>) -> Code {
-    let effect = code::type_name(m.name);
+fn accessor(m: &AppEffect) -> Code {
+    let effect = code::type_name(&m.name.name);
     let arms: Vec<Code> = m
         .variants
         .iter()
         .map(|variant| {
-            let class = code::nested_variant_class_name(m.name, variant.name);
+            let class = code::variant_class_name(&m.name.name, &variant.name);
             let kind = match variant.kind {
                 Some(OperationKind::Notify) => code! { OperationKind.NOTIFY },
                 Some(OperationKind::Request) => code! { OperationKind.REQUEST },

@@ -2,7 +2,9 @@ use crux_core::{
     Command,
     macros::effect,
     render::RenderOperation,
-    type_generation::facet::{TypeGenError, TypeRegistry},
+    type_generation::facet::{
+        BoltFfi, CodeGenerator, Config, PackageLocation, TypeGenError, TypeRegistry,
+    },
 };
 use facet::Facet;
 
@@ -96,65 +98,156 @@ impl crux_core::App for App {
     }
 }
 
-#[test]
-fn a_type_cannot_be_called_operation_kind() {
-    let error = TypeRegistry::new()
+/// The languages that `generator` cannot generate, because two declarations of
+/// one module have the same name. Each language has its error.
+///
+/// The generator checks the names before it writes a file, so this function also
+/// checks that the module does not exist after an error.
+pub fn name_errors(generator: &CodeGenerator) -> Vec<(&'static str, String)> {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    let config = |language| Config::builder("Shared", dir.path().join(language)).build();
+    let results = [
+        (
+            "swift",
+            generator.swift(&config("swift")),
+            "Shared/Sources/Shared/Shared.swift",
+        ),
+        (
+            "kotlin",
+            generator.kotlin(&config("kotlin")),
+            "Shared/Shared.kt",
+        ),
+        (
+            "csharp",
+            generator.csharp(&config("csharp")),
+            "Shared/Shared.cs",
+        ),
+        (
+            "typescript",
+            generator.typescript(&config("typescript")),
+            "Shared.ts",
+        ),
+    ];
+
+    results
+        .into_iter()
+        .filter_map(|(language, result, module)| {
+            let written = dir.path().join(language).join(module).exists();
+            match result {
+                Ok(()) => {
+                    assert!(written, "{language} should write {module}");
+                    None
+                }
+                Err(TypeGenError::Generation(message)) => {
+                    assert!(!written, "{language} should not write {module}");
+                    Some((language, message))
+                }
+                Err(error) => panic!("{language}: {error}"),
+            }
+        })
+        .collect()
+}
+
+/// Checks that exactly `languages` reject `generator`, each with a message that
+/// contains `expected`.
+#[track_caller]
+pub fn assert_rejected_by(generator: &CodeGenerator, languages: &[&str], expected: &str) {
+    let errors = name_errors(generator);
+    let rejected: Vec<_> = errors.iter().map(|(language, _)| *language).collect();
+    assert_eq!(rejected, languages, "{errors:?}");
+    for (language, message) in errors {
+        assert!(message.contains(expected), "{language}: {message}");
+    }
+}
+
+const ALL: [&str; 4] = ["swift", "kotlin", "csharp", "typescript"];
+
+/// The generator for [`App`] and the type `T`.
+fn app_with<T: for<'a> Facet<'a>>() -> CodeGenerator {
+    TypeRegistry::new()
         .register_app::<App>()
         .expect("should register the app")
-        .register_type::<OperationKind>()
-        .expect("should register the clashing type")
+        .register_type::<T>()
+        .expect("should register the type")
         .build()
-        .err()
-        .expect("should reject the clashing type");
+        .expect("should build the registry")
+}
 
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`OperationKind` is generated for the shell API"),
-        "unexpected message: {message}"
+#[test]
+fn a_type_cannot_be_called_operation_kind() {
+    assert_rejected_by(
+        &app_with::<OperationKind>(),
+        &ALL,
+        "type `OperationKind` in the root namespace has the same name as `OperationKind`, which \
+         `OperationKindPlugin` declares",
     );
 }
 
 #[test]
 fn a_type_cannot_be_called_core() {
-    let error = TypeRegistry::new()
-        .register_app::<App>()
-        .expect("should register the app")
-        .register_type::<Core>()
-        .expect("should register the clashing type")
-        .build()
-        .err()
-        .expect("should reject the clashing type");
-
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`Core` is generated for the shell API"),
-        "unexpected message: {message}"
+    assert_rejected_by(
+        &app_with::<Core>(),
+        &ALL,
+        "type `Core` in the root namespace has the same name as `Core`, which `CorePlugin` declares",
     );
 }
 
-/// `FfiBridge` is reserved whether or not `boltffi` is configured: whether
-/// a shared type clashes should not depend on how the shell is wired up.
+/// A run that fails on the names does not remove the output of an earlier run.
 #[test]
-fn a_type_cannot_be_called_ffi_bridge() {
-    let error = TypeRegistry::new()
-        .register_app::<App>()
-        .expect("should register the app")
-        .register_type::<FfiBridge>()
-        .expect("should register the clashing type")
-        .build()
-        .err()
-        .expect("should reject the clashing type");
+fn a_name_error_leaves_the_earlier_output() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    let earlier = [
+        "swift/Shared/Sources/Shared/Shared.swift",
+        "kotlin/Shared/Shared.kt",
+        "kotlin/com/novi/serde/Serializer.kt",
+        "csharp/Shared/Shared.cs",
+        "csharp/Facet/Runtime/Serde/ISerializer.cs",
+        "typescript/Shared.ts",
+        "typescript/package.json",
+    ]
+    .map(|file| dir.path().join(file));
+    let contents = r#"{ "name": "Shared" }"#;
+    for file in &earlier {
+        std::fs::create_dir_all(file.parent().expect("the file has a folder"))
+            .expect("should create the folder");
+        std::fs::write(file, contents).expect("should write the earlier output");
+    }
 
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`FfiBridge` is generated for the shell API"),
-        "unexpected message: {message}"
+    let generator = app_with::<Core>();
+    let config = |language| Config::builder("Shared", dir.path().join(language)).build();
+    for result in [
+        generator.swift(&config("swift")),
+        generator.kotlin(&config("kotlin")),
+        generator.csharp(&config("csharp")),
+        generator.typescript(&config("typescript")),
+    ] {
+        assert!(matches!(result, Err(TypeGenError::Generation(_))));
+    }
+    let lost: Vec<_> = earlier
+        .iter()
+        .filter(|file| !std::fs::read_to_string(file).is_ok_and(|text| text == contents))
+        .collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// `FfiBridge` is generated only if `boltffi` is configured, so a type can have
+/// that name without it.
+#[test]
+fn a_type_cannot_be_called_ffi_bridge_with_boltffi() {
+    let generator = app_with::<FfiBridge>();
+    assert_eq!(name_errors(&generator), vec![]);
+
+    let bridged = generator.boltffi(
+        BoltFfi::new()
+            .swift("SharedFfi")
+            .kotlin()
+            .csharp()
+            .typescript("shared", PackageLocation::Path("../pkg".to_string())),
+    );
+    assert_rejected_by(
+        &bridged,
+        &ALL,
+        "has the same name as `FfiBridge`, which `CorePlugin` declares",
     );
 }
 
@@ -270,74 +363,52 @@ pub mod other {
     }
 }
 
-/// The handler API is in the namespace of the effect, so its names are
-/// reserved there.
-#[test]
-fn a_handler_name_clashes_in_the_effect_namespace() {
-    let error = TypeRegistry::new()
+/// The generator for [`feature::App`] and the type `T`.
+fn feature_app_with<T: for<'a> Facet<'a>>() -> CodeGenerator {
+    TypeRegistry::new()
         .register_app::<feature::App>()
         .expect("should register the app")
-        .register_type::<feature::EffectHandler>()
-        .expect("should register the clashing type")
+        .register_type::<T>()
+        .expect("should register the type")
         .build()
-        .err()
-        .expect("should reject the clashing type");
+        .expect("should build the registry")
+}
 
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`EffectHandler` is generated for the shell API"),
-        "unexpected message: {message}"
+/// The handler API is in the namespace of the effect, so its names cannot be the
+/// name of a type there. In C#, the name is `IEffectHandler`.
+#[test]
+fn a_handler_name_clashes_in_the_effect_namespace() {
+    assert_rejected_by(
+        &feature_app_with::<feature::EffectHandler>(),
+        &["swift", "kotlin", "typescript"],
+        "has the same name as `EffectHandler`, which `EffectHandlerPlugin` declares",
     );
 }
 
-/// `Core` is in the namespace of `Request`, which is ROOT, so its name is
-/// reserved there also when the effect is in a namespace.
+/// `Core` is in the namespace of `Request`, which is ROOT, so its name cannot be
+/// the name of a type there, also when the effect is in a namespace.
 #[test]
 fn core_clashes_in_root_when_the_effect_is_in_a_namespace() {
-    let error = TypeRegistry::new()
-        .register_app::<feature::App>()
-        .expect("should register the app")
-        .register_type::<Core>()
-        .expect("should register the clashing type")
-        .build()
-        .err()
-        .expect("should reject the clashing type");
-
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`Core` is generated for the shell API"),
-        "unexpected message: {message}"
+    assert_rejected_by(
+        &feature_app_with::<Core>(),
+        &ALL,
+        "has the same name as `Core`, which `CorePlugin` declares",
     );
 }
 
 /// The C# class of the `Dispatch(request)` extension method is in ROOT.
 #[test]
 fn a_type_cannot_be_called_like_the_csharp_dispatch_extensions() {
-    let error = TypeRegistry::new()
-        .register_app::<App>()
-        .expect("should register the app")
-        .register_type::<EffectDispatcherExtensions>()
-        .expect("should register the clashing type")
-        .build()
-        .err()
-        .expect("should reject the clashing type");
-
-    let TypeGenError::Generation(message) = error else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("`EffectDispatcherExtensions` is generated for the shell API"),
-        "unexpected message: {message}"
+    assert_rejected_by(
+        &app_with::<EffectDispatcherExtensions>(),
+        &["csharp"],
+        "has the same name as `EffectDispatcherExtensions`, which `DispatchRequestPlugin` declares",
     );
 }
 
 #[test]
-fn a_reserved_name_is_allowed_outside_its_namespace() {
-    TypeRegistry::new()
+fn a_generated_name_is_allowed_outside_its_namespace() {
+    let generator = TypeRegistry::new()
         .register_app::<feature::App>()
         .expect("should register the app")
         .register_type::<feature::Core>()
@@ -347,5 +418,6 @@ fn a_reserved_name_is_allowed_outside_its_namespace() {
         .register_type::<other::Core>()
         .expect("should register the other-namespace type")
         .build()
-        .expect("should allow reserved names outside their namespace");
+        .expect("should build the registry");
+    assert_eq!(name_errors(&generator), vec![]);
 }
