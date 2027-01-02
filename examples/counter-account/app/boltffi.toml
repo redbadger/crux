@@ -1,0 +1,17 @@
+[package]
+name = "app"
+crate = "app"
+version = "0.1.0"
+repository = "https://github.com/redbadger/crux/"
+license = "Apache-2.0"
+
+[targets.apple]
+output = "../apple/generated/AppFfi"
+include_macos = true
+
+[targets.apple.swift]
+module_name = "AppFfi"
+
+[targets.apple.spm]
+package_name = "AppFfi"
+layout = "ffi-only"
