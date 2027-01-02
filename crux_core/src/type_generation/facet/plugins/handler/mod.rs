@@ -128,6 +128,10 @@ impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
         Some(&self.effect.name)
     }
 
+    fn check(&self, module: &ModuleView) -> Result<(), GenerationError> {
+        typescript::check(&self.effect, module.registry())
+    }
+
     fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {
         self.referenced()
     }
@@ -151,6 +155,10 @@ impl EmitterPlugin<TypeScript> for EffectHandlerPlugin {
 impl EmitterPlugin<CSharp> for EffectHandlerPlugin {
     fn module_of(&self) -> Option<&QualifiedTypeName> {
         Some(&self.effect.name)
+    }
+
+    fn check(&self, _module: &ModuleView) -> Result<(), GenerationError> {
+        csharp::check(&self.effect)
     }
 
     fn references(&self, _config: &CodeGeneratorConfig) -> Vec<Format> {

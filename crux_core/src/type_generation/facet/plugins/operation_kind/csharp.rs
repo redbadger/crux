@@ -5,6 +5,7 @@
 //! re-opened from outside the way a Swift or Kotlin extension can.
 
 use facet_generate::generation::{
+    GenerationError,
     code::{Code, code},
     csharp::code,
     plugin::EmitContext,
@@ -12,6 +13,22 @@ use facet_generate::generation::{
 
 use super::{AppEffect, Item};
 use crate::OperationKind;
+
+/// Rejects a variant with a record called `OperationKind`. The record of the
+/// variant is inside the effect record, which has a property with that name
+/// (see [`accessor`]), and a record cannot have two members with one name.
+pub(super) fn check(m: &AppEffect) -> Result<(), GenerationError> {
+    let effect = &m.name.name;
+    let clash = m.variants.iter().find(|variant| {
+        code::variant_record_name(effect, &variant.name).as_str() == "OperationKind"
+    });
+    clash.map_or(Ok(()), |variant| {
+        Err(GenerationError::Invalid(format!(
+            "C#: variant `{}` of effect `{effect}` generates the record `OperationKind`, but the effect record has a generated property with that name. Rename the variant with `#[facet(rename = \"...\")]`.",
+            variant.name
+        )))
+    })
+}
 
 pub(super) fn kind() -> Item {
     Item::class("OperationKind", OPERATION_KIND)

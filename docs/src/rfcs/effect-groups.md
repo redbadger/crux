@@ -182,17 +182,17 @@ Type generation rejects a group if its `<Group>Handler` or `I<Group>Handler`
 is the name of a registered type or a name that the shell API uses. Thus
 `group = "Effect"` and `group = "GroupedEffect"` fail. If the effect has
 groups, a registered type cannot be called `GroupedEffectHandler` or
-`IGroupedEffectHandler`. It cannot be called `Pick` either, because
-`groupedEffectHandler` uses the TypeScript utility type with that name. Type
-generation also rejects `Render` in a group, because `EffectHandler` declares
-`render` itself.
+`IGroupedEffectHandler`. When TypeScript is generated, a type in the namespace
+of the effect cannot be called `Pick` either, because `groupedEffectHandler`
+uses the TypeScript utility type with that name. Type generation also rejects
+`Render` in a group, because `EffectHandler` declares `render` itself.
 
-Type generation also rejects a group that has the name of a variant in no
-group, for example `group = "Probe"` with an ungrouped `Probe` variant. In C#,
-the property of the group and the method of the variant would have the same
-name, and a class cannot have both. So the app would have to implement one of
-them explicitly. Swift, Kotlin and TypeScript do not have this problem, but
-the rule applies to all languages, because one Rust core serves each shell. A
+When C# is generated, a group cannot have the name of a variant in no group,
+for example `group = "Probe"` with an ungrouped `Probe` variant. The property
+of the group and the method of the variant would have the same name, and a
+class cannot have both. So the app would have to implement one of them
+explicitly. Swift, Kotlin and TypeScript do not have this problem, so the rule
+applies only to C#, as with the other names that a language reserves. A
 group can have the name of one of its own variants (`group = "Get"` on the
 variant `Get`). `IGroupedEffectHandler` implements the method of that variant,
 and declares the property `new`, because it hides that method.

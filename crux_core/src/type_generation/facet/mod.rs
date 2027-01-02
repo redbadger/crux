@@ -219,11 +219,6 @@ pub const DEFAULT_TYPESCRIPT_VERSION: &str = "^7.0.2";
 /// Upstream issue: <https://github.com/boltffi/boltffi/issues/1125>
 pub const DEFAULT_BOLTFFI_RUNTIME_VERSION: &str = "0.32.1";
 
-/// The TypeScript utility type in the signature of `groupedEffectHandler`. A
-/// shared type with this name would hide it, and the generated code would not
-/// compile.
-const TYPESCRIPT_PICK: &str = "Pick";
-
 pub struct TypeRegistry {
     builder: RegistryBuilder,
     effects: Vec<EffectMeta>,
@@ -472,10 +467,13 @@ impl TypeRegistry {
     /// # Errors
     /// Returns a [`TypeGenError`] if the type registration fails, if an effect
     /// is registered without [`register_app`](Self::register_app), if more than
-    /// one effect is registered, or if an effect variant or a handler group has a
-    /// name that the generated shell API cannot use. A registered type with the
-    /// name of a generated type gives an error later, from the function that
-    /// generates a language.
+    /// one effect is registered, or if a handler group is not valid. The name of a
+    /// group must be in upper camel case, and the render variant cannot be in a
+    /// group.
+    ///
+    /// The other names are checked by the function that generates a language, such
+    /// as [`CodeGenerator::swift`]. It returns an error if a type, a variant or a
+    /// group has a name that the generated code of that language cannot use.
     pub fn build(&mut self) -> Result<CodeGenerator, TypeGenError> {
         if let Some(effect) = self.effects.first()
             && self.effect.is_none()
@@ -504,7 +502,7 @@ impl TypeRegistry {
             .iter()
             .find(|meta| Some(&meta.effect) == self.effect.as_ref())
             .and_then(|meta| AppEffect::new(&registry, meta));
-        validate_names(&registry, &effects)?;
+        effects.iter().try_for_each(validate_groups)?;
 
         Ok(CodeGenerator {
             registry,
@@ -518,77 +516,6 @@ impl TypeRegistry {
             boltffi: None,
         })
     }
-}
-
-/// Rejects effect variants and handler groups that the generated shell API
-/// cannot express.
-///
-/// The generator checks the names of the types itself, because it reads the
-/// names of the items that the plugins add to a module.
-fn validate_names(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
-    validate_groups(registry, effects)?;
-
-    for effect in effects {
-        let registry_variants = match registry.get(&effect.effect) {
-            Some(facet_generate::reflection::format::ContainerFormat::Enum(
-                facet_generate::reflection::format::EnumFormat { variants, .. },
-            )) => Some(variants),
-            _ => None,
-        };
-        for variant in &effect.variants {
-            // The name in the registry is the one after `#[facet(rename)]`.
-            // Each language respells it, so the name that collides can differ
-            // from the Rust identifier.
-            let registry_name = registry_variants
-                .and_then(|variants| variants.get(&u32::try_from(variant.index).ok()?))
-                .map_or(variant.ident.as_str(), |named| named.name.as_str());
-
-            if let Some(collision) =
-                operation_kind_collision(&effect.effect.name, variant.ident.as_str(), registry_name)
-            {
-                return Err(TypeGenError::Generation(format!(
-                    "variant `{}` of effect `{}` collides with the generated {collision}. Rename the variant with `#[facet(rename = \"...\")]`.",
-                    variant.ident, effect.effect.name
-                )));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Describes the generated `OperationKind` name that a variant of the effect
-/// enum `effect` would take, or returns `None` if the variant does not take
-/// one.
-///
-/// `ident` is the Rust identifier of the variant, and `registry_name` is its
-/// name in the registry (after any `#[facet(rename)]`). The check compares the
-/// name that each language emits: the C# emitter and the Swift emitter respell
-/// the registry name, but Kotlin and TypeScript use it as it is.
-fn operation_kind_collision(effect: &str, ident: &str, registry_name: &str) -> Option<String> {
-    const KIND: &str = "OperationKind";
-
-    if ident == KIND || registry_name == KIND {
-        return Some(format!(
-            "`{KIND}` type, because the variant is called `{KIND}`"
-        ));
-    }
-
-    let record = csharp::code::variant_record_name(effect, registry_name).into_string();
-    if record == KIND {
-        return Some(format!(
-            "`{KIND}` type, because the C# record of the variant is called `{record}`"
-        ));
-    }
-
-    let case = swift::code::case_name(registry_name).into_string();
-    if case == "operationKind" {
-        return Some(format!(
-            "`operationKind` accessor, because the Swift case of the variant is called `{case}`"
-        ));
-    }
-
-    None
 }
 
 /// Removes the file or folder at `path`. A path that does not exist is not an
@@ -747,18 +674,16 @@ fn run_pnpm(dir: &Path, args: &[&str]) -> Result<(), TypeGenError> {
     }
 }
 
-/// Rejects handler groups that the generated handler API cannot express.
+/// Rejects handler groups that the generated handler API cannot express in any
+/// language.
 ///
 /// A group name must be in upper camel case. The render variant cannot be in
-/// a group, because `EffectHandler` declares `render` itself. A group cannot have
-/// the name of a variant in no group, because in C# its property would have the
-/// name of the method of that variant. Two variants with the same group name
-/// are in the same group, not in two groups.
+/// a group, because `EffectHandler` declares `render` itself. Two variants with
+/// the same group name are in the same group, not in two groups.
 ///
-/// If the effect has groups, a registered type in the namespace of the effect
-/// cannot have the name [`TYPESCRIPT_PICK`].
-fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), TypeGenError> {
-    use facet_generate::reflection::format::{ContainerFormat, Namespace};
+/// A rule that exists because of one language is in the `check` hook of the
+/// plugin that emits the code. It applies only when that language is generated.
+fn validate_groups(effect: &EffectMeta) -> Result<(), TypeGenError> {
     use heck::ToUpperCamelCase;
 
     let upper_camel = |name: &str| {
@@ -766,82 +691,27 @@ fn validate_groups(registry: &Registry, effects: &[EffectMeta]) -> Result<(), Ty
             && name.chars().all(|c| c.is_ascii_alphanumeric())
             && name == name.to_upper_camel_case()
     };
-    let registered = |namespace: &Namespace, name: &str| {
-        registry
-            .keys()
-            .any(|key| &key.namespace == namespace && key.name == name)
-    };
 
-    // The handler plugins name a method after the variant in the registry,
-    // which has a rename applied. Without the effect in the registry, the
-    // name is the Rust identifier.
-    let emitted_name = |effect: &QualifiedTypeName, variant: &EffectVariantMeta| {
-        let named = match registry.get(effect) {
-            Some(ContainerFormat::Enum(facet_generate::reflection::format::EnumFormat {
-                variants,
-                ..
-            })) => u32::try_from(variant.index)
-                .ok()
-                .and_then(|index| variants.get(&index)),
-            _ => None,
+    for variant in &effect.variants {
+        let Some(group) = variant.group.as_deref() else {
+            continue;
         };
-        named.map_or_else(|| variant.ident.clone(), |named| named.name.clone())
-    };
-
-    for effect in effects {
-        let effect_name = &effect.effect.name;
-        let namespace = &effect.effect.namespace;
-        let mut seen: Vec<&str> = Vec::new();
-        for variant in &effect.variants {
-            let Some(group) = variant.group.as_deref() else {
-                continue;
-            };
-            if variant.render {
-                return Err(TypeGenError::Generation(format!(
-                    "variant `{}` of effect `{effect_name}` carries the render operation, so it cannot be in a group. The generated `Core` handles it. Remove its `#[typegen(group = ...)]`.",
-                    variant.ident
-                )));
-            }
-            if seen.contains(&group) {
-                continue;
-            }
-            seen.push(group);
-
-            if !upper_camel(group) {
-                // The same suggestion as `#[typegen(group = ...)]` gives.
-                let suggestion = Some(group.to_upper_camel_case())
-                    .filter(|suggestion| upper_camel(suggestion))
-                    .map_or_else(
-                        || "a name such as `Store`".to_string(),
-                        |suggestion| format!("`{suggestion}`"),
-                    );
-                return Err(TypeGenError::Generation(format!(
-                    "effect group `{group}` is not in upper camel case. A group name becomes part of a type name in the shell (`<Name>Handler`), so use {suggestion}."
-                )));
-            }
-            // In C#, `IGroupedEffectHandler` has a property with the name of
-            // the group, and `IEffectHandler` has a method with the name of
-            // each variant in no group. A class cannot have a property and a
-            // method with the same name, so it would have to implement one
-            // of them explicitly. A variant in the group itself is not a
-            // problem, because `IGroupedEffectHandler` implements its method.
-            // In Swift, Kotlin and TypeScript, the names cannot clash.
-            if let Some(variant) = effect
-                .variants
-                .iter()
-                .filter(|variant| variant.group.is_none())
-                .map(|variant| emitted_name(&effect.effect, variant))
-                .find(|name| name == group)
-            {
-                return Err(TypeGenError::Generation(format!(
-                    "effect group `{group}` has the same name as the variant `{variant}`, which is in no group. In C#, the property of the group and the method of the variant would have the same name. Choose a different group name."
-                )));
-            }
-        }
-
-        if !seen.is_empty() && registered(namespace, TYPESCRIPT_PICK) {
+        if variant.render {
             return Err(TypeGenError::Generation(format!(
-                "when an effect has groups, the generated TypeScript uses the utility type `{TYPESCRIPT_PICK}`, so a shared type cannot be called that. Rename the type with `#[facet(rename = \"...\")]`."
+                "variant `{}` of effect `{}` carries the render operation, so it cannot be in a group. The generated `Core` handles it. Remove its `#[typegen(group = ...)]`.",
+                variant.ident, effect.effect.name
+            )));
+        }
+        if !upper_camel(group) {
+            // The same suggestion as `#[typegen(group = ...)]` gives.
+            let suggestion = Some(group.to_upper_camel_case())
+                .filter(|suggestion| upper_camel(suggestion))
+                .map_or_else(
+                    || "a name such as `Store`".to_string(),
+                    |suggestion| format!("`{suggestion}`"),
+                );
+            return Err(TypeGenError::Generation(format!(
+                "effect group `{group}` is not in upper camel case. A group name becomes part of a type name in the shell (`<Name>Handler`), so use {suggestion}."
             )));
         }
     }

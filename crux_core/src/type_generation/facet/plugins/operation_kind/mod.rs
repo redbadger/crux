@@ -75,6 +75,10 @@ impl EmitterPlugin<CSharp> for OperationKindPlugin {
         Some(&self.effect.name)
     }
 
+    fn check(&self, _module: &ModuleView) -> Result<(), GenerationError> {
+        csharp::check(&self.effect)
+    }
+
     fn module_items(&self, _module: &ModuleView) -> Result<Vec<Item>, GenerationError> {
         Ok(vec![csharp::kind()])
     }

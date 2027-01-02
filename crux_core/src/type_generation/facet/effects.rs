@@ -126,7 +126,13 @@ impl<'a> EffectBuilder<'a> {
     ///
     /// `#[typegen(group = "Name")]` on a variant calls this method after
     /// [`variant`](Self::variant). Variants with the same `name` are in the
-    /// same group. [`TypeRegistry::build`] checks the name.
+    /// same group.
+    ///
+    /// [`TypeRegistry::build`] returns an error if `name` is not in upper camel
+    /// case, or if the variant carries the render operation. The function that
+    /// generates a language returns an error if `name` clashes with another name
+    /// in that language. For example, `CodeGenerator::csharp` rejects a group with
+    /// the name of a variant in no group.
     #[must_use]
     pub fn group(mut self, name: &str) -> Self {
         debug_assert!(
