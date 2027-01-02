@@ -212,7 +212,8 @@ None of this is required, but it removes most of the code a shell writes.
     `platforms:` floor with `Config::builder(..).platform(".iOS(.v16)")`.
 - [ ] **The operation kind in middleware.** `resolver.kind()` tells effect
       middleware whether it holds a notification, a request or a stream. See
-      [Middleware](../part-3/middleware.md).
+      [the operation kind](./migrate-middleware.md#the-operation-kind-is-on-the-requests-handle)
+      for the same check in an effect router handler.
 - [ ] **Runtime observation.** `Core::with_runtime_observer` reports when each
       command and effect starts and ends. Your event type needs
       `#[derive(EventName)]`. The

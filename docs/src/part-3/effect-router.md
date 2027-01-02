@@ -23,6 +23,25 @@ and sends it to a handler, or "lane". An effect can go to:
 The app itself doesn't change. It requests effects as usual, and doesn't know
 which lane handles them.
 
+Most apps don't need a router. Before you handle an effect in Rust, we encourage
+you to consider two other options:
+
+- Handle the effect in each shell, with the platform's native SDK. A shared
+  Rust library saves work at first, but it often relies on low-level system
+  APIs. So it can work badly with the platform's security measures, and the
+  user experience can suffer.
+- Move the coordination logic into a
+  [capability](../part-2/capabilities.md) of your own, on top of a lower-level
+  one such as HTTP. This works well for a library that wraps an HTTP API,
+  although it can be a lot of work at first.
+
+If neither option fits, use the router. The cost is that your effects
+are handled in more than one place, so their order is harder to follow when you
+debug.
+
+An app that uses `crux_core::middleware`, which is deprecated, can move to the
+router with the [migration guide](../guide/migrate-middleware.md).
+
 In the diagram, the routing closure sends effects to a Rust handler, to the
 shell and to a custom FFI. Each output goes back to the core, and the core
 gives the follow-up effects to the routing closure again.
@@ -32,9 +51,8 @@ gives the follow-up effects to the routing closure again.
 We'll walk through the
 [counter-routing](https://github.com/redbadger/crux/tree/master/examples/counter-routing)
 example: an HTTP counter with a "random" button, which changes the count by a
-random amount. (The [middleware](./middleware.md) chapter builds the same app
-with middleware instead.) Here the random number comes from a core-side handler that the router
-sends `Random` effects to.
+random amount. The random number comes from a core-side handler, to which the
+router sends `Random` effects.
 
 ## The operation and the app
 

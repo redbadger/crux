@@ -233,4 +233,4 @@ the match arm of the router and a new pair of FFI methods in the trait and in th
 2. Prove the architecture in a full example, including FFI generation workflow,
    to validate the integration story.
 3. Refine public API shape based on that validation, then proceed with
-   middleware deprecation planning.
+   [middleware deprecation](../guide/migrate-middleware.md) planning.
