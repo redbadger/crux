@@ -1,16 +1,20 @@
-//! Checks of the names that [`TypeRegistry::build`] rejects.
+//! Checks of the names of effect variants and handler groups.
 //!
-//! The generated `OperationKind` type and accessor are in every shell, so an
-//! effect variant cannot take the name, in any spelling that a language emits.
-//! `#[effect(facet_typegen)]` cannot make these effects, because two of their
-//! variants carry one operation. The tests record each effect by hand.
+//! In C#, the effect record has an `OperationKind` property, so the record of a
+//! variant cannot have that name. `#[effect(facet_typegen)]` cannot make the
+//! effects of these tests, because two of their variants carry one operation.
+//! The tests record each effect by hand.
 //!
-//! The checks of handler groups are here too (see [`validate_groups`]).
+//! The checks of handler groups in [`TypeRegistry::build`] are here too (see
+//! [`validate_groups`]).
 
 use facet::Facet;
-use facet_generate::{Registry, reflection::format::QualifiedTypeName};
+use facet_generate::reflection::format::QualifiedTypeName;
 
-use super::{EffectMeta, EffectVariantMeta, TypeGenError, TypeRegistry, validate_groups};
+use super::{
+    CodeGenerator, Config, EffectMeta, EffectVariantMeta, TypeGenError, TypeRegistry,
+    validate_groups,
+};
 use crate::render::RenderOperation;
 
 #[derive(Facet)]
@@ -44,7 +48,9 @@ pub enum Fine {
     Kind(RenderOperation),
 }
 
-fn message_for<'a, E: Facet<'a>>(second: &str) -> Option<String> {
+/// The generator for the effect `E`, whose second variant has the Rust
+/// identifier `second`.
+fn generator_for<'a, E: Facet<'a>>(second: &str) -> CodeGenerator {
     let mut registry = TypeRegistry::new();
     registry
         .register_type::<E>()
@@ -57,56 +63,93 @@ fn message_for<'a, E: Facet<'a>>(second: &str) -> Option<String> {
         .variant::<RenderOperation>(second)
         .expect("second variant")
         .finish();
+    registry.build().expect("should build the registry")
+}
 
-    match registry.build() {
-        Ok(_) => None,
+/// Returns the message of the error that `generate` gives, or `None` if it
+/// succeeds.
+fn rejection(generate: impl FnOnce(&Config) -> Result<(), TypeGenError>) -> Option<String> {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    match generate(&Config::builder("Shared", dir.path()).build()) {
+        Ok(()) => None,
         Err(TypeGenError::Generation(message)) => Some(message),
         Err(other) => panic!("unexpected error: {other}"),
     }
 }
 
-#[test]
-fn a_variant_cannot_be_called_operation_kind() {
-    let message = message_for::<Plain>("OperationKind").expect("should reject the variant");
+/// Checks that C# rejects the variant `variant` of the effect `effect`, and
+/// that Swift and Kotlin accept it.
+///
+/// TypeScript rejects it too, but facet-generate makes that check: the
+/// constructor function of the variant has the name of the accessor.
+#[track_caller]
+fn assert_only_csharp_has_a_rule(generator: &CodeGenerator, effect: &str, variant: &str) {
+    assert_eq!(
+        rejection(|config| generator.csharp(config)).as_deref(),
+        Some(
+            format!(
+                "C#: variant `{variant}` of effect `{effect}` generates the record `OperationKind`, but the effect record has a generated property with that name. Rename the variant with `#[facet(rename = \"...\")]`."
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(rejection(|config| generator.swift(config)), None);
+    assert_eq!(rejection(|config| generator.kotlin(config)), None);
+
+    let message = rejection(|config| generator.typescript(config))
+        .expect("TypeScript should reject the variant");
+    let accessor = format!("{}OperationKind", super::plugins::lower_camel(effect));
     assert!(
-        message.contains("variant `OperationKind` of effect `Plain`"),
+        message.contains(&format!("`{accessor}`")) && message.contains(variant),
         "unexpected message: {message}"
     );
 }
 
-/// The C# emitter spells `operation_kind` as the record `OperationKind`,
-/// and the Swift emitter spells it as the case `operationKind`.
 #[test]
-fn a_snake_case_variant_collides_with_the_generated_names() {
-    let message = message_for::<SnakeCase>("operation_kind").expect("should reject the variant");
-    assert!(
-        message.contains("variant `operation_kind` of effect `SnakeCase`"),
-        "unexpected message: {message}"
-    );
-    assert!(
-        message.contains("C# record of the variant is called `OperationKind`"),
-        "unexpected message: {message}"
+fn a_csharp_variant_cannot_be_called_operation_kind() {
+    assert_only_csharp_has_a_rule(
+        &generator_for::<Plain>("OperationKind"),
+        "Plain",
+        "OperationKind",
     );
 }
 
-/// The Rust identifier is fine here. The registry name is the one that
-/// each language respells.
+/// The C# emitter spells `operation_kind` as the record `OperationKind`.
 #[test]
-fn a_renamed_variant_collides_with_the_generated_names() {
-    let message = message_for::<Renamed>("Kind").expect("should reject the variant");
-    assert!(
-        message.contains("variant `Kind` of effect `Renamed`"),
-        "unexpected message: {message}"
+fn a_csharp_variant_cannot_be_called_operation_kind_in_snake_case() {
+    assert_only_csharp_has_a_rule(
+        &generator_for::<SnakeCase>("operation_kind"),
+        "SnakeCase",
+        "operation_kind",
     );
-    assert!(
-        message.contains("C# record of the variant is called `OperationKind`"),
-        "unexpected message: {message}"
+}
+
+/// The Rust identifier is fine here. The record takes its name from the
+/// registry name.
+#[test]
+fn a_csharp_variant_cannot_be_renamed_to_operation_kind() {
+    assert_only_csharp_has_a_rule(
+        &generator_for::<Renamed>("Kind"),
+        "Renamed",
+        "operation_kind",
+    );
+}
+
+/// The `OperationKind` property is generated without the handler API too.
+#[test]
+fn a_csharp_variant_cannot_be_called_operation_kind_without_effect_handlers() {
+    assert_only_csharp_has_a_rule(
+        &generator_for::<Plain>("OperationKind").without_effect_handlers(),
+        "Plain",
+        "OperationKind",
     );
 }
 
 #[test]
 fn a_variant_with_another_name_is_accepted() {
-    assert_eq!(message_for::<Fine>("Kind"), None);
+    let generator = generator_for::<Fine>("Kind");
+    assert_eq!(rejection(|config| generator.csharp(config)), None);
+    assert_eq!(rejection(|config| generator.typescript(config)), None);
 }
 
 /// An effect with one variant in the group `group`.
@@ -134,8 +177,7 @@ fn a_group_name_must_be_upper_camel_case() {
         ("key_value", "use `KeyValue`."),
         ("", "use a name such as `Store`."),
     ] {
-        let Err(TypeGenError::Generation(message)) =
-            validate_groups(&Registry::new(), &[effect_in_group(group)])
+        let Err(TypeGenError::Generation(message)) = validate_groups(&effect_in_group(group))
         else {
             panic!("expected a generation error for `{group}`");
         };
@@ -147,42 +189,5 @@ fn a_group_name_must_be_upper_camel_case() {
         );
     }
 
-    validate_groups(&Registry::new(), &[effect_in_group("Http")])
-        .expect("`Http` is in upper camel case");
-}
-
-/// An effect with the variants `Get` in the group `group` and `Probe` in
-/// no group.
-fn effect_with_ungrouped_probe(group: &str) -> EffectMeta {
-    let mut effect = effect_in_group(group);
-    effect.variants.push(EffectVariantMeta {
-        index: 1,
-        ident: "Probe".to_string(),
-        group: None,
-        ..effect.variants[0].clone()
-    });
-    effect
-}
-
-/// In C#, the property of the group `Probe` and the method of the
-/// variant `Probe` would have the same name.
-#[test]
-fn a_group_cannot_have_the_name_of_a_variant_in_no_group() {
-    let Err(TypeGenError::Generation(message)) =
-        validate_groups(&Registry::new(), &[effect_with_ungrouped_probe("Probe")])
-    else {
-        panic!("expected a generation error for the group `Probe`");
-    };
-    assert_eq!(
-        message,
-        "effect group `Probe` has the same name as the variant `Probe`, which is in no group. In C#, the property of the group and the method of the variant would have the same name. Choose a different group name."
-    );
-}
-
-/// `IGroupedEffectHandler` implements the methods of a group, so a group
-/// can have the name of one of its own variants.
-#[test]
-fn a_group_can_have_the_name_of_its_own_variant() {
-    validate_groups(&Registry::new(), &[effect_with_ungrouped_probe("Get")])
-        .expect("the group `Get` can contain the variant `Get`");
+    validate_groups(&effect_in_group("Http")).expect("`Http` is in upper camel case");
 }

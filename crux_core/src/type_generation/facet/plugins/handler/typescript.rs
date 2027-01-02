@@ -1,12 +1,15 @@
 //! TypeScript: `EffectSink`, the `EffectHandler` interface and
 //! `EffectDispatcher`.
 
-use facet_generate::generation::{
-    CodeGeneratorConfig,
-    bincode::typescript::serialize_value,
-    code::{Code, code},
-    plugin::Item,
-    typescript::code,
+use facet_generate::{
+    Registry,
+    generation::{
+        CodeGeneratorConfig, GenerationError,
+        bincode::typescript::serialize_value,
+        code::{Code, code},
+        plugin::Item,
+        typescript::code,
+    },
 };
 
 use super::{
@@ -14,6 +17,27 @@ use super::{
     AppEffect,
 };
 use crate::OperationKind;
+
+/// Rejects a type called `Pick` if the effect has groups. `registry` has the
+/// types of the module of the effect.
+///
+/// The signature of `groupedEffectHandler` uses the TypeScript utility type
+/// `Pick` (see [`grouped_handler`]). A type of the module with this name would
+/// hide it, and the generated code would not compile.
+pub(super) fn check(m: &AppEffect, registry: &Registry) -> Result<(), GenerationError> {
+    if m.members().is_empty() {
+        return Ok(());
+    }
+    let clash = registry
+        .keys()
+        .find(|name| code::type_name(&name.name).as_str() == "Pick");
+    clash.map_or(Ok(()), |name| {
+        Err(GenerationError::Invalid(format!(
+            "TypeScript: type `{}` is in the module of effect `{}`, which has groups. The generated `groupedEffectHandler` uses the utility type `Pick`, which the type would hide. Rename the type with `#[facet(rename = \"...\")]`.",
+            name.name, m.name.name
+        )))
+    })
+}
 
 /// The handler API. `m` refers to each type as `config`'s module does.
 pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {

@@ -38,6 +38,8 @@ and this project adheres to
   the error. For example, `CodeGenerator::swift` now returns it if a type is
   called `EffectHandler`. A name is reserved only in a language that uses it:
   `IEffectHandler` only in C#, and `FfiBridge` only if you configure `boltffi`.
+  In the same way, an effect variant called `OperationKind` is an error only from
+  `CodeGenerator::csharp` and `CodeGenerator::typescript`.
 - **The C# runtime class `BincodeHelpers` is now called `BincodeContainers`.** If
   your own code uses the class, change the name. If you generate C# and a shared
   type or a variant is called `BincodeContainers`, rename it with
@@ -101,11 +103,12 @@ and this project adheres to
 
   A type that implements all of `EffectHandler` still compiles. If no variant
   is in a group, the generated code does not change. `TypeRegistry::build`
-  rejects `Render` in a group, and a group with the name of a variant in no
-  group. If the effect has groups, it also rejects a registered type called
-  `Pick` in the namespace of the effect. If the handler of a group has the
-  name of a registered type, or a name that the shell API uses, the function
-  that generates the language returns an error.
+  rejects `Render` in a group. If the handler of a group has the name of a
+  registered type, or a name that the shell API uses, the function that
+  generates the language returns an error. `CodeGenerator::csharp` also rejects
+  a group with the name of a variant in no group. If the effect has groups,
+  `CodeGenerator::typescript` rejects a registered type called `Pick` in the
+  namespace of the effect.
   `EffectBuilder::group` records the group, and `EffectVariantMeta` has a new
   `group` field. See the
   [effect groups RFC](https://redbadger.github.io/crux/rfcs/effect-groups.html)

@@ -2,7 +2,7 @@
 
 use facet_generate::{
     generation::{
-        CodeGeneratorConfig,
+        CodeGeneratorConfig, GenerationError,
         bincode::csharp::serialize_value,
         code::{Code, code},
         csharp::{CSharp, code},
@@ -16,6 +16,27 @@ use super::{
     AppEffect,
 };
 use crate::OperationKind;
+
+/// Rejects a group with the name of a variant in no group.
+///
+/// `IGroupedEffectHandler` has a property for the group, and `IEffectHandler`
+/// has a method for the variant. A class cannot have a property and a method
+/// with the same name, so it would have to implement one of them explicitly.
+///
+/// A variant that is in a group is not a problem, because
+/// `IGroupedEffectHandler` implements its method (see [`grouped_handler`]).
+pub(super) fn check(m: &AppEffect) -> Result<(), GenerationError> {
+    for member in m.members() {
+        let property = property(&member);
+        if let Some(variant) = m.ungrouped().find(|v| method_name(v) == property) {
+            return Err(GenerationError::Invalid(format!(
+                "C#: effect group `{}` has the same name as the variant `{}` of effect `{}`, which is in no group. The property of the group and the method of the variant would have the same name. Choose a different group name.",
+                member.name, variant.name, m.name.name
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// The handler API. `m` refers to each type as `config`'s module does.
 pub(super) fn items(m: &AppEffect, config: &CodeGeneratorConfig) -> Vec<Item> {

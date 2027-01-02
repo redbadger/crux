@@ -686,6 +686,46 @@ mod ungrouped_variant_group {
     }
 }
 
+/// The variant `Probe` has the name of the group `Check` after its rename.
+mod renamed_to_group {
+    use super::{Get, Probe, RenderOperation, effect};
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[typegen(group = "Check")]
+        Get(Get),
+        #[facet(rename = "Check")]
+        Probe(Probe),
+    }
+}
+
+/// The variant `Probe` has the name of the group only before its rename.
+mod renamed_from_group {
+    use super::{Get, Probe, RenderOperation, effect};
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[typegen(group = "Probe")]
+        Get(Get),
+        #[facet(rename = "Check")]
+        Probe(Probe),
+    }
+}
+
+mod own_variant_group {
+    use super::{Get, Probe, RenderOperation, effect};
+
+    #[effect(facet_typegen)]
+    pub enum Effect {
+        Render(RenderOperation),
+        #[typegen(group = "Get")]
+        Get(Get),
+        Probe(Probe),
+    }
+}
+
 mod render_group {
     use super::{Get, RenderOperation, effect};
 
@@ -724,14 +764,57 @@ fn a_group_cannot_generate_grouped_effect_handler() {
 /// In C#, the property of the group and the method of the variant would
 /// have the same name.
 #[test]
-fn a_group_cannot_have_the_name_of_a_variant_in_no_group() {
-    let message = build_error::<ungrouped_variant_group::Effect>();
+fn a_csharp_group_cannot_have_the_name_of_a_variant_in_no_group() {
+    let generator =
+        build_with::<ungrouped_variant_group::Effect>().expect("should build the registry");
+    assert_rejected_by(
+        &generator,
+        &["csharp"],
+        "C#: effect group `Probe` has the same name as the variant `Probe` of effect `Effect`, \
+         which is in no group. The property of the group and the method of the variant would \
+         have the same name. Choose a different group name.",
+    );
+
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator
+        .without_effect_handlers()
+        .csharp(&Config::builder("Shared", dir.path()).build())
+        .expect("the property and the method are not generated without the handler API");
+}
+
+/// The C# method takes its name from the registry name of the variant, after a
+/// rename.
+#[test]
+fn a_csharp_group_cannot_have_the_new_name_of_a_renamed_variant() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    let config = Config::builder("Shared", dir.path()).build();
+
+    let Err(TypeGenError::Generation(message)) = build_with::<renamed_to_group::Effect>()
+        .expect("should build the registry")
+        .csharp(&config)
+    else {
+        panic!("expected a generation error");
+    };
     assert!(
-        message.contains(
-            "effect group `Probe` has the same name as the variant `Probe`, which is in no group"
-        ),
+        message.contains("has the same name as the variant `Check` of effect `Effect`"),
         "unexpected message: {message}"
     );
+
+    build_with::<renamed_from_group::Effect>()
+        .expect("should build the registry")
+        .csharp(&config)
+        .expect("the method is called `Check`, so the group can be called `Probe`");
+}
+
+/// `IGroupedEffectHandler` implements the methods of a group, so a group
+/// can have the name of one of its own variants.
+#[test]
+fn a_csharp_group_can_have_the_name_of_its_own_variant() {
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    build_with::<own_variant_group::Effect>()
+        .expect("should build the registry")
+        .csharp(&Config::builder("Shared", dir.path()).build())
+        .expect("the group `Get` can contain the variant `Get`");
 }
 
 /// The generated API has no handler for the variants in no group, so
@@ -824,20 +907,30 @@ pub struct Pick {
 /// In TypeScript, the signature of `groupedEffectHandler` uses the utility
 /// type `Pick`, which a shared type with the same name would hide.
 #[test]
-fn a_type_cannot_be_called_pick_when_the_effect_has_groups() {
-    let Err(TypeGenError::Generation(message)) = app_with::<Pick>() else {
-        panic!("expected a generation error");
-    };
-    assert!(
-        message.contains("the generated TypeScript uses the utility type `Pick`"),
-        "unexpected message: {message}"
+fn a_typescript_type_cannot_be_called_pick_when_the_effect_has_groups() {
+    let generator = app_with::<Pick>().expect("should build the registry");
+    assert_rejected_by(
+        &generator,
+        &["typescript"],
+        "TypeScript: type `Pick` is in the module of effect `Effect`, which has groups. The \
+         generated `groupedEffectHandler` uses the utility type `Pick`, which the type would \
+         hide. Rename the type with `#[facet(rename = \"...\")]`.",
     );
 
+    let dir = tempfile::tempdir().expect("should create a temp dir");
+    generator
+        .without_effect_handlers()
+        .typescript(&Config::builder("Shared", dir.path()).build())
+        .expect("`groupedEffectHandler` is not generated without the handler API");
+
+    let dir = tempfile::tempdir().expect("should create a temp dir");
     TypeRegistry::new()
         .register_app::<super::facet_shared::App>()
         .expect("should register the app without groups")
         .register_type::<Pick>()
         .expect("should register the type")
         .build()
+        .expect("should build the registry")
+        .typescript(&Config::builder("Shared", dir.path()).build())
         .expect("an app without groups can have a type with this name");
 }

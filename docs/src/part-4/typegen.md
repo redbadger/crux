@@ -714,11 +714,16 @@ groups and change the shell later. If no variant is in a group, type generation
 emits one `EffectHandler` with all the methods, as described above. Type
 generation rejects `Render` in a group. It also rejects a group whose handler
 has the name of a shared type or a name of the generated API, for example
-`group = "Effect"`. A group cannot have the name of a variant in no group,
-because in C# the property of the group and the method of the variant would
-have the same name. A group can have the name of one of its own variants. If
-the effect has groups, a shared type cannot be called `Pick`, because
-`groupedEffectHandler` uses the TypeScript utility type with that name.
+`group = "Effect"`.
+
+Two more rules apply only when you generate one language:
+
+- In C#, a group cannot have the name of a variant in no group, because the
+  property of the group and the method of the variant would have the same name.
+  A group can have the name of one of its own variants.
+- In TypeScript, if the effect has groups, a shared type in the namespace of
+  the effect cannot be called `Pick`, because `groupedEffectHandler` uses the
+  utility type with that name.
 
 ### The generated Core
 
@@ -1069,7 +1074,7 @@ larger one.
   error and doesn't change the output of an earlier run. A name is
   reserved only in a language that uses it, and `FfiBridge` only if you
   configure `boltffi`. An effect variant called `OperationKind` is an
-  error from `TypeRegistry::build`.
+  error only when you generate C# or TypeScript.
 - The generated Swift package needs Swift 6.0 (Xcode 16) or later, and it
   builds in the Swift 6 language mode. Your app can keep its own language
   mode. Each generated type is `Sendable`, so a type from an external
