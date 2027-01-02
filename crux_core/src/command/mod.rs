@@ -246,7 +246,7 @@ mod stream;
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{self, AtomicBool, Ordering};
 
 // TODO: consider switching to flume
 use crossbeam_channel::{Receiver, Sender};
@@ -453,11 +453,17 @@ where
     pub fn is_done(&mut self) -> bool {
         self.run_until_settled();
 
-        // If a context is alive, the command can still receive effects, events or tasks.
-        // Check this first: another thread can fill any of the queues, including the
-        // spawn queue, before it drops the last context.
-        !self.context_builder.has_live_contexts()
-            && self.spawn_queue.is_empty()
+        if self.context_builder.has_live_contexts() {
+            return false;
+        }
+
+        // Another thread can queue work after run_until_settled and then drop
+        // the last context. Arc decrements its strong count with Release ordering,
+        // but Weak::strong_count reads it with Relaxed ordering. After observing
+        // zero, acquire those releases so the queue checks below see that work.
+        atomic::fence(Ordering::Acquire);
+
+        self.spawn_queue.is_empty()
             && self.effects.is_empty()
             && self.events.is_empty()
             && self.tasks.is_empty()

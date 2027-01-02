@@ -1,7 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use std::sync::atomic::{self, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 
@@ -99,14 +98,7 @@ impl<Effect, Event> ContextBuilder<Effect, Event> {
     }
 
     pub(super) fn has_live_contexts(&self) -> bool {
-        if self.lifetime.strong_count() != 0 {
-            return true;
-        }
-
-        // The count is a relaxed load. Synchronise with the drop of the last
-        // context, so that the caller sees everything the contexts queued.
-        atomic::fence(Ordering::Acquire);
-        false
+        self.lifetime.strong_count() != 0
     }
 }
 
