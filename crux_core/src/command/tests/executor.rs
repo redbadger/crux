@@ -390,7 +390,7 @@ mod pending_stream {
     }
 
     #[test]
-    fn a_request_polled_after_the_command_finished_stays_pending() {
+    fn a_request_first_polled_after_its_command_is_dropped_stays_pending() {
         let (ctx, next) = park_command();
         let mut request = ctx.request_from_shell(Op);
         drop(ctx);
@@ -402,7 +402,7 @@ mod pending_stream {
     }
 
     #[test]
-    fn a_subscription_polled_after_the_command_finished_ends() {
+    fn a_subscription_first_polled_after_its_command_is_dropped_ends() {
         let (ctx, next) = park_command();
         let mut subscription = ctx.stream_from_shell(Op);
         drop(ctx);

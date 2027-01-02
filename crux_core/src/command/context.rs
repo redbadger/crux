@@ -238,8 +238,8 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// That is to say - any `.await` point on a `ShellRequest` is a potential abort point for the
     /// enclosing future.
     ///
-    /// A `ShellRequest` doesn't keep its command alive. If the command finishes or is
-    /// dropped before the first poll, the request is not sent and the future doesn't resolve.
+    /// A `ShellRequest` doesn't keep its command alive. If the command is dropped
+    /// before the first poll, the request is not sent and the future stays pending.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Request`]. The check is a post-monomorphisation constant
@@ -307,8 +307,8 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// When the shell drops the corresponding [`crate::RequestHandle`], the stream
     /// yields any remaining buffered items and then ends.
     ///
-    /// A `ShellStream` doesn't keep its command alive. If the command finishes or is
-    /// dropped before the first poll, the request is not sent and the stream ends.
+    /// A `ShellStream` doesn't keep its command alive. If the command is dropped
+    /// before the first poll, the request is not sent and the stream ends.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Stream`]. The check is a post-monomorphisation constant

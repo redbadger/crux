@@ -123,7 +123,7 @@ and this project adheres to
   command finished and the task didn't run
   ([#773](https://github.com/redbadger/crux/pull/773)).
 - **A shell request or stream no longer panics if it is first polled after its
-  command has finished.** The request stays pending, and the stream ends
+  command is dropped.** The request stays pending, and the stream ends
   ([#773](https://github.com/redbadger/crux/pull/773)).
 
 ### ⚙️ Miscellaneous Tasks
