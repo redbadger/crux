@@ -35,6 +35,18 @@
 //! (including async or background work) that resolves requests back through the
 //! router via the [`ResolveSink`] trait.
 //!
+//! # Do not resolve inside the routing closure
+//!
+//! A handler must not resolve its request synchronously inside the routing
+//! closure. Such a call recurses into the core, and the follow-up effects are
+//! routed before the effects that are still waiting. A chain of these calls can
+//! overflow the stack.
+//!
+//! Send the work to a thread, a task or a channel, and resolve the request from
+//! there. To handle an effect synchronously, use the [`Buffer`](routes::Buffer)
+//! lane. Drain the lane after [`EffectRouter::update`] or
+//! [`EffectRouter::resolve`] returns.
+//!
 //! # Wiring it up
 //!
 //! Routes are grouped in a user-defined type that implements [`Routes`]. The
@@ -150,6 +162,9 @@ where
 
     /// Resolve an effect [`Request`] with an `output` value.
     ///
+    /// Do not call this method synchronously
+    /// [inside the routing closure](self#do-not-resolve-inside-the-routing-closure).
+    ///
     /// # Errors
     ///
     /// Returns an error if the request is not expected to be resolved by
@@ -200,6 +215,9 @@ where
     Op: Operation,
 {
     /// Resolve a [`Request`] with an `output` value and advance the runtime.
+    ///
+    /// Do not call this method synchronously
+    /// [inside the routing closure](self#do-not-resolve-inside-the-routing-closure).
     ///
     /// # Errors
     ///
