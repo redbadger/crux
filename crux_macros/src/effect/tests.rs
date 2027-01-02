@@ -1131,3 +1131,198 @@ fn a_generic_operation_registers_through_a_qualified_path() {
         "a generic operation should register through a qualified path:\n{expanded}"
     );
 }
+
+/// Expand `input` with `facet_typegen` and pretty-print the result.
+fn expand_facet(input: syn::ItemEnum) -> String {
+    pretty_print(&effect_impl(Some(format_ident!("facet_typegen")), input))
+}
+
+#[test]
+fn a_group_is_recorded_and_removed_from_the_emitted_enums() {
+    let actual = expand_facet(parse_quote! {
+        pub enum Effect {
+            Render(RenderOperation),
+            #[typegen(group = "Store")]
+            Get(Get),
+            /// The doc stays on the FFI copy.
+            #[typegen(group = "Store")]
+            Set(Set),
+            Locate(Locate),
+        }
+    });
+
+    // A long statement is split over lines, so compare without whitespace.
+    let actual_chars: String = actual.split_whitespace().collect();
+    for registration in [
+        r#"effect.variant::<Get>("Get")?.group("Store");"#,
+        r#"effect.variant::<Set>("Set")?.group("Store");"#,
+        r#"effect.variant::<Locate>("Locate")?;"#,
+    ] {
+        assert!(actual_chars.contains(registration), "{actual}");
+    }
+    assert!(!actual.contains("[typegen"), "{actual}");
+    assert!(actual.contains("/// The doc stays on the FFI copy."));
+    assert!(!actual.contains("compile_error"));
+}
+
+/// Only type generation reads a group, so without `facet_typegen` the
+/// attribute is an error. The macro still removes it from the emitted enum, so
+/// that rustc does not also report an unknown attribute.
+#[test]
+fn a_group_needs_facet_typegen() {
+    let input: syn::ItemEnum = parse_quote! {
+        pub enum Effect {
+            #[typegen(group = "Store")]
+            Get(Get),
+        }
+    };
+    let errors = compile_errors_with(None, input.clone());
+
+    assert_eq!(
+        errors,
+        ["`#[typegen(group = ...)]` needs `#[effect(facet_typegen)]`"]
+    );
+
+    let actual = pretty_print(&effect_impl(None, input));
+    assert!(!actual.contains(r#"typegen(group = "Store")"#), "{actual}");
+}
+
+/// Expand `input` with `facet_typegen` and return the messages of the compile
+/// errors it emits.
+fn compile_errors(input: syn::ItemEnum) -> Vec<String> {
+    compile_errors_with(Some(format_ident!("facet_typegen")), input)
+}
+
+/// Expand `input` with the macro arguments `args` and return the messages of
+/// the compile errors it emits.
+fn compile_errors_with(args: Option<syn::Ident>, input: syn::ItemEnum) -> Vec<String> {
+    let output = effect_impl(args, input);
+    let file: syn::File = syn::parse2(output).expect("the expansion should parse");
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Macro(item)
+                if item.mac.path.segments.last().unwrap().ident == "compile_error" =>
+            {
+                let message: syn::LitStr = item.mac.parse_body().expect("a string message");
+                Some(message.value())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_must_be_upper_camel_case() {
+    for name in ["store", "HTTP", "Key_Value", "", "Store Front"] {
+        let group = syn::LitStr::new(name, proc_macro2::Span::call_site());
+        let errors = compile_errors(parse_quote! {
+            pub enum Effect {
+                #[typegen(group = #group)]
+                Get(Get),
+            }
+        });
+
+        assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+        assert!(
+            errors[0].contains(&format!(
+                "the group name `{name}` is not in upper camel case"
+            )),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+/// The error suggests the upper camel case spelling of the name.
+#[test]
+fn a_group_error_suggests_a_name() {
+    for (name, suggestion) in [("HTTP", "Http"), ("key_value", "KeyValue"), ("", "Store")] {
+        let group = syn::LitStr::new(name, proc_macro2::Span::call_site());
+        let errors = compile_errors(parse_quote! {
+            pub enum Effect {
+                #[typegen(group = #group)]
+                Get(Get),
+            }
+        });
+
+        assert!(
+            errors[0].ends_with(&format!("use a name such as \"{suggestion}\"")),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_variant_is_in_one_group_only() {
+    let errors = compile_errors(parse_quote! {
+        pub enum Effect {
+            #[typegen(group = "Store")]
+            #[typegen(group = "Network")]
+            Get(Get),
+        }
+    });
+
+    assert_eq!(errors, ["a variant can be in only one group"]);
+}
+
+#[test]
+fn an_unknown_typegen_key_is_rejected() {
+    let errors = compile_errors(parse_quote! {
+        pub enum Effect {
+            #[typegen(grup = "Store")]
+            Get(Get),
+        }
+    });
+
+    assert_eq!(
+        errors,
+        ["unknown key `grup` in `#[typegen(...)]`, expected `group = \"Name\"`"]
+    );
+}
+
+#[test]
+fn an_empty_typegen_is_rejected() {
+    let errors = compile_errors(parse_quote! {
+        pub enum Effect {
+            #[typegen()]
+            Get(Get),
+        }
+    });
+
+    assert_eq!(
+        errors,
+        ["`#[typegen()]` is empty, expected `#[typegen(group = \"Name\")]`"]
+    );
+}
+
+#[test]
+fn typegen_on_the_enum_is_rejected() {
+    let input = parse_quote! {
+        #[typegen(group = "Store")]
+        pub enum Effect {
+            Get(Get),
+        }
+    };
+    let errors = compile_errors(input);
+
+    assert_eq!(
+        errors,
+        ["`#[typegen(...)]` goes on a variant of the effect enum, not on the enum"]
+    );
+}
+
+/// An error still leaves the enum in place, so that rustc reports only the
+/// error, not every use of the enum as well.
+#[test]
+fn an_error_still_emits_the_enum() {
+    let actual = expand_facet(parse_quote! {
+        pub enum Effect {
+            #[typegen(group = "store")]
+            Get(Get),
+        }
+    });
+
+    assert!(actual.contains("compile_error"));
+    assert!(actual.contains("pub enum Effect {"));
+    assert!(actual.contains("impl crux_core::EffectFFI for Effect"));
+}

@@ -74,7 +74,7 @@ fn generator() -> crux_core::type_generation::facet::CodeGenerator {
         .expect("should build the registry")
 }
 
-fn read(path: &Path) -> String {
+pub fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("should read {}: {e}", path.display()))
 }
 
@@ -119,7 +119,7 @@ func run() {
 "#;
 
 /// Adds a `Shell` target with `source` to the generated Swift package.
-fn add_swift_shell(package: &Path, source: &str) {
+pub fn add_swift_shell(package: &Path, source: &str) {
     let path = package.join("Package.swift");
     let manifest = read(&path);
     let target = r#"        .target(

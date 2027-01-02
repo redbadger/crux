@@ -14,7 +14,7 @@ use facet_generate::{
 };
 
 use super::{
-    super::{Variant, qualify_for_namespace},
+    super::{Member, Variant, qualify_for_namespace},
     CSHARP_DISPATCH_EXTENSIONS, Matched,
 };
 use crate::OperationKind;
@@ -25,7 +25,13 @@ pub(super) fn emit(
     config: &CodeGeneratorConfig,
 ) -> io::Result<()> {
     let sink = sink();
-    let handler = handler(m, config);
+    let members = m.members();
+    let handler = if members.is_empty() {
+        handler(m, config)
+    } else {
+        inherited_handler(m, &members, config)
+    };
+    let grouped = (!members.is_empty()).then(|| grouped_handler(m, &members, config));
     let dispatcher = dispatcher(m, config)?;
 
     code! {
@@ -33,6 +39,8 @@ pub(super) fn emit(
         $sink
 
         $handler
+
+        $grouped
 
         $dispatcher
     }
@@ -70,46 +78,169 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The method of `IEffectHandler` for `variant`.
-fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
-    let doc = code::doc(variant.doc);
+/// The handler API when the app puts its effects into groups: one interface
+/// for each group, and `IEffectHandler`, which inherits them all and declares
+/// the methods of the variants in no group.
+fn inherited_handler(
+    m: &Matched<'_>,
+    members: &[Member<'_>],
+    config: &CodeGeneratorConfig,
+) -> Code {
+    let effect = code::type_name(m.name);
+    let groups: Vec<Code> = members
+        .iter()
+        .map(|member| {
+            let group = Code::raw(member.name);
+            let interface = interface(member);
+            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+            code! {
+                /// <summary>
+                /// Handles the effects of <c>«effect»</c> in the <c>«group»</c> group.
+                /// </summary>
+                public interface $interface
+                {
+                    $methods
+                }
+            }
+        })
+        .collect();
+    let interfaces: Vec<Code> = members.iter().map(interface).collect();
+    let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
+
+    code! {
+        $(groups "\n\n")
+
+        /// <summary>
+        /// Handles every effect <c>«effect»</c> can carry.
+        ///
+        /// <c>EffectDispatcher</c> resolves each request for you, so there is
+        /// no <c>resolve</c> to call at the wrong time or with the wrong bytes.
+        ///
+        /// The methods of each group are in the group interfaces that this
+        /// interface inherits. To hold one handler for each group, implement
+        /// <c>IGroupedEffectHandler</c>.
+        /// </summary>
+        public interface IEffectHandler : $(interfaces ", ")
+        {
+            $methods
+        }
+    }
+}
+
+/// `IGroupedEffectHandler`, which requires one property for each group, and has
+/// a default implementation of each method of a group that forwards to that
+/// property. The app writes its own handler class that implements it. The
+/// generated `Core` calls the handler through `IEffectHandler`, so the default
+/// implementations apply.
+///
+/// A property hides a method of `IEffectHandler` with the same name, so such
+/// a property is declared `new`. Each forwarding method is an explicit
+/// implementation of the member of its group interface, so it cannot clash
+/// with a property.
+fn grouped_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let properties: Vec<Code> = members
+        .iter()
+        .map(|member| {
+            let interface = interface(member);
+            let property = property(member);
+            if m.variants.iter().any(|v| v.name == member.name) {
+                code! { new $interface $property { get; } }
+            } else {
+                code! { $interface $property { get; } }
+            }
+        })
+        .collect();
+    let forwarders: Vec<Code> = members
+        .iter()
+        .flat_map(|member| member.variants.iter().map(|v| forwarder(member, v, config)))
+        .collect();
+
+    code! {
+        /// <summary>
+        /// An <c>IEffectHandler</c> that holds one handler for each group. Each
+        /// method of a group forwards to the handler of that group.
+        ///
+        /// Implement this interface in your handler class. Give the class one
+        /// property for each group, and implement the methods of the effects in
+        /// no group.
+        /// </summary>
+        public interface IGroupedEffectHandler : IEffectHandler
+        {
+            $properties
+
+            $(forwarders "\n\n")
+        }
+    }
+}
+
+/// The method for `variant` that calls the same method on the handler of its
+/// group, `member`.
+fn forwarder(member: &Member<'_>, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    let interface = interface(member);
+    let property = property(member);
     let method = method_name(variant);
+    let signature = signature(&code! { $interface.$method }, variant, config);
+
+    match variant.kind {
+        None => code! { $signature => $property.$method(operation, requestId, resolve); },
+        Some(OperationKind::Stream) => code! { $signature => $property.$method(operation, sink); },
+        Some(OperationKind::Request | OperationKind::Notify) => {
+            code! { $signature => $property.$method(operation); }
+        }
+    }
+}
+
+/// The name of the interface of `member`.
+fn interface(member: &Member<'_>) -> Code {
+    Code::raw(format!("I{}", member.handler()))
+}
+
+/// The name of the property that holds the handler of `member`.
+fn property(member: &Member<'_>) -> Code {
+    code::escape_identifier(member.name)
+}
+
+/// The method of a handler interface for `variant`.
+fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    let signature = signature(&method_name(variant), variant, config);
+
+    if variant.render && variant.kind == Some(OperationKind::Notify) {
+        // `Core` handles the render operation, so its method has a doc of its own.
+        let name = Code::raw(variant.name);
+        return code! {
+            /// <summary>
+            /// <c>Core</c> handles <c>«name»</c> itself, so this does nothing;
+            /// implement it only if you drive <c>EffectDispatcher</c> yourself.
+            /// </summary>
+            $signature { }
+        };
+    }
+
+    let doc = code::doc(variant.doc);
+    code! {
+        $doc
+        $signature;
+    }
+}
+
+/// The signature of the handler method for `variant`, with the method name
+/// `method`.
+fn signature(method: &Code, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     let operation = code::render_type(variant.operation, config);
 
     match variant.kind {
         None => code! {
-            $doc
-            void $method($operation operation, uint requestId, Action<byte[]> resolve);
+            void $method($operation operation, uint requestId, Action<byte[]> resolve)
         },
         Some(OperationKind::Stream) => {
             let output = output_type(variant, config);
-            code! {
-                $doc
-                void $method($operation operation, IEffectSink<$output> sink);
-            }
+            code! { void $method($operation operation, IEffectSink<$output> sink) }
         }
         Some(OperationKind::Request) => {
             let output = output_type(variant, config);
-            code! {
-                $doc
-                Task<$output> $method($operation operation);
-            }
+            code! { Task<$output> $method($operation operation) }
         }
-        Some(OperationKind::Notify) if variant.render => {
-            // `Core` handles the render operation, so its method has a doc of its own.
-            let name = Code::raw(variant.name);
-            code! {
-                /// <summary>
-                /// <c>Core</c> handles <c>«name»</c> itself, so this does nothing;
-                /// implement it only if you drive <c>EffectDispatcher</c> yourself.
-                /// </summary>
-                void $method($operation operation) { }
-            }
-        }
-        Some(OperationKind::Notify) => code! {
-            $doc
-            void $method($operation operation);
-        },
+        Some(OperationKind::Notify) => code! { void $method($operation operation) },
     }
 }
 

@@ -14,7 +14,7 @@ use facet_generate::{
 };
 
 use super::{
-    super::{SWIFT_AVAILABILITY as AVAILABILITY, Variant, qualify_for_namespace},
+    super::{Member, SWIFT_AVAILABILITY as AVAILABILITY, Variant, qualify_for_namespace},
     Matched,
 };
 use crate::OperationKind;
@@ -26,10 +26,16 @@ pub(super) fn emit(
 ) -> io::Result<()> {
     let sink = sink();
     let serialize_helper = serialize_helper();
-    let handler = handler(m, config);
+    let members = m.members();
+    let handler = if members.is_empty() {
+        handler(m, config)
+    } else {
+        refined_handler(m, &members, config)
+    };
     let default_render = m
         .render_variant()
         .map(|variant| default_render(variant, config));
+    let grouped = (!members.is_empty()).then(|| grouped_handler(&members, config));
     let dispatcher = dispatcher(m, config)?;
 
     code! {
@@ -41,6 +47,8 @@ pub(super) fn emit(
         $handler
 
         $default_render
+
+        $grouped
 
         $dispatcher
     }
@@ -97,37 +105,153 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The method of `EffectHandler` for `variant`.
+/// The handler API when the app puts its effects into groups: one protocol for
+/// each group, and `EffectHandler`, which refines them all and declares the
+/// methods of the variants in no group.
+fn refined_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let availability = Code::raw(AVAILABILITY);
+    let effect = code::type_name(m.name);
+    let groups: Vec<Code> = members
+        .iter()
+        .map(|member| {
+            let group = Code::raw(member.name);
+            let handler = Code::raw(member.handler());
+            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+            code! {
+                /// Handles the effects of `«effect»` in the `«group»` group.
+                $availability
+                public protocol $handler: Sendable {
+                    $methods
+                }
+            }
+        })
+        .collect();
+    let handlers: Vec<Code> = members.iter().map(|m| Code::raw(m.handler())).collect();
+    let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
+
+    code! {
+        $(groups "\n\n")
+
+        /// Handles every effect `«effect»` can carry.
+        ///
+        /// `EffectDispatcher` resolves each request for you, so there is no
+        /// `resolve` to call at the wrong time or with the wrong bytes.
+        ///
+        /// The methods of each group are in the group protocols that this
+        /// protocol refines. To hold one handler for each group, conform to
+        /// `GroupedEffectHandler`.
+        $availability
+        public protocol EffectHandler: Sendable, $(handlers ", ") {
+            $methods
+        }
+    }
+}
+
+/// `GroupedEffectHandler`, with one property for each group, and its
+/// extension, which forwards each method of a group to that property.
+///
+/// It is a protocol, not a type. The app writes its own handler type that
+/// conforms to it, holds the group handlers, and implements the other methods
+/// itself.
+fn grouped_handler(members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let availability = Code::raw(AVAILABILITY);
+    let properties: Vec<Code> = members
+        .iter()
+        .map(|member| {
+            let property = property(member);
+            let handler = Code::raw(member.handler());
+            code! { $property: any $handler }
+        })
+        .collect();
+    let example = properties.first();
+    let requirements: Vec<Code> = properties
+        .iter()
+        .map(|property| code! { var $property { get } })
+        .collect();
+    let forwarders: Vec<Code> = members
+        .iter()
+        .flat_map(|member| member.variants.iter().map(|v| forwarder(member, v, config)))
+        .collect();
+
+    code! {
+        /// An `EffectHandler` that holds one handler for each group. The
+        /// extension forwards each method of a group to the handler of that
+        /// group.
+        ///
+        /// Conform your handler type to this protocol. Give it one property for
+        /// each group, with the protocol of the group as its type. For example:
+        /// `let «example»`. Then implement the methods of the
+        /// effects in no group.
+        $availability
+        public protocol GroupedEffectHandler: EffectHandler {
+            $requirements
+        }
+
+        $availability
+        extension GroupedEffectHandler {
+            $(forwarders "\n\n")
+        }
+    }
+}
+
+/// The method for `variant` that calls the same method on the handler of its
+/// group, `member`.
+fn forwarder(member: &Member<'_>, variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    let signature = signature(variant, config);
+    let property = property(member);
+    let method = code::case_name(variant.name);
+    let call = match variant.kind {
+        None => code! {
+            self.$property.$method(operation, requestId: requestId, resolve: resolve)
+        },
+        Some(OperationKind::Stream) => code! { self.$property.$method(operation, into: sink) },
+        Some(OperationKind::Request) => code! { await self.$property.$method(operation) },
+        Some(OperationKind::Notify) => code! { self.$property.$method(operation) },
+    };
+
+    code! {
+        public $signature {
+            $call
+        }
+    }
+}
+
+/// The name of the property that holds the handler of `member`.
+fn property(member: &Member<'_>) -> Code {
+    code::field_name(&member.parameter())
+}
+
+/// The method of a handler protocol for `variant`.
 fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     // `Core` handles the render operation, and its method has a doc of its
     // own, so only the other operations carry the operation's doc.
     let doc = (!variant.render).then(|| code::doc(variant.doc));
+    let signature = signature(variant, config);
+
+    code! {
+        $doc
+        $signature
+    }
+}
+
+/// The signature of the handler method for `variant`.
+fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     let method = code::case_name(variant.name);
     let operation = code::render_type(variant.operation, config);
 
     match variant.kind {
         None => code! {
-            $doc
             func $method(_ operation: $operation, requestId: UInt32, resolve: @escaping @Sendable ([UInt8]) -> Void)
         },
         Some(OperationKind::Stream) => {
             let output = output_type(variant, config);
-            code! {
-                $doc
-                func $method(_ operation: $operation, into sink: EffectSink<$output>)
-            }
+            code! { func $method(_ operation: $operation, into sink: EffectSink<$output>) }
         }
         Some(OperationKind::Request) => {
             let output = output_type(variant, config);
-            code! {
-                $doc
-                func $method(_ operation: $operation) async -> $output
-            }
+            code! { func $method(_ operation: $operation) async -> $output }
         }
-        Some(OperationKind::Notify) => code! {
-            $doc
-            func $method(_ operation: $operation)
-        },
+        Some(OperationKind::Notify) => code! { func $method(_ operation: $operation) },
     }
 }
 

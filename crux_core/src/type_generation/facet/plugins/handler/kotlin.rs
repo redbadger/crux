@@ -15,7 +15,7 @@ use facet_generate::{
 };
 
 use super::{
-    super::{Variant, lower_camel, qualify_for_namespace},
+    super::{Member, Variant, lower_camel, qualify_for_namespace},
     Matched,
 };
 use crate::OperationKind;
@@ -27,7 +27,12 @@ pub(super) fn emit(
 ) -> io::Result<()> {
     let sink = sink();
     let serialize_helper = serialize_helper();
-    let handler = handler(m, config);
+    let members = m.members();
+    let handler = if members.is_empty() {
+        handler(m, config)
+    } else {
+        extended_handler(m, &members, config)
+    };
     let dispatcher = dispatcher(m, config)?;
 
     code! {
@@ -83,7 +88,94 @@ fn handler(m: &Matched<'_>, config: &CodeGeneratorConfig) -> Code {
     }
 }
 
-/// The method of `EffectHandler` for `variant`.
+/// The handler API when the app puts its effects into groups: one interface
+/// for each group, and `EffectHandler`, which extends them all and declares the
+/// methods of the variants in no group.
+///
+/// Kotlin needs no generated type to forward the methods of a group. The app
+/// writes its own handler class and delegates each group interface to a
+/// handler with `NetworkHandler by network`. The doc comment of
+/// `EffectHandler` shows this.
+///
+/// Delegation works because `EffectHandler` does not declare the methods of
+/// the groups again. If it did, each method would come from two
+/// supertypes, and Kotlin would ask for an explicit override.
+fn extended_handler(m: &Matched<'_>, members: &[Member<'_>], config: &CodeGeneratorConfig) -> Code {
+    let effect = code::type_name(m.name);
+    let groups: Vec<Code> = members
+        .iter()
+        .map(|member| {
+            let group = Code::raw(member.name);
+            let handler = Code::raw(member.handler());
+            let methods: Vec<Code> = member.variants.iter().map(|v| method(v, config)).collect();
+            code! {
+                /** Handles the effects of `«effect»` in the `«group»` group. */
+                interface $handler {
+                    $methods
+                }
+            }
+        })
+        .collect();
+    let doc = extended_handler_doc(m, members);
+    let handlers: Vec<Code> = members.iter().map(|m| Code::raw(m.handler())).collect();
+    let methods: Vec<Code> = m.ungrouped().map(|v| method(v, config)).collect();
+
+    code! {
+        $(groups "\n\n")
+
+        $doc
+        interface EffectHandler : $(handlers ", ") {
+            $methods
+        }
+    }
+}
+
+/// The doc comment of an `EffectHandler` that extends the group interfaces. It
+/// has an example of a handler class with one parameter for each group.
+///
+/// The template is the text of the comment, and `code::doc` adds the `*` to
+/// each line. In a comment, a hole with more than one line would not add it.
+fn extended_handler_doc(m: &Matched<'_>, members: &[Member<'_>]) -> Code {
+    let effect = code::type_name(m.name);
+    let (parameters, delegates): (Vec<Code>, Vec<Code>) = members
+        .iter()
+        .map(|member| {
+            let parameter = code::escape_identifier(&member.parameter());
+            let handler = Code::raw(member.handler());
+            (
+                code! { $parameter: $handler },
+                code! { $handler by $parameter },
+            )
+        })
+        .unzip();
+    let body = m
+        .ungrouped()
+        .any(|variant| !variant.render)
+        .then(|| Code::raw(" {\n    // The methods of the effects in no group.\n}"));
+
+    let text = code!(
+        r#"
+        Handles every effect `«effect»` can carry.
+
+        `EffectDispatcher` resolves each request for you, so there is no
+        `resolve` to call at the wrong time or with the wrong bytes.
+
+        The methods of each group are in the group interfaces that this
+        interface extends. To make a handler from one handler for each group,
+        delegate each group interface to its handler. Then implement the
+        methods of the effects in no group:
+
+        ```kotlin
+        class AppEffectHandler(
+            «parameters ",\n"»,
+        ) : EffectHandler, «delegates ", "»«body»
+        ```
+        "#
+    );
+    code::doc(&text.as_str().lines().collect::<Vec<_>>())
+}
+
+/// The method of a handler interface for `variant`.
 fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
     let doc = code::doc(variant.doc);
     let method = method_name(variant);
