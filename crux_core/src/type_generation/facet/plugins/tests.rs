@@ -1379,6 +1379,7 @@ fn output_formats_are_each_output_once() {
         output: Some(output),
         render: false,
         doc: Vec::new(),
+        nested: None,
         group: None,
     };
     let optional_presence = Format::Option(Box::new(Format::TypeName(kit_presence())));

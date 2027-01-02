@@ -246,5 +246,13 @@ mod custom_operation_without_a_namespace {
             message.contains(r#"generates as "Ping" in two namespaces, "ROOT" and "Feature""#),
             "unexpected message: {message}"
         );
+        // An app with no nested effect gets the general hint, with no word
+        // about a nested app.
+        assert!(
+            message.contains(
+                r#"is in two namespaces, `ROOT` and `Feature`, because types in both refer to it. Give it a namespace of its own with `#[facet(fg::namespace = "...")]`. Cause: "#
+            ),
+            "unexpected message: {message}"
+        );
     }
 }

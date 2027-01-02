@@ -13,7 +13,9 @@ use super::Matched;
 use crate::OperationKind;
 
 pub(super) fn emit(w: &mut dyn IndentWrite, m: &Matched<'_>) -> io::Result<()> {
-    let kind = m.primary.then(kind);
+    // SPIKE: nested effects. Each namespace with an effect declares its own
+    // `OperationKind` (#713), because the accessor of each effect refers to it.
+    let kind = m.first_in_namespace.then(kind);
     let accessor = accessor(m);
 
     code! {
@@ -46,6 +48,19 @@ fn accessor(m: &Matched<'_>) -> Code {
         .iter()
         .map(|variant| {
             let case = code::case_name(variant.name);
+            if variant.nested.is_some() {
+                // The child's `OperationKind` is a different type, declared in the
+                // child's module, so it is converted case by case.
+                return code! {
+                    case .$case(let effect):
+                        switch effect.operationKind {
+                        case .notify?: return .notify
+                        case .request?: return .request
+                        case .stream?: return .stream
+                        case nil: return nil
+                        }
+                };
+            }
             let kind = match variant.kind {
                 Some(OperationKind::Notify) => code! { .notify },
                 Some(OperationKind::Request) => code! { .request },

@@ -1,4 +1,6 @@
 mod effect;
+#[doc(hidden)]
+pub mod effect_names;
 mod event;
 mod observability;
 mod request;

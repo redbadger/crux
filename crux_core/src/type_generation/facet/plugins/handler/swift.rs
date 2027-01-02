@@ -10,7 +10,7 @@ use facet_generate::{
         indent::IndentWrite,
         swift::{Swift, code, render_type},
     },
-    reflection::format::{Format, Namespace},
+    reflection::format::{Format, Namespace, QualifiedTypeName},
 };
 
 use super::{
@@ -223,6 +223,10 @@ fn property(member: &Member<'_>) -> Code {
 
 /// The method of a handler protocol for `variant`.
 fn method(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
+    if let Some(child) = variant.nested {
+        return nested_handler(variant, child, config);
+    }
+
     // `Core` handles the render operation, and its method has a doc of its
     // own, so only the other operations carry the operation's doc.
     let doc = (!variant.render).then(|| code::doc(variant.doc));
@@ -252,6 +256,36 @@ fn signature(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> Code {
             code! { func $method(_ operation: $operation) async -> $output }
         }
         Some(OperationKind::Notify) => code! { func $method(_ operation: $operation) },
+    }
+}
+
+/// SPIKE: nested effects. The property of `EffectHandler` for a nested
+/// `variant`: the handler of the `child` effect, from the child's module. It
+/// carries the doc comment of the variant, if the variant has one.
+fn nested_handler(
+    variant: &Variant<'_>,
+    child: &QualifiedTypeName,
+    config: &CodeGeneratorConfig,
+) -> Code {
+    let property = code::case_name(variant.name);
+    let effect = code::render_type(variant.operation, config);
+    let handler = Code::raw(qualify_for_namespace::<Swift>(
+        "EffectHandler",
+        &child.namespace,
+        config,
+        render_type,
+    ));
+    let doc = if variant.doc.is_empty() {
+        code! {
+            /// The handler for the effects of the nested `«effect»`.
+        }
+    } else {
+        code::doc(variant.doc)
+    };
+
+    code! {
+        $doc
+        var $property: any $handler { get }
     }
 }
 
@@ -347,6 +381,20 @@ pub(super) fn emit_dispatch_request(
 /// The `case` of the dispatcher for `variant`.
 fn case(variant: &Variant<'_>, config: &CodeGeneratorConfig) -> io::Result<Code> {
     let case = code::case_name(variant.name);
+    if let Some(child) = variant.nested {
+        // SPIKE: nested effects. The dispatcher of the child, from the child's
+        // module, routes the child effect with the same id.
+        let dispatcher = Code::raw(qualify_for_namespace::<Swift>(
+            "EffectDispatcher",
+            &child.namespace,
+            config,
+            render_type,
+        ));
+        return Ok(code! {
+            case .$case(let effect):
+                $dispatcher(handler: handler.$case, resolve: resolve).dispatch(effect, id: id)
+        });
+    }
     let call = call(variant, config)?;
 
     Ok(code! {
