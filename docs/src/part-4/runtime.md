@@ -155,9 +155,10 @@ interface for communicating with the shell and the app:
 ```
 
 There are sending ends of channels for effects and events, and also
-a sender for spawning new tasks. The `rc` field is a reference
-counter used to track whether any contexts are still alive
-(indicating the command may still produce more work).
+a sender for spawning new tasks. All live contexts for a command share
+a `ContextLifetime`. The command's `ContextBuilder` holds a weak reference
+so it can check whether any contexts can still produce work. Dropping the
+last context wakes the host so it can check for completion.
 
 A `Command` is itself an async executor, managing a set of tasks:
 

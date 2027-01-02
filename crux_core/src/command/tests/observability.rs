@@ -434,11 +434,11 @@ fn unpolled_host_drops_work_before_reporting_command_end() {
         let _guard = guard;
         std::future::pending::<()>().await;
     });
-    let parent: TestCommand = Command::done();
+    let mut parent: TestCommand = Command::done();
     let context = crate::core::RuntimeObservation::<Event>::new(log.clone());
     let observation = context.start_command(&Event::Start, None);
     let id = log.command("Start");
-    drop(command.host_with_observation(parent.context, observation));
+    drop(command.host_with_observation(parent.context_builder.build(), observation));
     assert_eq!(
         log.take(),
         [

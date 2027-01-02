@@ -113,6 +113,18 @@ and this project adheres to
   task was woken by another thread between the two steps, it was evicted without
   an error and didn't complete
   ([#577](https://github.com/redbadger/crux/issues/577)).
+- **A command now wakes when a saved `CommandContext` sends an event or effect.**
+  Previously, using a context from another task could leave the command waiting
+  indefinitely, even though an event or effect was queued. Dropping the last
+  saved context also wakes the command so it can finish
+  ([#441](https://github.com/redbadger/crux/issues/441)).
+- **A task is no longer lost if it is spawned from another thread while its
+  command checks for completion.** If the last context was then dropped, the
+  command finished and the task didn't run
+  ([#773](https://github.com/redbadger/crux/pull/773)).
+- **A shell request or stream no longer panics if it is first polled after its
+  command is dropped.** The request stays pending, and the stream ends
+  ([#773](https://github.com/redbadger/crux/pull/773)).
 
 ### ⚙️ Miscellaneous Tasks
 

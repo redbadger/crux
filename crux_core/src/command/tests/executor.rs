@@ -188,6 +188,26 @@ fn is_not_done_until_all_contexts_are_dropped() {
 }
 
 #[test]
+fn spawning_after_completion_tracks_all_saved_contexts() {
+    let mut command = Command::<(), ()>::done();
+    assert!(command.is_done());
+
+    let mut saved = Vec::new();
+    for _ in 0..2 {
+        command.spawn(|ctx| {
+            saved.push(ctx);
+            future::ready(())
+        });
+    }
+
+    assert!(!command.is_done());
+    drop(saved.pop().unwrap());
+    assert!(!command.is_done(), "the earlier context is still live");
+    drop(saved);
+    assert!(command.is_done());
+}
+
+#[test]
 fn into_stream_yields_effects_then_events_and_terminates() {
     use crate::command::CommandOutput;
     use futures::StreamExt as _;
@@ -208,4 +228,223 @@ fn into_stream_yields_effects_then_events_and_terminates() {
         ));
         assert!(stream.next().await.is_none());
     });
+}
+
+mod pending_stream {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        task::{Context, Wake, Waker},
+    };
+
+    use futures::{FutureExt as _, StreamExt as _};
+
+    use super::{Command, CommandContext, Effect, Event, Op};
+    use crate::{
+        OperationKind,
+        command::{CommandOutput, EffectState},
+    };
+
+    struct WakeFlag(AtomicBool);
+
+    impl Wake for WakeFlag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // The main task finishes on the first poll. Only the saved context keeps
+    // the command open, so no other task can wake the stream for us.
+    fn park_command() -> (
+        CommandContext<Effect, Event>,
+        impl FnOnce() -> Option<CommandOutput<Effect, Event>>,
+    ) {
+        let mut saved = None;
+        let command = Command::new(|ctx| {
+            saved = Some(ctx);
+            std::future::ready(())
+        });
+        let mut stream = command.into_stream();
+        let flag = Arc::new(WakeFlag(AtomicBool::new(false)));
+        let waker = Waker::from(flag.clone());
+        assert!(
+            stream
+                .poll_next_unpin(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        flag.0.store(false, Ordering::Relaxed);
+
+        (saved.unwrap(), move || {
+            // Polling unconditionally would deliver queued items even without a wake.
+            assert!(
+                flag.0.load(Ordering::Relaxed),
+                "pending command stream was not woken"
+            );
+            stream
+                .next()
+                .now_or_never()
+                .expect("stream should be ready after wake")
+        })
+    }
+
+    #[test]
+    fn spawning_a_task_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let _handle = ctx.spawn(|ctx| async move {
+            ctx.send_event(Event::Count(42));
+        });
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+    }
+
+    #[test]
+    fn sending_an_event_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        ctx.send_event(Event::Count(42));
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+    }
+
+    #[test]
+    fn notifying_the_shell_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        ctx.notify_shell(Op);
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected notification");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Notify);
+    }
+
+    #[test]
+    fn polling_a_request_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut wait = ctx.request_from_shell(Op);
+        assert!((&mut wait).now_or_never().is_none());
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected request");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Request);
+    }
+
+    #[test]
+    fn polling_a_subscription_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut subscription = ctx.stream_from_shell(Op);
+        assert!(subscription.next().now_or_never().is_none());
+        let Some(CommandOutput::Effect(Effect::Effect(request))) = next() else {
+            panic!("expected subscription");
+        };
+        assert_eq!(request.handle.kind(), OperationKind::Stream);
+    }
+
+    #[test]
+    fn dropping_the_last_saved_context_wakes_the_stream_to_finish() {
+        let (ctx, next) = park_command();
+        drop(ctx);
+        assert!(next().is_none());
+    }
+
+    #[test]
+    fn concurrent_context_drops_wake_the_stream_to_finish() {
+        let (ctx, next) = park_command();
+        let other = ctx.clone();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                drop(other);
+            });
+            barrier.wait();
+            drop(ctx);
+        });
+        assert!(next().is_none());
+    }
+
+    #[test]
+    fn unpolled_shell_operations_do_not_keep_the_command_alive() {
+        let (ctx, next) = park_command();
+        let request = ctx.request_from_shell(Op);
+        let subscription = ctx.stream_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+        drop((request, subscription));
+    }
+
+    #[test]
+    fn forwarding_a_command_wakes_the_stream() {
+        let (ctx, next) = park_command();
+        let mut child = Box::pin(Command::event(Event::Count(42)).into_future(ctx.clone()));
+        assert!((&mut child).now_or_never().is_some());
+        // `ctx` is still live, so the wake is not from the drop of the last context.
+        assert!(matches!(
+            next(),
+            Some(CommandOutput::Event(Event::Count(42)))
+        ));
+        drop(ctx);
+    }
+
+    #[test]
+    fn a_request_first_polled_after_its_command_is_dropped_stays_pending() {
+        let (ctx, next) = park_command();
+        let mut request = ctx.request_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+
+        assert!((&mut request).now_or_never().is_none());
+        assert_eq!(request.state(), EffectState::Aborted);
+        assert!((&mut request).now_or_never().is_none());
+    }
+
+    #[test]
+    fn a_subscription_first_polled_after_its_command_is_dropped_ends() {
+        let (ctx, next) = park_command();
+        let mut subscription = ctx.stream_from_shell(Op);
+        drop(ctx);
+        assert!(next().is_none());
+
+        assert!(futures::executor::block_on(subscription.next()).is_none());
+        assert_eq!(subscription.state(), EffectState::Aborted);
+    }
+
+    // The task is lost only if it is spawned after the command runs its tasks
+    // and before the command checks for completion, so we try many times.
+    #[test]
+    fn a_task_spawned_during_the_completion_check_runs() {
+        const ATTEMPTS: usize = 20_000;
+
+        let (contexts, received) = std::sync::mpsc::channel::<CommandContext<Effect, Event>>();
+        let (results, ran) = std::sync::mpsc::channel();
+        let spawner = std::thread::spawn(move || {
+            for ctx in received {
+                let has_run = Arc::new(AtomicBool::new(false));
+                let flag = has_run.clone();
+                // The future doesn't hold a context, so only the queued task
+                // shows that the command has work to do.
+                ctx.spawn(|_| async move { flag.store(true, Ordering::Release) });
+                drop(ctx);
+                results.send(has_run).unwrap();
+            }
+        });
+
+        let lost = (0..ATTEMPTS)
+            .filter(|_| {
+                let mut command = Command::done();
+                contexts.send(command.context_builder.build()).unwrap();
+                while !command.is_done() {
+                    std::hint::spin_loop();
+                }
+                !ran.recv().unwrap().load(Ordering::Acquire)
+            })
+            .count();
+
+        drop(contexts);
+        spawner.join().unwrap();
+        assert_eq!(lost, 0, "tasks were lost in {ATTEMPTS} attempts");
+    }
 }

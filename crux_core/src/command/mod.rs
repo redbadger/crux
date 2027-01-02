@@ -246,7 +246,7 @@ mod stream;
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{self, AtomicBool, Ordering};
 
 // TODO: consider switching to flume
 use crossbeam_channel::{Receiver, Sender};
@@ -269,7 +269,7 @@ use crate::capability::Operation;
 pub struct Command<Effect, Event> {
     effects: Receiver<CommandEffect<Effect>>,
     events: Receiver<CommandEvent<Event>>,
-    context: CommandContext<Effect, Event>,
+    context_builder: context::ContextBuilder<Effect, Event>,
 
     // Executor internals
     // TODO: should this be a separate type?
@@ -320,19 +320,14 @@ where
 
         let waker: Arc<AtomicWaker> = Arc::default();
 
-        let context = context::CommandContext {
-            effects: effect_sender,
-            events: event_sender,
-            tasks: spawn_sender,
-            rc: Arc::default(),
-            host_waker: waker.clone(),
-        };
+        let mut context_builder =
+            context::ContextBuilder::new(effect_sender, event_sender, spawn_sender, waker.clone());
 
         let aborted: Arc<AtomicBool> = Arc::default();
         let task = Task {
             aborted: aborted.clone(),
             abort_waker: Arc::default(),
-            future: create_task(context.clone()).boxed(),
+            future: create_task(context_builder.build()).boxed(),
             completion: executor::TaskCompletion {
                 finished: Arc::default(),
                 join_handle_wakers: waker_receiver,
@@ -349,7 +344,7 @@ where
         Self {
             effects: effect_receiver,
             events: event_receiver,
-            context,
+            context_builder,
             ready_queue: ready_receiver,
             spawn_queue: spawn_receiver,
             ready_sender,
@@ -458,10 +453,17 @@ where
     pub fn is_done(&mut self) -> bool {
         self.run_until_settled();
 
-        // If a context is alive, the command can still receive effects, events or tasks.
-        let all_context_dropped = Arc::strong_count(&self.context.rc) == 1;
+        if self.context_builder.has_live_contexts() {
+            return false;
+        }
 
-        all_context_dropped
+        // Another thread can queue work after run_until_settled and then drop
+        // the last context. Arc decrements its strong count with Release ordering,
+        // but Weak::strong_count reads it with Relaxed ordering. After observing
+        // zero, acquire those releases so the queue checks below see that work.
+        atomic::fence(Ordering::Acquire);
+
+        self.spawn_queue.is_empty()
             && self.effects.is_empty()
             && self.events.is_empty()
             && self.tasks.is_empty()
@@ -623,7 +625,7 @@ where
         F: FnOnce(CommandContext<Effect, Event>) -> Fut,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.context.spawn(create_task);
+        self.context_builder.build().spawn(create_task);
     }
 
     /// Returns an abort handle which can be used to remotely terminate a running Command

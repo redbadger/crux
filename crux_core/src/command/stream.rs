@@ -163,13 +163,11 @@ impl<Effect, Event> Sink<CommandOutput<CommandEffect<Effect>, CommandEvent<Event
         match item {
             CommandOutput::Effect(effect) => self
                 .context
-                .effects
-                .send(effect)
+                .queue_effect(effect)
                 .map_err(|_| HostedCommandError::CannotSendEffect),
             CommandOutput::Event(event) => self
                 .context
-                .events
-                .send(event)
+                .queue_event(event)
                 .map_err(|_| HostedCommandError::CannotSendEvent),
         }
     }

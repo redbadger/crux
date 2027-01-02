@@ -1,10 +1,10 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{SendError, Sender};
 use futures::channel::{mpsc, oneshot};
 use futures::task::AtomicWaker;
 use futures::{FutureExt as _, Stream, StreamExt};
@@ -17,17 +17,90 @@ use crate::{OperationKind, Request};
 use super::executor::{JoinHandle, Task, TaskCompletion};
 use super::observation::SpanGuard;
 
-/// Context enabling tasks to communicate with the parent Command,
-/// specifically submit effects, events and spawn further tasks
+/// A context for sending events and effects and spawning tasks on a [`Command`](crate::Command).
+///
+/// You can clone a context and use it from another task. Sending an event or
+/// effect through a saved context wakes the command's host.
+///
+/// A command cannot finish while any of its contexts are held. Drop saved
+/// contexts when you no longer need them so the command can finish.
 // ANCHOR: command_context
 pub struct CommandContext<Effect, Event> {
-    pub(crate) effects: Sender<CommandEffect<Effect>>,
-    pub(crate) events: Sender<CommandEvent<Event>>,
-    pub(crate) tasks: Sender<Task>,
-    pub(crate) rc: Arc<()>,
-    pub(crate) host_waker: Arc<AtomicWaker>,
+    effects: Sender<CommandEffect<Effect>>,
+    events: Sender<CommandEvent<Event>>,
+    tasks: Sender<Task>,
+    lifetime: Arc<ContextLifetime>,
 }
 // ANCHOR_END: command_context
+
+// Only live contexts own this token. Deferred shell operations clone the
+// waker alone so they don't keep the command open.
+struct ContextLifetime {
+    host_waker: Arc<AtomicWaker>,
+}
+
+impl ContextLifetime {
+    // On a multithreaded runtime, another task can use this context outside a
+    // run of the command's executor. Wake the host after enqueueing each output
+    // so it polls the command again and sees the queued item.
+    fn wake_host(&self) {
+        self.host_waker.wake();
+    }
+}
+
+impl Drop for ContextLifetime {
+    fn drop(&mut self) {
+        // The last context disappearing can make a pending stream complete.
+        self.wake_host();
+    }
+}
+
+pub(super) struct ContextBuilder<Effect, Event> {
+    effects: Sender<CommandEffect<Effect>>,
+    events: Sender<CommandEvent<Event>>,
+    tasks: Sender<Task>,
+    host_waker: Arc<AtomicWaker>,
+    lifetime: Weak<ContextLifetime>,
+}
+
+impl<Effect, Event> ContextBuilder<Effect, Event> {
+    pub(super) const fn new(
+        effects: Sender<CommandEffect<Effect>>,
+        events: Sender<CommandEvent<Event>>,
+        tasks: Sender<Task>,
+        host_waker: Arc<AtomicWaker>,
+    ) -> Self {
+        Self {
+            effects,
+            events,
+            tasks,
+            host_waker,
+            lifetime: Weak::new(),
+        }
+    }
+
+    pub(super) fn build(&mut self) -> CommandContext<Effect, Event> {
+        // Command::spawn can start new work after all previous contexts have gone.
+        let lifetime = self.lifetime.upgrade().unwrap_or_else(|| {
+            let lifetime = Arc::new(ContextLifetime {
+                host_waker: self.host_waker.clone(),
+            });
+            self.lifetime = Arc::downgrade(&lifetime);
+            lifetime
+        });
+
+        CommandContext {
+            effects: self.effects.clone(),
+            events: self.events.clone(),
+            tasks: self.tasks.clone(),
+            lifetime,
+        }
+    }
+
+    pub(super) fn has_live_contexts(&self) -> bool {
+        self.lifetime.strong_count() != 0
+    }
+}
 
 /// Effect payload and the ID assigned by its update's command host.
 /// Command composition preserves this attribution.
@@ -92,13 +165,32 @@ impl<Effect, Event> Clone for CommandContext<Effect, Event> {
             effects: self.effects.clone(),
             events: self.events.clone(),
             tasks: self.tasks.clone(),
-            rc: self.rc.clone(),
-            host_waker: self.host_waker.clone(),
+            lifetime: self.lifetime.clone(),
         }
     }
 }
 
 impl<Effect, Event> CommandContext<Effect, Event> {
+    /// Queue an effect, then wake the command's host.
+    pub(super) fn queue_effect(
+        &self,
+        effect: CommandEffect<Effect>,
+    ) -> Result<(), SendError<CommandEffect<Effect>>> {
+        self.effects.send(effect)?;
+        self.lifetime.wake_host();
+        Ok(())
+    }
+
+    /// Queue an event, then wake the command's host.
+    pub(super) fn queue_event(
+        &self,
+        event: CommandEvent<Event>,
+    ) -> Result<(), SendError<CommandEvent<Event>>> {
+        self.events.send(event)?;
+        self.lifetime.wake_host();
+        Ok(())
+    }
+
     /// Create a one-off notification to the shell. This method returns immediately.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
@@ -122,13 +214,12 @@ impl<Effect, Event> CommandContext<Effect, Event> {
 
         let request = Request::resolves_never(operation);
 
-        self.effects
-            .send(CommandEffect {
-                effect: request.into(),
-                parent_context_id: None,
-                dispatch_sender: None,
-            })
-            .expect("Command could not send notification, effect channel disconnected");
+        self.queue_effect(CommandEffect {
+            effect: request.into(),
+            parent_context_id: None,
+            dispatch_sender: None,
+        })
+        .expect("Command could not send notification, effect channel disconnected");
     }
 
     /// Create a one-off request for an operation. Returns a future which eventually resolves
@@ -146,6 +237,9 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// is dropped by the shell. Such cases are detected by the Command and the owning task is aborted.
     /// That is to say - any `.await` point on a `ShellRequest` is a potential abort point for the
     /// enclosing future.
+    ///
+    /// A `ShellRequest` doesn't keep its command alive. If the command is dropped
+    /// before the first poll, the request is not sent and the future stays pending.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Request`]. The check is a post-monomorphisation constant
@@ -178,14 +272,18 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
+            let host_waker = self.lifetime.host_waker.clone();
             move || {
-                effects
-                    .send(CommandEffect {
-                        effect,
-                        parent_context_id: None,
-                        dispatch_sender: Some(dispatch_sender),
-                    })
-                    .expect("Command could not send request effect, effect channel disconnected");
+                let sent = effects.send(CommandEffect {
+                    effect,
+                    parent_context_id: None,
+                    dispatch_sender: Some(dispatch_sender),
+                });
+                // If the command has gone, the rejected effect is dropped here,
+                // which aborts the request.
+                if sent.is_ok() {
+                    host_waker.wake();
+                }
             }
         };
 
@@ -208,6 +306,9 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     ///
     /// When the shell drops the corresponding [`crate::RequestHandle`], the stream
     /// yields any remaining buffered items and then ends.
+    ///
+    /// A `ShellStream` doesn't keep its command alive. If the command is dropped
+    /// before the first poll, the request is not sent and the stream ends.
     ///
     /// If `Op` declares an [`Operation::KIND`], it must be
     /// [`OperationKind::Stream`]. The check is a post-monomorphisation constant
@@ -241,14 +342,18 @@ impl<Effect, Event> CommandContext<Effect, Event> {
         let send_request = {
             let effect = request.into();
             let effects = self.effects.clone();
+            let host_waker = self.lifetime.host_waker.clone();
             move || {
-                effects
-                    .send(CommandEffect {
-                        effect,
-                        parent_context_id: None,
-                        dispatch_sender: Some(dispatch_sender),
-                    })
-                    .expect("Command could not send stream effect, effect channel disconnected");
+                let sent = effects.send(CommandEffect {
+                    effect,
+                    parent_context_id: None,
+                    dispatch_sender: Some(dispatch_sender),
+                });
+                // If the command has gone, the rejected effect is dropped here,
+                // which ends the stream.
+                if sent.is_ok() {
+                    host_waker.wake();
+                }
             }
         };
 
@@ -264,12 +369,11 @@ impl<Effect, Event> CommandContext<Effect, Event> {
     /// to handle it.
     #[allow(clippy::missing_panics_doc)]
     pub fn send_event(&self, event: Event) {
-        self.events
-            .send(CommandEvent {
-                event,
-                caused_by: None,
-            })
-            .expect("Command could not send event, event channel disconnected");
+        self.queue_event(CommandEvent {
+            event,
+            caused_by: None,
+        })
+        .expect("Command could not send event, event channel disconnected");
     }
 
     /// Spawn a new task within the same command. The task will execute concurrently with other tasks within the
@@ -337,7 +441,7 @@ impl<Effect, Event> CommandContext<Effect, Event> {
 
         // spawn can be called outside of the run loop, we need to make
         // sure the host of this command knows to poll it again
-        self.host_waker.wake();
+        self.lifetime.wake_host();
 
         Ok(handle)
     }
